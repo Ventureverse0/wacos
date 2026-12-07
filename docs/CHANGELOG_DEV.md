@@ -10,6 +10,164 @@
 
 ---
 
+## 2026-12-07 — Conservative performance optimization, Phase 3 (Batch C — desktop rendering)
+
+### What changed
+
+Phase 3 of the "Conservative Performance Optimization" plan (Prompt C). Batch C is the desktop
+rendering path in `mesa.cpp`. The change memoizes the static-wallpaper label brightness used to pick
+the desktop-icon label colour, so the per-label measurement runs once per label position instead of on
+every paint.
+
+`LabelOnLight(lb)` decides whether a desktop icon's name must be drawn dark (light wallpaper) or
+white. For a static wallpaper it measured the average luminance by `StretchBlt`-ing the label's region
+of the wallpaper bitmap down to 1×1 and calling `GdiFlush()`. That measurement ran for every
+non-selected icon on **every** paint (`DrawIcons` iterates all items, independent of the dirty clip),
+including the many paints produced by hover, click, selection rectangle dragging and icon dragging.
+
+The result depends only on (a) the wallpaper bitmap and (b) the label rectangle. All labels have the
+same size (`CELL_W*s-6*s` × `LABEL_H*s`), so the rectangle is uniquely identified by its top-left
+corner — exactly the key the live/video path already uses (`g_liveLight` / `LabelKey`). The change adds
+a UI-thread `std::map<std::pair<int,int>, bool> g_staticLight` (mirroring `g_liveLight`) and looks up /
+stores the boolean by `LabelKey(lb)`. It is cleared at the top of `LoadWallpapers()` — the single choke
+point through which every wallpaper content change passes (initial creation, `SPI_SETDESKWALLPAPER`,
+the registry-change tick, and `WM_MS_WALLNOW`). A failed measurement (`StretchBlt` returns false, or
+the wallpaper is not ready) returns without storing, so it is retried on the next paint exactly as
+before.
+
+### Why it changed
+
+Remove redundant per-icon work without changing any UI/UX, feature, animation, transparency, wallpaper
+quality, frame rate, or interaction, per the plan's prohibitions. Same inputs now produce the same
+result after one measurement instead of N, and the `GdiFlush()` (a GDI synchronisation point) no longer
+runs per icon per paint.
+
+### Files modified / added / removed
+
+| File | Change |
+|---|---|
+| `src/shell/mesa.cpp` | Phase 3: added `g_staticLight`; `LabelOnLight` now caches by `LabelKey`; `LoadWallpapers()` clears it |
+
+### New dependencies
+
+None.
+
+### Build commands executed + results
+
+| Command | Result |
+|---|---|
+| `build.cmd shell` | **not run** — no MSVC/Windows SDK/Media Foundation headers in this environment |
+
+### Tests performed + results
+
+- Static analysis only. Source-level proof that (i) the static-case brightness is deterministic for a
+  given wallpaper + label rectangle, (ii) every label rectangle is uniquely identified by `LabelKey`,
+  and (iii) every wallpaper content change goes through `LoadWallpapers()`.
+- **No runtime measurements** were taken; no performance improvement is claimed as measured.
+- All call sites of `LabelOnLight` remain on the UI thread (`DrawIcons` via `Paint` / `PaintLayered`);
+  `g_staticLight` is UI-thread-only, so no new synchronisation is required.
+
+### Performance observations (before → after)
+
+Expected (unmeasured): one `StretchBlt` + `GdiFlush` per non-selected icon per paint is reduced to one
+per label position per wallpaper. Benefit scales with the number of icons and the paint frequency
+(hover / selection / band-drag). No regression path introduced: a cache miss recomputes exactly the old
+code path.
+
+### Known limitations
+
+- Not runtime-verified here; `build.cmd shell` + a real run on Windows are required.
+- `g_staticLight` is keyed by label corner and grows only with distinct corner positions over a
+  session (DPI/monitor changes); it shrinks on the next `LoadWallpapers()`.
+
+### Manual steps required from the owner
+
+1. Run `build.cmd shell` on Windows to compile the Phase 3 change.
+2. With a static (light and dark) wallpaper, confirm icon label colours are unchanged; change the
+   wallpaper and confirm label colours update correctly; DPI/monitor change and confirm again.
+
+### How to revert
+
+Remove the `g_staticLight` map, the `LabelOnLight` lookup/store, and the `g_staticLight.clear();` in
+`LoadWallpapers()` in `mesa.cpp`.
+
+---
+
+## 2026-12-07 — Conservative performance optimization, Phase 1 + Phase 2
+
+### What changed
+
+Phases 1–2 of the "Conservative Performance Optimization" plan (Prompt C). Phase 1 removed one
+provably-dead full-frame `BitBlt` from the desktop paint path. Phase 2 audited the animated-wallpaper
+decoder lifecycle end to end and found **no safe change** (the lifecycle is already conservative), so
+no code was modified in Phase 2.
+
+**Phase 1 (Batch A — native wallpaper pipeline, `mesa.cpp`):** in `Paint()`, the static-wallpaper
+`BitBlt` that ran before every animated frame was eliminated when a decoded frame is ready. The video
+is composed with `StretchDIBits` using cover scaling, so the drawn destination rectangle always fully
+covers the painted clip region — the preceding `BitBlt` was overwritten entirely and was pure wasted
+copy work. When no frame is ready, the original `BitBlt` still runs (behavior preserved).
+
+**Phase 2 (Batch B — decoder lifecycle, `papel_animado.cpp`):** no code change. Each requirement was
+verified against the source: thread create/shutdown, `Parar()`, MF sample lifetime, COM ownership,
+`ReadSample` blocking, pause/resume, loop, and video replacement. All guards hold.
+
+### Why it changed
+
+Reduce redundant work without changing any UI/UX, feature, animation, transparency, wallpaper quality,
+frame rate, or interaction, per the plan's prohibitions.
+
+### Files modified / added / removed
+
+| File | Change |
+|---|---|
+| `src/shell/mesa.cpp` | Phase 1: skip the dead full-frame `BitBlt` when an animated frame is drawn |
+| `src/shell/papel_animado.cpp` | Phase 2: **not modified** (audit only) |
+
+### New dependencies
+
+None.
+
+### Build commands executed + results
+
+| Command | Result |
+|---|---|
+| `build.cmd shell` | **not run** — no MSVC/Windows SDK/Media Foundation headers in this environment |
+
+The Phase 1 diff is commit `7092cd2` (1 file, +6/-3). Because Phase 2 changed no code, the tree matches
+the Phase 1 baseline.
+
+### Tests performed + results
+
+- Static analysis only (source-level proof that the `BitBlt` destination was always overwritten).
+- **No runtime measurements** were taken; no performance improvement is claimed as measured.
+- Phase 2 lifecycle verified against the source for all Batch B concerns (see report).
+
+### Performance observations (before → after)
+
+Expected (unmeasured): Phase 1 removes one full-clip-size `BitBlt` per paint whenever an animated frame
+is present. Benefit scales with monitor area and paint frequency. No regression path introduced (the
+static fallback is unchanged).
+
+### Known limitations
+
+- Neither phase is runtime-verified here; `build.cmd shell` + a real run on Windows are required.
+- Phase 2 documented two limitations left unchanged: a blocked `ReadSample` on a slow source can delay
+  `Parar()`'s `join()`, and `MFStartup`/`MFShutdown` run once per decoder start. Both need a redesign the
+  plan forbids.
+
+### Manual steps required from the owner
+
+1. Run `build.cmd shell` on Windows to compile the Phase 1 change.
+2. Run the shell with an animated wallpaper and confirm no visual difference (frame, icons, glass).
+
+### How to revert
+
+Phase 1: restore the unconditional `BitBlt` before `papelanim::Desenhar(...)` in `mesa.cpp` (`Paint()`).
+Phase 2: nothing to revert.
+
+---
+
 ## 2026-12-02 — CI smoke build of every target
 
 ### What changed

@@ -161,6 +161,11 @@ POINT g_grab{ -1, -1 };  // onde o ícone foi pego (px, a partir do canto do íc
 IDWriteTextFormat* g_tf = nullptr;
 float g_tfScale = 0;
 ID2D1SolidColorBrush* g_br = nullptr;
+// Brilho do papel de parede estático por nome (LabelOnLight). A medida só depende do papel de parede e do retângulo do
+// nome (todos os nomes têm o mesmo tamanho), então só muda quando o papel de parede muda — LoadWallpapers() esvazia —
+// ou quando o nome muda de lugar (a chave é o canto). Sem isto o mesmo StretchBlt 1×1 e o GdiFlush (que sincroniza com
+// o GDI) rodavam para cada nome a cada desenho, inclusive nos quadros de seleção e de arrasto. (Ver issue #161.)
+std::map<std::pair<int, int>, bool> g_staticLight;  // só a thread da interface
 
 // interação
 int g_press = -1; POINT g_pressPt{}; bool g_pressCtrl = false;
@@ -435,6 +440,7 @@ HBITMAP BuildWall(int W, int H, const Wall& wl, HDC dc) {
 }
 
 void LoadWallpapers() {
+    g_staticLight.clear();  // o papel de parede mudou: as medidas de brilho guardadas (LabelOnLight) não valem mais
     Wall wl = ReadWall();
     for (auto& m : g_mons) {
         if (!m.wallDC) continue;
@@ -940,6 +946,9 @@ bool LabelOnLight(const D2D1_RECT_F& lb) {
     if (g_live || papelanim::Ativo()) { auto it = g_liveLight.find(LabelKey(lb)); return it != g_liveLight.end() && it->second; }
     Mon* p = Primary();
     if (!p || !p->wallDC || !p->wall) return false;
+    auto key = LabelKey(lb);                 // o papel de parede estático não muda entre um desenho e o seguinte: a
+    auto guardado = g_staticLight.find(key); // medida (StretchBlt + GdiFlush) só precisa rodar uma vez por canto
+    if (guardado != g_staticLight.end()) return guardado->second;
     static HDC dc = nullptr; static HBITMAP bmp = nullptr; static BYTE* bits = nullptr;
     if (!dc) {
         BITMAPINFO bi{}; bi.bmiHeader = { sizeof(BITMAPINFOHEADER), 1, -1, 1, 32, BI_RGB };
@@ -956,7 +965,9 @@ bool LabelOnLight(const D2D1_RECT_F& lb) {
     if (!StretchBlt(dc, 0, 0, 1, 1, p->wallDC, x, y, w, h, SRCCOPY)) return false;
     GdiFlush();
     float lum = (0.2126f * bits[2] + 0.7152f * bits[1] + 0.0722f * bits[0]) / 255.f;  // BGRA
-    return lum > 0.72f;
+    bool claro = lum > 0.72f;
+    g_staticLight[key] = claro;              // só guarda a medida boa (falha acima sai sem guardar, para tentar de novo)
+    return claro;
 }
 bool LiveWallpaperNow() {
     HWND pm = FindWindowW(L"Progman", nullptr);
