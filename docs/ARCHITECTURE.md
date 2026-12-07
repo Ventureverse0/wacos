@@ -203,10 +203,20 @@ surface and not in a topmost window (`src/shell/papel_animado.{h,cpp}`):
   only (audio is never selected, so playback stays muted), `MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`
   + `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` (hardware *MFTs*; DXVA also needs
   `MF_SOURCE_READER_D3D_MANAGER`, which is not set, so frames are decoded in software), output
-  `MFVideoFormat_RGB32` normally capped to the largest monitor and to 2560×1440 at 30 fps. If the
-  decoder rejects that resized media type, it retries RGB32 at the native size for sources up to
-  3840×2160. Frames are paced from sample timestamps (waiting on a stop event), never by polling; two shared frames
-  (`g_bufA`/`g_bufB`) are published through `g_pub`, so at most three buffers exist.
+  `MFVideoFormat_RGB32` normally capped to the largest monitor and to 2560×1440. If the reader rejects
+  the requested frame rate, it retries the capped size without that constraint before trying native
+  size (only up to 3840×2160). The decoder worker runs below normal priority, caps publication at 30
+  frames per second, and avoids copying frames while a desktop update is already queued. If decoding
+  falls behind, it reanchors timing rather than repeatedly dropping late frames. It still uses
+  synchronous `ReadSample` only on this worker; Microsoft documents that the synchronous call blocks
+  its caller, so it must not be moved onto the shell's UI thread.
+- **Buffer layout**: `IMF2DBuffer::Lock2D` is preferred when available; it provides the top scanline
+  and signed pitch without forcing a contiguous copy. The fallback honors `MF_MT_DEFAULT_STRIDE`
+  (positive means top-down; negative means bottom-up) and calculates the RGB32 stride when omitted.
+  This fixes the previous inverted row-order interpretation. See Microsoft Learn:
+  [Uncompressed Video Buffers](https://learn.microsoft.com/en-us/windows/win32/medfound/uncompressed-video-buffers),
+  [MF_MT_DEFAULT_STRIDE](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-mt-default-stride-attribute),
+  and [IMF2DBuffer::Lock2D](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nf-mfobjects-imf2dbuffer-lock2d).
 - **Draw**: `WM_QUADRO` invalidates the desktop; `mesa.cpp` `Paint` blits the static wallpaper, then
   `papelanim::Desenhar` stretch-blits the current frame into the same DIB (`StretchDIBits`, cover-fit
   per monitor), then Direct2D draws the icons on top. Icon hit-testing, drag/select, context menus,
@@ -225,15 +235,19 @@ surface and not in a topmost window (`src/shell/papel_animado.{h,cpp}`):
 - **Failure and teardown**: missing/invalid media or a read error logs, clears `g_ativo`, posts
   `WM_PAROU` (the desktop repaints its static wallpaper) and leaves the settings alone; enabling again
   or pressing play retries. Open failures include the Media Foundation stage and HRESULT in the log.
-  `WacOSShell.exe --testar-papel "<video>" "<report-file>"` runs an isolated decoder plus off-screen
-  render check before the shell's single-instance setup; exit code 0 means a frame decoded and changed
-  the render target, 1 means the check failed, and the report file contains the diagnostic. `Parar`
-  (disable, `DestroyDesk`, `mesa::Stop`) joins the thread, shuts Media Foundation down and frees the frames.
+  `WacOSShell.exe --testar-papel "<video>" "<report-file>"` runs synthetic top-down/bottom-up row
+  checks, then an isolated decoder plus off-screen render check before the shell's single-instance
+  setup; exit code 0 means all checks passed, 1 means a check failed, and the report file contains the
+  diagnostic. `Parar` (disable, `DestroyDesk`, `mesa::Stop`) joins the thread, shuts Media Foundation
+  down and frees the frames.
 
 Known limits: the same video covers each monitor independently (it does not span displays); audio is
 never decoded (no unmute option); the frame reaches the screen through GDI (`StretchDIBits` +
 `BitBlt`), so very high-resolution videos cost CPU on integrated GPUs. The preferred output is capped
 at 2560×1440 / 30 fps, but decoder fallback can retain native resolution up to 3840×2160.
+The configured 4K clip's smoke test negotiated 3840×2160 at 30 fps, so reduced-resolution playback
+is not currently verified; `IMF2DBuffer::Lock2D` avoids a contiguous-buffer conversion where supported
+but does not reduce the decoder's output dimensions.
 
 ### 4.5 Window lifecycle and the Windows desktop
 

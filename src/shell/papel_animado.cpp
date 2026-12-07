@@ -9,7 +9,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -53,7 +56,7 @@ std::atomic<bool> g_reiniciarRitmo{ false };
 std::mutex g_qMx;
 std::shared_ptr<Quadro> g_pub, g_bufA, g_bufB;
 std::atomic<bool> g_postado{ false };
-std::atomic<int> g_stride{ 0 };  // MF_MT_DEFAULT_STRIDE do tipo atual (0 = sem informação: w*4, de baixo para cima)
+std::atomic<int> g_stride{ 0 };  // MF_MT_DEFAULT_STRIDE do tipo atual; sinal positivo = cima primeiro
 
 std::shared_ptr<Quadro> QuadroAtual() {
     std::lock_guard<std::mutex> l(g_qMx);
@@ -83,7 +86,11 @@ void Publicar(std::shared_ptr<Quadro> q, UINT_PTR geracao) {
     if (geracao != g_geracao.load()) return;
     { std::lock_guard<std::mutex> l(g_qMx); g_pub = std::move(q); }
     HWND ctl = g_ctl.load();
-    if (!g_postado.exchange(true) && ctl) PostMessageW(ctl, papelanim::WM_QUADRO, (WPARAM)geracao, 0);
+    if (ctl && !g_postado.exchange(true) && !PostMessageW(ctl, papelanim::WM_QUADRO, (WPARAM)geracao, 0)) {
+        DWORD erro = GetLastError();
+        g_postado = false;
+        Log(L"papel animado: não foi possível notificar a mesa (erro %lu)", erro);
+    }
 }
 
 // A decodificação parou sem quadro (desligada, arquivo ausente/inválido ou erro): a mesa volta a desenhar o papel de
@@ -228,28 +235,30 @@ bool AbrirLeitor(const std::wstring& path, IMFSourceReader** out, int& ow, int& 
     tipo->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
 
     HRESULT hrTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+    HRESULT hrAlvoSemTaxa = E_NOTIMPL;
     HRESULT hrNativo = E_NOTIMPL;
-    HRESULT hrSemTaxa = E_NOTIMPL;
-    if (FAILED(hrTaxa) && (UINT64)nw * nh <= (UINT64)3840 * 2160) {
-        // alguns decodificadores só aceitam RGB32 na resolução nativa
-        hrNativo = MFSetAttributeSize(tipo, MF_MT_FRAME_SIZE, nw, nh);
-        if (SUCCEEDED(hrNativo)) hrNativo = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
-        if (FAILED(hrNativo)) {
-            // alguns decodificadores também recusam a taxa solicitada
-            tipo->DeleteItem(MF_MT_FRAME_RATE);
-            hrSemTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
-        }
-        if (SUCCEEDED(hrNativo) || SUCCEEDED(hrSemTaxa)) { w = (int)nw; h = (int)nh; }
-    } else if (FAILED(hrTaxa)) {
+    HRESULT hrNativoSemTaxa = E_NOTIMPL;
+    if (FAILED(hrTaxa)) {
+        // Alguns leitores recusam só a conversão de taxa. Tente manter a resolução limitada antes de voltar ao 4K.
         tipo->DeleteItem(MF_MT_FRAME_RATE);
-        hrSemTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+        hrAlvoSemTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+        if (FAILED(hrAlvoSemTaxa) && (UINT64)nw * nh <= (UINT64)3840 * 2160) {
+            hrNativo = MFSetAttributeSize(tipo, MF_MT_FRAME_SIZE, nw, nh);
+            if (SUCCEEDED(hrNativo)) hrNativo = MFSetAttributeRatio(tipo, MF_MT_FRAME_RATE, (UINT32)std::lround(taxaSaida), 1);
+            if (SUCCEEDED(hrNativo)) hrNativo = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+            if (FAILED(hrNativo)) {
+                tipo->DeleteItem(MF_MT_FRAME_RATE);
+                hrNativoSemTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+            }
+            if (SUCCEEDED(hrNativo) || SUCCEEDED(hrNativoSemTaxa)) { w = (int)nw; h = (int)nh; }
+        }
     }
     tipo->Release();
-    if (FAILED(hrTaxa) && FAILED(hrNativo) && FAILED(hrSemTaxa)) {
+    if (FAILED(hrTaxa) && FAILED(hrAlvoSemTaxa) && FAILED(hrNativo) && FAILED(hrNativoSemTaxa)) {
         rd->Release();
-        wchar_t msg[192];
-        swprintf_s(msg, L"SetCurrentMediaType RGB32 falhou (alvo 0x%08X, resolução nativa 0x%08X, sem taxa 0x%08X)",
-            (unsigned)hrTaxa, (unsigned)hrNativo, (unsigned)hrSemTaxa);
+        wchar_t msg[256];
+        swprintf_s(msg, L"SetCurrentMediaType RGB32 falhou (alvo 0x%08X, alvo sem taxa 0x%08X, nativo 0x%08X, nativo sem taxa 0x%08X)",
+            (unsigned)hrTaxa, (unsigned)hrAlvoSemTaxa, (unsigned)hrNativo, (unsigned)hrNativoSemTaxa);
         return falha(msg);
     }
 
@@ -259,10 +268,14 @@ bool AbrirLeitor(const std::wstring& path, IMFSourceReader** out, int& ow, int& 
         MFGetAttributeSize(cur, MF_MT_FRAME_SIZE, &cw, &ch);
         if (cw && ch) { ow = (int)cw; oh = (int)ch; } else { ow = w; oh = h; }
         UINT32 rn = 0, rd2 = 0;
-        if (SUCCEEDED(MFGetAttributeRatio(cur, MF_MT_FRAME_RATE, &rn, &rd2)) && rn && rd2) fps = (double)rn / rd2;
+        if (SUCCEEDED(MFGetAttributeRatio(cur, MF_MT_FRAME_RATE, &rn, &rd2)) && rn && rd2) fps = std::min((double)rn / rd2, 30.0);
         else fps = taxaSaida;
-        LONG stride = 0;
-        g_stride = SUCCEEDED(cur->GetUINT32(MF_MT_DEFAULT_STRIDE, (UINT32*)&stride)) ? stride : 0;
+        UINT32 stride = 0;
+        g_stride = SUCCEEDED(cur->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? (LONG)stride : 0;
+        if (!g_stride.load()) {
+            LONG calculado = 0;
+            if (SUCCEEDED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, ow, &calculado))) g_stride = calculado;
+        }
         cur->Release();
     } else {
         ow = w; oh = h; fps = taxaSaida;
@@ -272,42 +285,84 @@ bool AbrirLeitor(const std::wstring& path, IMFSourceReader** out, int& ow, int& 
     return true;
 }
 
+bool CopiarLinhas(const BYTE* topo, LONG stride, int w, int h, BYTE* destino) {
+    if (!topo || !destino || w <= 0 || h <= 0 || !stride || stride == (std::numeric_limits<LONG>::min)()) return false;
+    const size_t linha = (size_t)w * 4;
+    const size_t pitch = (size_t)(stride < 0 ? -(int64_t)stride : stride);
+    if (pitch < linha || pitch > (size_t)(std::numeric_limits<std::ptrdiff_t>::max)() / (size_t)h) return false;
+    for (int y = 0; y < h; y++)
+        memcpy(destino + (size_t)y * linha, topo + (std::ptrdiff_t)y * stride, linha);
+    return true;
+}
+
+bool CopiarBufferContiguo(const BYTE* dados, LONG stride, int w, int h, BYTE* destino) {
+    if (!dados || !stride || stride == (std::numeric_limits<LONG>::min)() || w <= 0 || h <= 0) return false;
+    const size_t pitch = (size_t)(stride < 0 ? -(int64_t)stride : stride);
+    if (pitch < (size_t)w * 4 || pitch > SIZE_MAX / (size_t)h) return false;
+    const BYTE* topo = stride < 0 ? dados + pitch * (h - 1) : dados;
+    return CopiarLinhas(topo, stride, w, h, destino);
+}
+
+bool TestarOrientacaoLinhas() {
+    const BYTE topoPrimeiro[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    const BYTE baixoPrimeiro[8] = { 5, 6, 7, 8, 1, 2, 3, 4 };
+    BYTE destino[8] = {};
+    return CopiarBufferContiguo(topoPrimeiro, 4, 1, 2, destino) &&
+        memcmp(destino, topoPrimeiro, sizeof(destino)) == 0 &&
+        CopiarBufferContiguo(baixoPrimeiro, -4, 1, 2, destino) &&
+        memcmp(destino, topoPrimeiro, sizeof(destino)) == 0;
+}
+
 bool CopiarQuadro(IMFSample* sample, int w, int h, UINT_PTR geracao) {
     IMFMediaBuffer* buf = nullptr;
-    if (FAILED(sample->ConvertToContiguousBuffer(&buf)) || !buf) return false;
-    BYTE* p = nullptr; DWORD maxLen = 0, cur = 0;
-    if (FAILED(buf->Lock(&p, &maxLen, &cur)) || !p) { buf->Release(); return false; }
-    const size_t linha = (size_t)w * 4;
-    // RGB32 pode vir com margem no fim da linha (stride > w*4) e de baixo para cima (stride positivo). O sinal do
-    // stride diz a orientação; sem a informação, o padrão do RGB32 é de baixo para cima.
-    int pitch = w * 4;
-    bool topo = false;
-    int st = g_stride.load();
-    if (st != 0) { pitch = st < 0 ? -st : st; topo = st < 0; }
-    if (pitch < (int)linha) pitch = (int)linha;
-    // confere o tamanho que o decodificador disse (cur) e o que o buffer realmente tem (maxLen): um quadro menor do
-    // que o tipo combinado seria lido além do fim sem isto (C6385 do /analyze)
-    const size_t precisa = (size_t)pitch * (size_t)h;
-    bool copiado = false;
-    if ((size_t)cur >= precisa && (size_t)maxLen >= precisa) {
-        auto q = Reservar(w, h);
-        if (q) {
-            for (int y = 0; y < h; y++) {
-                int src = topo ? y : h - 1 - y;
-                memcpy(q->px.data() + (size_t)y * linha, p + (size_t)src * pitch, linha);
-            }
-            Publicar(std::move(q), geracao);
-            copiado = geracao == g_geracao.load();
-        }
+    DWORD count = 0;
+    HRESULT hr = sample->GetBufferCount(&count);
+    if (SUCCEEDED(hr) && count == 1) hr = sample->GetBufferByIndex(0, &buf);
+    else hr = E_INVALIDARG;
+    if (FAILED(hr) || !buf) {
+        if (buf) { buf->Release(); buf = nullptr; }
+        if (FAILED(sample->ConvertToContiguousBuffer(&buf)) || !buf) return false;
     }
-    buf->Unlock();
+
+    auto q = Reservar(w, h);
+    if (!q) { buf->Release(); return false; }
+
+    IMF2DBuffer* buf2d = nullptr;
+    if (SUCCEEDED(buf->QueryInterface(IID_PPV_ARGS(&buf2d)))) {
+        BYTE* scanline0 = nullptr;
+        LONG pitch = 0;
+        if (SUCCEEDED(buf2d->Lock2D(&scanline0, &pitch))) {
+            bool copiado = CopiarLinhas(scanline0, pitch, w, h, q->px.data());
+            HRESULT unlock = buf2d->Unlock2D();
+            if (FAILED(unlock)) Log(L"papel animado: IMF2DBuffer::Unlock2D falhou (0x%08X)", (unsigned)unlock);
+            buf2d->Release();
+            buf->Release();
+            if (copiado) Publicar(std::move(q), geracao);
+            return copiado && geracao == g_geracao.load();
+        }
+        buf2d->Release();
+    }
+
+    BYTE* dados = nullptr; DWORD maxLen = 0, cur = 0;
+    if (FAILED(buf->Lock(&dados, &maxLen, &cur)) || !dados) { buf->Release(); return false; }
+    LONG stride = g_stride.load();
+    if (!stride && FAILED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, (UINT)w, &stride))) stride = w * 4;
+    const uint64_t pitch = stride < 0 ? (uint64_t)(-(int64_t)stride) : (uint64_t)stride;
+    const uint64_t precisa = pitch * (uint64_t)h;
+    bool copiado = false;
+    if (pitch >= (uint64_t)w * 4 && precisa <= maxLen && precisa <= cur) {
+        copiado = CopiarBufferContiguo(dados, stride, w, h, q->px.data());
+        if (copiado) Publicar(std::move(q), geracao);
+    }
+    HRESULT unlock = buf->Unlock();
+    if (FAILED(unlock)) Log(L"papel animado: IMFMediaBuffer::Unlock falhou (0x%08X)", (unsigned)unlock);
     buf->Release();
-    return copiado;
+    return copiado && geracao == g_geracao.load();
 }
 
 // true: acabou normalmente (fim do vídeo sem "Repetir", que deixa o último quadro). false: pausa pedida ou erro.
 bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int& h, double& fps, bool loop, UINT_PTR geracao) {
-    LONGLONG baseTs = -1;
+    LONGLONG baseTs = -1, ultimoTs = -1, ultimoQuadro = -1;
     DWORD baseTick = 0;
     bool quadroDesdeVolta = false;
     bool reabriuSemQuadro = false;
@@ -321,7 +376,7 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
     };
     for (;;) {
         if (!EsperarAndar()) return false;
-        if (g_reiniciarRitmo.exchange(false)) baseTs = -1;
+        if (g_reiniciarRitmo.exchange(false)) baseTs = ultimoTs = ultimoQuadro = -1;
 
         DWORD idx = 0, flags = 0;
         LONGLONG ts = 0;
@@ -347,7 +402,7 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
                 if (SUCCEEDED(volta)) {
                     confirmarArquivo();
                     quadroDesdeVolta = false;
-                    baseTs = -1;
+                    baseTs = ultimoTs = ultimoQuadro = -1;
                     continue;
                 }
                 Log(L"papel animado: busca ao início falhou (0x%08X); reabrindo o vídeo", (unsigned)volta);
@@ -368,7 +423,7 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
             w = nw; h = nh; fps = nf;
             quadroDesdeVolta = false;
             reabriuSemQuadro = true;
-            baseTs = -1;
+            baseTs = ultimoTs = ultimoQuadro = -1;
             continue;
         }
         if (flags & MF_SOURCE_READERF_ERROR) {
@@ -378,21 +433,40 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
         }
         if (!sample) continue;  // tique do fluxo, sem quadro
 
-        // alguns leitores entregam carimbos zerados: anda pelo intervalo do quadro
-        if (ts <= 0) ts = (baseTs >= 0 ? baseTs : 0) + (LONGLONG)(10000000.0 / std::max(1.0, fps));
-        if (baseTs < 0 || ts < baseTs) { baseTs = ts; baseTick = GetTickCount(); }
-        else {
+        // Alguns leitores entregam carimbos zerados: sintetiza uma linha do tempo monotônica.
+        if (ts <= 0) ts = (ultimoTs >= 0 ? ultimoTs : 0) + (LONGLONG)(10000000.0 / std::max(1.0, fps));
+        const bool novoRitmo = baseTs < 0 || ts < baseTs;
+        if (novoRitmo) { baseTs = ts; baseTick = GetTickCount(); ultimoQuadro = -1; }
+        ultimoTs = ts;
+        if (!novoRitmo) {
             double alvo = (double)(ts - baseTs) / 10000.0;
             double agora = (double)(GetTickCount() - baseTick);
             if (alvo > agora + 1) {
                 DWORD ms = (DWORD)std::min(alvo - agora, 1000.0);
                 if (WaitForSingleObject(g_stop, ms) == WAIT_OBJECT_0) { sample->Release(); return false; }
-                if (g_pausa.load()) { baseTs = -1; sample->Release(); continue; }  // pausou: descarta e retoma o ritmo
+                if (g_pausa.load()) { baseTs = ultimoTs = ultimoQuadro = -1; sample->Release(); continue; }  // pausou: descarta e retoma o ritmo
+                agora = (double)(GetTickCount() - baseTick);
             }
+            if (agora - alvo > std::max(50.0, 2000.0 / std::max(1.0, fps))) {
+                // Reanchor instead of discarding every late frame when decoding remains slower than real time.
+                baseTs = ts;
+                baseTick = GetTickCount();
+            }
+        }
+        const LONGLONG intervaloMinimo = 10000000 / 30;
+        if (ultimoQuadro >= 0 && ts >= ultimoQuadro && ts - ultimoQuadro < intervaloMinimo) {
+            sample->Release();
+            continue;
+        }
+        HWND ctl = g_ctl.load();
+        if (ctl && g_postado.load()) {
+            sample->Release();
+            continue;
         }
         if (CopiarQuadro(sample, w, h, geracao)) {
             quadroDesdeVolta = true;
             reabriuSemQuadro = false;
+            ultimoQuadro = ts;
         }
         sample->Release();
     }
@@ -400,6 +474,8 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
 }
 
 void Trabalhar(Config c) {
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL))
+        Log(L"papel animado: não foi possível reduzir a prioridade da thread (%lu)", GetLastError());
     bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     HRESULT mf = MFStartup(MF_VERSION, MFSTARTUP_LITE);
     bool ok = false;
@@ -589,6 +665,10 @@ bool Desenhar(HDC dc, int dw, int dh, const RECT* parte) {
 }
 
 bool Testar(const std::wstring& caminho, std::wstring& resultado) {
+    if (!TestarOrientacaoLinhas()) {
+        resultado = L"internal video row-orientation test failed";
+        return false;
+    }
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(com)) {
         wchar_t msg[96];
