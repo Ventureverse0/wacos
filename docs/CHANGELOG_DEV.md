@@ -10,6 +10,94 @@
 
 ---
 
+## 2026-12-07 — Conservative performance optimization, Phase 4 (Batch D — glass/backdrop)
+
+### What changed
+
+In the real-glass renderer (`backdrop.cpp`), the three D2D brushes that every piece uses — the tint
+(`ID2D1SolidColorBrush`), the white inner veil (another `ID2D1SolidColorBrush`) and the 2.5% noise
+(`ID2D1BitmapBrush`) — were created and released on **every** `DrawPiece()` call. That is the same
+"per-piece, per-frame allocation" pattern the file already fixed for its D2D **effects** in
+November 2026 (the `FxCache`/`Fx` comment at the top of `DrawPiece`).
+
+The effects cache was extended to hold the brushes too, reusing the identical lifetime/ownership rule
+(the cached resources belong to one `ID2D1DeviceContext`; switching context releases the old set
+before adopting the new one, and the context is held with an `AddRef` so its address cannot be
+reused):
+
+- `struct FxCache` gained `ID2D1SolidColorBrush* solido` and `ID2D1BitmapBrush* ruido`.
+- New helpers `FxSolta()` / `FxSegura(dc)` / `PincelSolido(dc)` / `PincelRuido(dc)`.
+- `Fx()` now delegates the context switch to `FxSegura()` (no behaviour change).
+- `DrawPiece()` uses `PincelSolido(dc)` for both the tint and the veil (the colour is applied with
+  `SetColor()` per piece instead of recreating the brush) and `PincelRuido(dc)` for the noise.
+
+### Why it changed
+
+`DrawPiece()` runs once per glass piece per redraw. When content behind the glass changes (a video,
+text scrolling behind the Dock, a window being dragged), that is up to ~60 times per second. Before
+this change each call allocated and freed up to three D2D brush resources; the effects next to them
+were already cached, so the brushes were the remaining per-frame resource churn. The tint and veil
+colours vary per call, but a D2D solid-colour brush can be recoloured with `SetColor()` — no need to
+recreate it; the noise brush is fully constant.
+
+### Files modified
+
+| File | Change |
+|---|---|
+| `src/shell/backdrop.cpp` | `FxCache` + new `FxSolta`/`FxSegura`/`PincelSolido`/`PincelRuido`; `Fx()` refactored onto `FxSegura()`; `DrawPiece()` brush use sites rewritten |
+
+(Diff: +34 / −17 in `backdrop.cpp`.)
+
+### New dependencies
+
+None.
+
+### Build commands executed + results
+
+**Not executed.** This session runs in a Linux sandbox with no MSVC toolchain, no MinGW cross
+compiler and no Windows SDK / Media Foundation headers (`cl.exe` and `x86_64-w64-mingw32-g++` are
+absent; only `clang++`/`g++` without Windows headers). Per the project's verification rules, no
+build result is claimed. The change must be compiled on Windows with `build.cmd shell`.
+
+### Tests performed + results
+
+Static only: the diff was reviewed against the surrounding code; all references to `g_fx` and the new
+helpers are self-contained in `backdrop.cpp`; the old per-call `CreateSolidColorBrush` /
+`CreateBitmapBrush` sites are all replaced; no other translation unit references `g_fx`.
+
+### Performance observations (before → after)
+
+**Not measured** (no runtime here). Expected: up to three D2D brush creations/`Release`s removed per
+`DrawPiece()` call, i.e. up to ~180 resource operations per second per visible real-glass piece under
+sustained content change. Note the real glass is only active when Liquid Glass + "Real glass" are on
+(`vidro_real=1`); when the glass is off (which the baseline notes recorded as `real=0`), `DrawPiece`
+is not called and this change has no effect. No visual output is altered: same colours, same opacity,
+same noise bitmap and parameters.
+
+### Known limitations
+
+- Unverified at runtime / not compiled here.
+- Cached brushes, like the cached effects beside them, are tied to one device context; alternating
+  between different glass surfaces still recreates them (identical to the existing effect-cache
+  behaviour — no regression, just no gain in that case). With one surface redrawn repeatedly (the
+  common case) the brush is reused.
+- Device-loss handling is unchanged (this file did not recreate the cached effects on device loss
+  either).
+
+### Manual steps required from the owner
+
+1. On Windows: `build.cmd shell` (must exit 0).
+2. Run with Liquid Glass + Real glass on and a video/animating window behind the Dock or menu bar;
+   confirm the glass looks identical (tint, veil, noise) to before.
+
+### How to revert
+
+`git checkout -- src/shell/backdrop.cpp` (or restore the single hunk): revert `DrawPiece()` to create
+and `Release()` the three brushes per call and drop the `solido`/`ruido` members and the
+`FxSolta`/`FxSegura`/`PincelSolido`/`PincelRuido` helpers.
+
+---
+
 ## 2026-12-02 — CI smoke build of every target
 
 ### What changed

@@ -1491,17 +1491,40 @@ ID2D1Bitmap* MapFor(int w, int h, float rad, float bezel, float dmax, float scal
 }
 
 // Desenha uma peça: a tela atrás de [sx, sy, sx + w, sy + h] (px da tela capturada) em (ox, oy) do dc
-// Os efeitos do vidro ficam guardados (por contexto de desenho) em vez de criados a cada peça a cada quadro: eram 5
-// (10 com a aberração cromática) por peça, ~60 vezes por segundo com uma janela mudando atrás do vidro (17/11/2026)
-struct FxCache { ID2D1DeviceContext* dc = nullptr; ID2D1Effect* e[10]{}; } g_fx;
+// Os efeitos e os pincéis fixos do vidro ficam guardados (por contexto de desenho) em vez de criados a cada peça a
+// cada quadro: eram 5 efeitos (10 com a aberração cromática) e 3 pincéis (tinta, véu e ruído) por peça, ~60 vezes por
+// segundo com uma janela mudando atrás do vidro (17/11/2026).
+struct FxCache {
+    ID2D1DeviceContext* dc = nullptr;
+    ID2D1Effect* e[10]{};
+    ID2D1SolidColorBrush* solido = nullptr;  // tinta e véu (a cor entra por SetColor a cada peça, sem recriar o pincel)
+    ID2D1BitmapBrush* ruido = nullptr;       // ruído de 2,5% (bitmap fixo, sempre os mesmos parâmetros)
+} g_fx;
+void FxSolta() {  // o contexto trocou: solta o que era dele (os pincéis antes do contexto, que os criou)
+    for (auto& e : g_fx.e) if (e) { e->Release(); e = nullptr; }
+    if (g_fx.solido) { g_fx.solido->Release(); g_fx.solido = nullptr; }
+    if (g_fx.ruido) { g_fx.ruido->Release(); g_fx.ruido = nullptr; }
+    if (g_fx.dc) { g_fx.dc->Release(); g_fx.dc = nullptr; }
+}
+void FxSegura(ID2D1DeviceContext* dc) {  // garante que os guardados são os deste contexto
+    if (g_fx.dc == dc) return;
+    FxSolta();
+    g_fx.dc = dc; dc->AddRef();  // segura o contexto: o ponteiro não pode ser reaproveitado por outro enquanto guardado
+}
 ID2D1Effect* Fx(ID2D1DeviceContext* dc, int i, REFCLSID id) {
-    if (g_fx.dc != dc) {
-        for (auto& e : g_fx.e) if (e) { e->Release(); e = nullptr; }
-        if (g_fx.dc) g_fx.dc->Release();
-        g_fx.dc = dc; dc->AddRef();  // segura o contexto: o ponteiro não pode ser reaproveitado por outro enquanto guardado
-    }
+    FxSegura(dc);
     if (!g_fx.e[i]) dc->CreateEffect(id, &g_fx.e[i]);
     return g_fx.e[i];
+}
+ID2D1SolidColorBrush* PincelSolido(ID2D1DeviceContext* dc) {  // tinta e véu: um só pincel, a cor muda por peça
+    FxSegura(dc);
+    if (!g_fx.solido) dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &g_fx.solido);
+    return g_fx.solido;
+}
+ID2D1BitmapBrush* PincelRuido(ID2D1DeviceContext* dc) {
+    FxSegura(dc);
+    if (!g_fx.ruido && noise) dc->CreateBitmapBrush(noise, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP), D2D1::BrushProperties(0.025f), &g_fx.ruido);
+    return g_fx.ruido;
 }
 
 void DrawPiece(ID2D1DeviceContext* dc, float ox, float oy, float sx, float sy, float w, float h, float rad, float px, D2D1_COLOR_F tint, bool withTint, float minFrost = 0) {
@@ -1580,25 +1603,19 @@ void DrawPiece(ID2D1DeviceContext* dc, float ox, float oy, float sx, float sy, f
         } else dc->DrawImage(disp, D2D1::Point2F(ox, oy), D2D1::RectF(sx, sy, sx + w, sy + h), D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
     }
     if (withTint) {
-        ID2D1SolidColorBrush* b = nullptr;
         D2D1_COLOR_F t = backdrop::AdjustTint(tint);
         // peças com texto (Spotlight, Central): a tinta não some com a "Transparência do vidro" no mínimo,
         // senão o texto fica sobre o fundo quase nítido e não dá para ler
         // (17/11/2026, o usuário: o painel de Apps sobre uma página branca ficou branco, nomes ilegíveis): no mínimo 70 %
         // da tinta normal; daí para cima segue o slider
         if (minFrost > 0) t.a = std::max(t.a, tint.a * std::min(1.f, 0.70f + 0.6f * g_style.tintK));
-        dc->CreateSolidColorBrush(t, &b);
-        if (b) { dc->FillRectangle(D2D1::RectF(ox, oy, ox + w, oy + h), b); b->Release(); }
+        if (ID2D1SolidColorBrush* b = PincelSolido(dc)) { b->SetColor(t); dc->FillRectangle(D2D1::RectF(ox, oy, ox + w, oy + h), b); }
     }
     {   // véu branco de 5% por dentro (rgba(255,255,255,0.05) do estudo; a referência é mais clara por dentro)
-        ID2D1SolidColorBrush* v = nullptr;
-        dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.05f * std::min(1.f, 2 * g_style.tintK)), &v);  // some com a transparência no mínimo (no Golden Gate fica)
-        if (v) { dc->FillRectangle(D2D1::RectF(ox, oy, ox + w, oy + h), v); v->Release(); }
+        if (ID2D1SolidColorBrush* v = PincelSolido(dc)) { v->SetColor(D2D1::ColorF(1, 1, 1, 0.05f * std::min(1.f, 2 * g_style.tintK))); dc->FillRectangle(D2D1::RectF(ox, oy, ox + w, oy + h), v); }  // some com a transparência no mínimo (no Golden Gate fica)
     }
     if (noise) {  // ruído de 2,5%: some com os degraus de cor do desfoque
-        ID2D1BitmapBrush* nb = nullptr;
-        dc->CreateBitmapBrush(noise, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP), D2D1::BrushProperties(0.025f), &nb);
-        if (nb) { dc->FillRectangle(D2D1::RectF(ox, oy, ox + w, oy + h), nb); nb->Release(); }
+        if (ID2D1BitmapBrush* nb = PincelRuido(dc)) dc->FillRectangle(D2D1::RectF(ox, oy, ox + w, oy + h), nb);
     }
     if (ID2D1Bitmap* sp = withTint ? nullptr : SpecFor((int)std::ceil(w), (int)std::ceil(h), rad, px, ui::Dark()))  // brilho especular da borda (as peças: quem desenha por cima faz o liquid::Rim)
         dc->DrawBitmap(sp, D2D1::RectF(ox, oy, ox + std::ceil(w), oy + std::ceil(h)), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
