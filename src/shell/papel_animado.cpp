@@ -290,6 +290,10 @@ bool CopiarLinhas(const BYTE* topo, LONG stride, int w, int h, BYTE* destino) {
     const size_t linha = (size_t)w * 4;
     const size_t pitch = (size_t)(stride < 0 ? -(int64_t)stride : stride);
     if (pitch < linha || pitch > (size_t)(std::numeric_limits<std::ptrdiff_t>::max)() / (size_t)h) return false;
+    if (stride > 0 && pitch == linha) {
+        memcpy(destino, topo, linha * (size_t)h);
+        return true;
+    }
     for (int y = 0; y < h; y++)
         memcpy(destino + (size_t)y * linha, topo + (std::ptrdiff_t)y * stride, linha);
     return true;

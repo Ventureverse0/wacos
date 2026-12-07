@@ -1,17 +1,17 @@
-// Captura de Tela do macOS (Cmd+Shift+3/4/5) no lugar da Ferramenta de Captura: WacOSScreenshot.exe.
-// Fica residente (o Shell abre com /residente, sem janela visível) para a mira aparecer na hora: o Shell
+// macOS Screenshot (Cmd+Shift+3/4/5) instead of Snipping Tool: WacOSScreenshot.exe.
+// It remains resident (the Shell opens with /resident, without a visible window) so the crosshair appears immediately: the Shell
 // manda a mensagem registrada "SequoiaCaptura" para a janela "SequoiaCapturaMsg" (wParam 3 = tela inteira,
-// 4 = região/janela, 5 = barra de ferramentas; lParam 1 = Ctrl seguro: só para a área de transferência).
-// Linha de comando: /3 /4 /5 [/c] (já captura; com outro aberto, repassa para ele), /residente.
+// 4 = region/window, 5 = toolbar; lParam 1 = Safe Ctrl: clipboard only).
+// Command line: /3 /4 /5 [/c] (already captures; with another open, forwards it to him), /resident.
 //
-// Como no Mac: a tela é congelada no instante do atalho (a foto é tirada antes de qualquer janela nossa
+// As on Mac: the screen is frozen at the moment of the shortcut (the photo is taken before any of our windows
 // aparecer) e as janelas que cobrem cada monitor mostram essa foto com a mira, o escurecimento e a barra.
-// A janela é fotografada sozinha pela captura do Windows (Windows.Graphics.Capture), mesmo coberta, com os
-// cantos arredondados e a sombra do Mac em PNG transparente. Coordenadas sempre em pixels físicos (o
-// processo é Per-Monitor V2): DPI alto e vários monitores saem certos.
+// The window is photographed alone by Windows Capture (Windows.Graphics.Capture), even covered, with the
+// rounded corners and Mac shadow in transparent PNG. Coordinates always in physical pixels (the
+// process is Per-Monitor V2): high DPI and multiple monitors come out ok.
 #define NOMINMAX
 #include <windows.h>
-#include "../comum/fonte_cjk.h" // a reserva para coreano, japonês e chinês
+#include "../comum/fonte_cjk.h" // the reservation for Korean, Japanese and Chinese
 #include <windowsx.h>
 #include <unknwn.h>
 #include <d2d1.h>
@@ -79,17 +79,17 @@ static double Now() {
 
 template <class T> static void Rel(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
-// ---------------------------------------------------------------- opções (Shell\captura.txt)
+// ----------------------------------------------------------------options (Shell\captura.txt)
 struct Cfg {
-    // 0 Mesa, 1 Documentos, 2 Área de Transferência, 3 Imagens › Capturas de Tela, 4 Outro Local (pasta em "outro")
-    // padrão: Imagens › Capturas de Tela, a pasta do Windows (issue #8: as capturas iam para a Mesa e a pessoa não achava)
+    // 0 Table, 1 Documents, 2 Clipboard, 3 Pictures › Screenshots, 4 Other Location (folder in "other")
+    // default: Images › Screenshots, the Windows folder (issue #8: the screenshots went to the Table and the person couldn't find it)
     int dest = 3;
     std::wstring other;
     int timer = 0;     // 0, 5, 10 segundos
-    int mode = 2;      // última ferramenta da barra: 0 tela inteira, 1 janela, 2 região
+    int mode = 2;      // last tool on the bar: 0 full screen, 1 window, 2 region
     bool thumb = true, remember = true, pointer = false, hasSel = false;
-    bool copiar = true;  // salvou em arquivo: copia também (issue #34: colar logo depois, como no Windows)
-    RECT sel{};        // última região (pixels físicos da área de trabalho virtual)
+    bool copiar = true;  // saved to file: copy too (issue #34: paste right after, as in Windows)
+    RECT sel{};        // last region (physical pixels of the virtual desktop)
 } g_cfg;
 
 static std::wstring CfgDir() {
@@ -138,7 +138,7 @@ static void SaveCfg() {
     fclose(fp);
 }
 
-// ---------------------------------------------------------------- monitores
+// ----------------------------------------------------------------monitors
 struct Mon { HMONITOR h = nullptr; RECT rc{}, work{}; float sc = 1; bool primary = false; };
 
 static std::vector<Mon> Monitors() {
@@ -160,8 +160,8 @@ static int MonIndexAt(const std::vector<Mon>& ms, POINT p) {
 
 static POINT Center(const RECT& r) { return { (r.left + r.right) / 2, (r.top + r.bottom) / 2 }; }
 
-// ---------------------------------------------------------------- imagens
-struct Img { int w = 0, h = 0; std::vector<BYTE> px; bool alpha = false; };  // BGRA, alfa direto (não pré-multiplicado)
+// ----------------------------------------------------------------images
+struct Img { int w = 0, h = 0; std::vector<BYTE> px; bool alpha = false; };  // BGRA, direct alpha (not pre-multiplied)
 struct Shot { RECT vr{}; Img img; HCURSOR cur = nullptr; POINT curPt{}; };
 
 static bool Snap(Shot& s) {
@@ -170,8 +170,8 @@ static bool Snap(Shot& s) {
     s.vr.right = s.vr.left + GetSystemMetrics(SM_CXVIRTUALSCREEN); s.vr.bottom = s.vr.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int w = s.vr.right - s.vr.left, h = s.vr.bottom - s.vr.top;
     bool ok = false;
-    // vidro real do Shell (Liquid Glass): Dock, barra de menus e painéis ficam fora das capturas para o
-    // vidro não ver a si mesmo; na hora da foto, o Shell os mostra (e esconde de novo logo depois)
+    // real Shell glass (Liquid Glass): Dock, menu bar and panels are left out of the captures for the
+    // glass does not see itself; when taking the photo, Shell shows them (and hides them again soon after)
     static UINT vis = RegisterWindowMessageW(L"ShellCapturaVisivel");
     HWND vidro = FindWindowW(L"ShellMensagens", nullptr);
     if (vidro) SendMessageTimeoutW(vidro, vis, 1, 0, SMTO_ABORTIFHUNG, 300, nullptr);
@@ -199,7 +199,7 @@ static bool Snap(Shot& s) {
     return ok;
 }
 
-static Img Crop(const Img& s, RECT r) {  // r nas coordenadas da imagem
+static Img Crop(const Img& s, RECT r) {  // r in image coordinates
     r.left = std::clamp<LONG>(r.left, 0, s.w); r.right = std::clamp<LONG>(r.right, 0, s.w);
     r.top = std::clamp<LONG>(r.top, 0, s.h); r.bottom = std::clamp<LONG>(r.bottom, 0, s.h);
     Img o; o.w = r.right - r.left; o.h = r.bottom - r.top; o.alpha = s.alpha;
@@ -209,7 +209,7 @@ static Img Crop(const Img& s, RECT r) {  // r nas coordenadas da imagem
     return o;
 }
 
-// o ponteiro do mouse (opção "Mostrar Ponteiro do Mouse") por cima de uma imagem opaca
+// the mouse pointer ("Show Mouse Pointer" option) over an opaque image
 static void DrawPointer(Img& im, POINT origin, HCURSOR c, POINT pt) {
     if (!c || im.w <= 0 || im.alpha) return;
     ICONINFO ii{};
@@ -240,7 +240,7 @@ static bool EncodePng(const Img& im, float dpi, IStream* st) {
     if (SUCCEEDED(g_wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(st, WICBitmapEncoderNoCache)) &&
         SUCCEEDED(enc->CreateNewFrame(&fr, &bag)) && SUCCEEDED(fr->Initialize(bag))) {
         fr->SetSize(im.w, im.h);
-        fr->SetResolution(dpi, dpi);  // como o Mac grava 144 ppp nas telas Retina
+        fr->SetResolution(dpi, dpi);  // how Mac records 144 dpi on Retina displays
         WICPixelFormatGUID want = im.alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR, fmt = want;
         fr->SetPixelFormat(&fmt);
         HRESULT hr = E_FAIL;
@@ -272,7 +272,7 @@ static bool SavePng(const Img& im, float dpi, const std::wstring& path) {
     return ok;
 }
 
-// área de transferência: "PNG" (com transparência) e CF_DIB (sobre branco, para quem não lê PNG)
+// clipboard: "PNG" (with transparency) and CF_DIB (over white, for those who don't read PNG)
 static bool ToClipboard(const Img& im, float dpi) {
     HGLOBAL png = nullptr;
     IStream* ms = nullptr;
@@ -292,7 +292,7 @@ static bool ToClipboard(const Img& im, float dpi) {
         bh.biXPelsPerMeter = bh.biYPelsPerMeter = (LONG)std::lround(dpi / 0.0254f);
         memcpy(p, &bh, sizeof(bh));
         BYTE* d = p + sizeof(bh);
-        for (int y = 0; y < im.h; y++) {  // de baixo para cima
+        for (int y = 0; y < im.h; y++) {  // from bottom to top
             const BYTE* s = &im.px[(size_t)(im.h - 1 - y) * row];
             BYTE* o = d + (size_t)y * row;
             for (int x = 0; x < im.w; x++, s += 4, o += 4) {
@@ -316,7 +316,7 @@ static bool ToClipboard(const Img& im, float dpi) {
     return ok;
 }
 
-// ---------------------------------------------------------------- janelas
+// ----------------------------------------------------------------windows
 struct WinItem { HWND h; RECT r; };
 
 static std::vector<WinItem> ListWindows() {
@@ -327,7 +327,7 @@ static std::vector<WinItem> ListWindows() {
         DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
         if (pid == me) continue;
         LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
-        if (ex & WS_EX_TRANSPARENT) continue;  // sombras e camadas que deixam o clique passar
+        if (ex & WS_EX_TRANSPARENT) continue;  // shadows and layers that let the click pass
         BOOL cloaked = FALSE; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
         if (cloaked) continue;
         if (ex & WS_EX_LAYERED) {
@@ -344,7 +344,7 @@ static std::vector<WinItem> ListWindows() {
     return v;
 }
 
-// Windows.Graphics.Capture de uma janela só: a imagem dela inteira mesmo se estiver coberta
+// Windows.Graphics.Capture of a single window: the entire image even if it is covered
 static ID3D11Device* g_d3d;
 static ID3D11DeviceContext* g_ctx;
 
@@ -363,7 +363,7 @@ static bool WgcWindow(HWND h, const RECT& efb, Img& out, HMONITOR mon = nullptr)
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         try {
             // o dispositivo WinRT nasce nesta thread (MTA): criado na thread da janela (STA, parada no join)
-            // as chamadas voltariam para ela e travavam
+            // the calls would come back to her and hang
             winrt::com_ptr<IDXGIDevice> dx;
             g_d3d->QueryInterface(IID_PPV_ARGS(dx.put()));
             winrt::com_ptr<::IInspectable> insp;
@@ -388,7 +388,7 @@ static bool WgcWindow(HWND h, const RECT& efb, Img& out, HMONITOR mon = nullptr)
                     D3D11_TEXTURE2D_DESC d{}; tex->GetDesc(&d);
                     auto cs = f.ContentSize();
                     int fw = std::min<int>(cs.Width, (int)d.Width), fh = std::min<int>(cs.Height, (int)d.Height);
-                    // o quadro é a janela inteira (com a borda invisível) ou só a parte visível (EXTENDED_FRAME_BOUNDS)
+                    // the frame is the entire window (with the invisible border) or just the visible part (EXTENDED_FRAME_BOUNDS)
                     RECT wr = efb; if (!mon) GetWindowRect(h, &wr);
                     RECT s{ 0, 0, efb.right - efb.left, efb.bottom - efb.top };
                     if (fw == wr.right - wr.left && fh == wr.bottom - wr.top) OffsetRect(&s, efb.left - wr.left, efb.top - wr.top);
@@ -419,7 +419,7 @@ static bool WgcWindow(HWND h, const RECT& efb, Img& out, HMONITOR mon = nullptr)
     return ok;
 }
 
-// cantos arredondados do Windows 11 (alfa direto)
+// Windows 11 rounded corners (direct alpha)
 static void Corners(Img& im, float r) {
     int R = (int)std::ceil(r);
     for (int y = 0; y < R && y < im.h; y++)
@@ -435,7 +435,7 @@ static void Corners(Img& im, float r) {
         }
 }
 
-// perfil 1D do desfoque gaussiano de um intervalo [a, b] (a sombra de um retângulo é o produto de dois)
+// 1D profile of the Gaussian blur of a range [a, b] (the shadow of a rectangle is the product of two)
 static std::vector<float> Profile(int n, float a, float b, float sig) {
     std::vector<float> v(n);
     float k = 1.f / (sig * 1.41421356f);
@@ -443,7 +443,7 @@ static std::vector<float> Profile(int n, float a, float b, float sig) {
     return v;
 }
 
-// a sombra das janelas do Mac em volta da foto (PNG transparente, como o Cmd+Shift+4 e Espaço)
+// the shadow of the Mac windows around the photo (transparent PNG, like Cmd+Shift+4 and Space)
 static Img WithShadow(const Img& win, float sc) {
     float sig = 17 * sc, off = 13 * sc;
     int side = (int)std::ceil(2.6f * sig), top = std::max(0, side - (int)off), bot = side + (int)off;
@@ -451,7 +451,7 @@ static Img WithShadow(const Img& win, float sc) {
     o.px.assign((size_t)o.w * o.h * 4, 0);
     float x0 = (float)side, x1 = (float)(side + win.w), y0 = (float)top, y1 = (float)(top + win.h);
     auto px = Profile(o.w, x0 + 2 * sc, x1 - 2 * sc, sig), py = Profile(o.h, y0 + off, y1 + off, sig);  // sombra larga, para baixo
-    auto qx = Profile(o.w, x0, x1, 1.2f * sc), qy = Profile(o.h, y0 + 0.5f * sc, y1 + 0.5f * sc, 1.2f * sc);  // contorno fino
+    auto qx = Profile(o.w, x0, x1, 1.2f * sc), qy = Profile(o.h, y0 + 0.5f * sc, y1 + 0.5f * sc, 1.2f * sc);  // fine contour
     for (int y = 0; y < o.h; y++)
         for (int x = 0; x < o.w; x++) {
             float a1 = 0.48f * px[x] * py[y], a2 = 0.28f * qx[x] * qy[y];
@@ -484,13 +484,13 @@ static Img WindowImage(HWND h, const RECT& efb, const Shot* shot, bool shadow, f
     LONG ex = GetWindowLongW(h, GWL_EXSTYLE), st = GetWindowLongW(h, GWL_STYLE);
     bool layered = (ex & WS_EX_LAYERED) != 0;
     if (WgcWindow(h, efb, im)) {
-        if (layered) {  // transparência de verdade: tira a pré-multiplicação
+        if (layered) {  // real transparency: removes pre-multiplication
             for (size_t i = 0; i < im.px.size(); i += 4) {
                 int a = im.px[i + 3];
                 if (a > 0 && a < 255) for (int k = 0; k < 3; k++) im.px[i + k] = (BYTE)std::min(255, im.px[i + k] * 255 / a);
             }
         } else for (size_t i = 3; i < im.px.size(); i += 4) im.px[i] = 255;
-    } else if (shot) {  // sem a captura do Windows: o pedaço da foto da tela
+    } else if (shot) {  // without Windows capture: the screen shot chunk
         RECT r = efb; OffsetRect(&r, -shot->vr.left, -shot->vr.top);
         im = Crop(shot->img, r);
     }
@@ -501,7 +501,7 @@ static Img WindowImage(HWND h, const RECT& efb, const Shot* shot, bool shadow, f
     return im;
 }
 
-// ---------------------------------------------------------------- desenho (Direct2D)
+// ----------------------------------------------------------------drawing (Direct2D)
 static IDWriteTextFormat* Fmt(float px, DWRITE_FONT_WEIGHT wt = DWRITE_FONT_WEIGHT_NORMAL) {
     static std::map<std::pair<int, int>, IDWriteTextFormat*> cache;
     auto key = std::make_pair((int)std::lround(px * 10), (int)wt);
@@ -536,7 +536,7 @@ static std::wstring PickFamily(std::initializer_list<const wchar_t*> names) {
     return out;
 }
 
-// janela em camadas (miniatura, contagem regressiva): desenha num DIB com Direct2D e UpdateLayeredWindow
+// layered window (thumbnail, countdown): draws in a DIB with Direct2D and UpdateLayeredWindow
 struct Layer {
     HWND h = nullptr; HDC mdc = nullptr; HBITMAP bm = nullptr; HGDIOBJ old = nullptr; void* bits = nullptr; int w = 0, hh = 0;
     ID2D1DCRenderTarget* rt = nullptr;
@@ -574,8 +574,8 @@ static void Shutter() {
     PlaySoundW((g_root + L"\\sons\\mac\\Screen_Capture.wav").c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
 }
 
-// Onde a captura vai (issue #8): Mesa, Documentos, Imagens › Capturas de Tela (a pasta "Screenshots" do Windows,
-// criada se não existir) ou a pasta escolhida em "Outro Local…" (se ela sumiu: Capturas de Tela)
+// Where the screenshot goes (issue #8): Desktop, Documents, Pictures › Screenshots (the Windows "Screenshots" folder,
+// created if it doesn't exist) or the folder chosen in "Another Location…" (if it disappeared: Screenshots)
 static std::wstring Known(REFKNOWNFOLDERID id, DWORD flags = 0) {
     PWSTR p = nullptr; std::wstring d;
     if (SUCCEEDED(SHGetKnownFolderPath(id, flags, nullptr, &p))) d = p;
@@ -597,7 +597,7 @@ static std::wstring DestFolder() {
     return Known(g_cfg.dest == 1 ? FOLDERID_Documents : FOLDERID_Desktop);
 }
 
-// "Outro Local…": escolher a pasta (o Abrir do Windows, que o WacOS troca pelo Finder quando ligado)
+// "Other Location…": choose the folder (Windows Open, which WacOS exchanges for the Finder when connected)
 static bool PickOtherFolder(HWND owner) {
     IFileOpenDialog* d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d))) || !d) return false;
@@ -620,10 +620,10 @@ static bool PickOtherFolder(HWND owner) {
     return ok;
 }
 
-// Abrir a captura na Pré-Visualização, como no Mac (antes ia para o app padrão de imagens: as Fotos do Windows).
-// O exe vem da pasta da instalação atual (o Shell sabe qual é: a janela de mensagens dele), não da pasta deste
-// processo: a Captura residente continua rodando depois de uma atualização, de dentro de SequoiaBinariosAntigos,
-// onde a Pré-Visualização não existe com o nome certo nem tem a WacOSWindow.dll ao lado (sem a barra do Mac)
+// Open the capture in Preview, like on the Mac (before I went to the default image app: Windows Photos).
+// The exe comes from the current installation folder (the Shell knows which one it is: its message window), not from this folder
+// process: Resident Capture continues running after an update, from within SequoiaBinariosAntigos,
+// where Preview does not exist with the right name nor does it have WacOSWindow. dll on the side (without the Mac bar)
 static std::wstring AppDir() {
     if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {
         DWORD pid = 0; GetWindowThreadProcessId(sh, &pid);
@@ -636,7 +636,7 @@ static std::wstring AppDir() {
         }
     }
     if (GetFileAttributesW((g_dir + L"\\" EXE_PREVIEW).c_str()) != INVALID_FILE_ATTRIBUTES) return g_dir;
-    std::wstring inst = Known(FOLDERID_LocalAppData) + L"\\Programs\\WacOS\\bin";  // a instalação padrão
+    std::wstring inst = Known(FOLDERID_LocalAppData) + L"\\Programs\\WacOS\\bin";  // the default installation
     if (GetFileAttributesW((inst + L"\\" EXE_PREVIEW).c_str()) != INVALID_FILE_ATTRIBUTES) return inst;
     return g_dir;
 }
@@ -645,7 +645,7 @@ static void OpenShot(const std::wstring& path) {
     bool own = GetFileAttributesW(pv.c_str()) != INVALID_FILE_ATTRIBUTES;
     Logf(L"abrir %ls em %ls", path.c_str(), own ? pv.c_str() : L"(app padrão)");
     if (own) {
-        // pelo CreateProcess, com a pasta do exe como pasta atual (a DLL da barra do Mac é a do lado dele)
+        // by CreateProcess, with the exe folder as the current folder (the Mac bar DLL is the one next to it)
         std::wstring cmd = L"\"" + pv + L"\" \"" + path + L"\"", dir = pv.substr(0, pv.find_last_of(L'\\'));
         STARTUPINFOW si{ sizeof(si) }; PROCESS_INFORMATION pi{};
         if (CreateProcessW(pv.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
@@ -661,7 +661,7 @@ static void ShowThumb(const Img& im, const std::wstring& path, const Mon& m);
 static void DismissThumb();
 static bool g_thumbOn;
 
-// a ilha do Shell mostra "Captura feita" / "Captura copiada" (issue #8: pedido de um aviso no notch)
+// the shell island shows "Capture made" /"Capture copied" (issue #8: request for a notice in the notch)
 static void AvisaShell(bool clip) {
     static UINT msg = RegisterWindowMessageW(L"ShellCapturaFeita");
     if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) PostMessageW(sh, msg, clip ? 1 : 0, 0);
@@ -700,7 +700,7 @@ static void Deliver(std::vector<Img>& ims, const std::vector<float>& dpis, bool 
     if (g_cfg.thumb && !first.empty()) ShowThumb(ims[0], first, where);
 }
 
-// ---------------------------------------------------------------- capturas
+// ----------------------------------------------------------------captures
 enum JobKind { J_SCREENS, J_REGION, J_WINDOW };
 struct Job { JobKind kind = J_SCREENS; RECT r{}; HWND w = nullptr; int mon = -1; bool clip = false, shadow = true; };
 
@@ -719,9 +719,9 @@ static void Run(Job j, Shot* frozen) {
             ims.push_back(Crop(shot->img, r)); dpis.push_back(96 * mons[i].sc);
             pointer(ims.back(), { mons[i].rc.left, mons[i].rc.top });
         }
-        // a miniatura vai para o monitor principal (ou o escolhido)
+        // the thumbnail goes to the main monitor (or the chosen one)
         where = j.mon >= 0 ? j.mon : MonIndexAt(mons, { 0, 0 });
-        // o principal primeiro, como a numeração do Mac
+        // First things first, like Mac numbering
         if (j.mon < 0) for (size_t i = 0; i < mons.size(); i++) if (mons[i].primary && i) { std::swap(ims[0], ims[i]); std::swap(dpis[0], dpis[i]); }
     } else if (j.kind == J_REGION) {
         RECT r = j.r; OffsetRect(&r, -shot->vr.left, -shot->vr.top);
@@ -739,7 +739,7 @@ static void Run(Job j, Shot* frozen) {
     Deliver(ims, dpis, j.clip, mons[where]);
 }
 
-// ---------------------------------------------------------------- sessão interativa (Win+Shift+4 / 5)
+// ----------------------------------------------------------------interactive session (Win+Shift+4 /5)
 enum Mode { M_SCREEN, M_WINDOW, M_REGION };
 enum DragKind { D_NONE, D_NEW, D_MOVE, D_SIZE, D_BAR, D_CLICK };
 enum Btn { B_CLOSE, B_SCREEN, B_WINDOW, B_REGION, B_RSCREEN, B_RREGION, B_OPTIONS, B_CAPTURE, B_COUNT };
@@ -773,18 +773,18 @@ static RECT Norm(POINT a, POINT b) { return { std::min(a.x, b.x), std::min(a.y, 
 static RECT SelNow() {
     if (S.drag == D_NEW) {
         POINT a = S.p0;
-        if (S.alt) a = { 2 * S.p0.x - S.cur.x, 2 * S.p0.y - S.cur.y };  // Option: a partir do centro
+        if (S.alt) a = { 2 * S.p0.x - S.cur.x, 2 * S.p0.y - S.cur.y };  // Option: from the center
         return Norm(a, S.cur);
     }
     return S.sel;
 }
 
-// a mira do Mac: cruz fina preta com contorno branco
+// Mac crosshair: thin black cross with white outline
 static HCURSOR MakeCross(float sc) {
     int R = std::max(8, (int)std::lround(11 * sc)), n = 2 * R + 1;
     std::vector<uint32_t> px((size_t)n * n, 0);
-    int t = std::max(1, (int)std::lround(sc));  // espessura da linha preta
-    int o = std::max(1, (int)std::lround(sc));  // contorno branco
+    int t = std::max(1, (int)std::lround(sc));  // black line thickness
+    int o = std::max(1, (int)std::lround(sc));  // white outline
     auto box = [&](int x0, int y0, int x1, int y1, uint32_t c) {
         for (int y = std::max(0, y0); y <= std::min(n - 1, y1); y++) for (int x = std::max(0, x0); x <= std::min(n - 1, x1); x++) px[(size_t)y * n + x] = c;
     };
@@ -805,7 +805,7 @@ static HCURSOR MakeCross(float sc) {
     return c ? c : LoadCursorW(nullptr, IDC_CROSS);
 }
 
-// o ponteiro de câmera do modo janela
+// the window mode camera pointer
 static HCURSOR MakeCamera(float sc) {
     int n = std::max(24, (int)std::lround(30 * sc));
 
@@ -827,7 +827,7 @@ static HCURSOR MakeCamera(float sc) {
         simbolo::Sym* s = simbolo::Load(f, L"camera.fill");
         f->Release();
         if (s && b) {
-            // contorno branco grosso e o símbolo cinza-escuro por cima
+            // thick white outline and the dark gray symbol above
             D2D1_RECT_F g{}; s->geo->GetBounds(nullptr, &g);
             float gw = g.right - g.left, gh = g.bottom - g.top, bw = box.right - box.left, bh = box.bottom - box.top;
             float k = std::min(bw / gw, bh / gh);
@@ -883,7 +883,7 @@ static void LayoutBar() {
 }
 
 static bool BtnEnabled(int b) {
-    if (b == B_RSCREEN || b == B_RREGION) return false;  // gravar a tela: ainda não
+    if (b == B_RSCREEN || b == B_RREGION) return false;  // record screen: not yet
     if (b == B_CAPTURE) return S.mode != M_WINDOW;
     return true;
 }
@@ -891,7 +891,7 @@ static bool BtnEnabled(int b) {
 static int BarHit(POINT p) {
     if (!S.bar || !PtInRect(&S.barRc, p)) return -1;
     for (int b = 0; b < B_COUNT; b++) if (PtInRect(&S.btn[b], p)) return b;
-    return -2;  // o fundo da barra
+    return -2;  // the bottom of the bar
 }
 
 static void HandlePoints(const RECT& r, POINT out[8]) {
@@ -947,7 +947,7 @@ static void DrawIcon(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, ID2D1Strok
         break;
     case B_WINDOW:
         rt->DrawRoundedRectangle(rr(24 * sc, 17 * sc), br, lw);
-        // uma janela menor dentro da tela: contorno e barra de título cheia
+        // a smaller window within the screen: outline and full title bar
         rt->DrawRoundedRectangle(rr(14 * sc, 9.5f * sc, 0, 0.5f * sc), br, 1.1f * sc);
         rt->FillRectangle(D2D1::RectF(c.x - 7 * sc, c.y - 4.25f * sc, c.x + 7 * sc, c.y - 1.5f * sc), br);
         break;
@@ -968,7 +968,7 @@ static void DrawBar(Ov& o) {
     float sc = o.m.sc, ox = (float)o.m.rc.left, oy = (float)o.m.rc.top;
     auto L = [&](const RECT& r) { return D2D1::RectF(r.left - ox, r.top - oy, r.right - ox, r.bottom - oy); };
     D2D1_RECT_F bar = L(S.barRc);
-    // sombra suave e o fundo escuro translúcido do HUD do Mac
+    // soft shadow and translucent dark background of the Mac HUD
     for (int i = 4; i >= 1; i--) {
         br->SetColor(D2D1::ColorF(0, 0, 0, 0.05f));
         float g = i * 2.5f * sc;
@@ -1129,7 +1129,7 @@ static void EnsureOverlays(const std::vector<Mon>& ms) {
         Ov o; o.m = m;
         o.h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"SequoiaCapturaTela", L"Captura de Tela", WS_POPUP, m.rc.left, m.rc.top, m.rc.right - m.rc.left, m.rc.bottom - m.rc.top, nullptr, nullptr, g_inst, nullptr);
         BOOL t = TRUE; DwmSetWindowAttribute(o.h, DWMWA_TRANSITIONS_FORCEDISABLED, &t, sizeof(t));
-        int corner = 1; DwmSetWindowAttribute(o.h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));  // sem cantos arredondados
+        int corner = 1; DwmSetWindowAttribute(o.h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));  // no rounded corners
         g_ov.push_back(o);
     }
     for (auto& o : g_ov) CreateTarget(o);
@@ -1154,10 +1154,10 @@ static void EndSession() {
     for (auto& o : g_ov) ShowWindow(o.h, SW_HIDE);
     S.wins.clear();
     S.drag = D_NONE;
-    // A Captura fica residente o dia todo: a foto congelada da tela (3440x1440 = 20 MB aqui) ficava na memória até a próxima
-    // captura quando a sessão era cancelada (Esc). Sai já (quem captura de verdade já levou a dela, Launch).
-    // A cópia na GPU (o.bmp) e o alvo (o.rt) ficam: soltar e recriar não devolve a memória de vídeo (o Direct2D adia a
-    // liberação) e a sessão seguinte subia de 79 para 119 MB de GPU (medido 23/11/2026); reaproveitados, ela fica em 79.
+    // Capture remains resident all day: the frozen photo on the screen (3440x1440 = 20 MB here) would remain in memory until the next
+    // capture when the session was canceled (Esc). Get out now (whoever actually captures it has already taken hers, Launch).
+    // The copy on the GPU (o.bmp) and the target (o.rt) remain: dropping and recreating does not return video memory (Direct2D defers the
+    // release) and the following session increased from 79 to 119 MB of GPU (measured 11/23/2026); reused, it stands at 79.
     S.shot = Shot{};
 }
 
@@ -1178,7 +1178,7 @@ static void Launch(Job j) {
     Run(j, &shot);
 }
 
-static void CaptureNow() {  // Enter ou o botão Capturar
+static void CaptureNow() {  // Enter or the Capture button
     Job j;
     if (S.mode == M_REGION) {
         if (!S.hasSel) return;
@@ -1208,7 +1208,7 @@ static void ShowOptions() {
     items.push_back(item(Tr(L"Documentos"), 102, g_cfg.dest == 1));
     items.push_back(item(Tr(L"Imagens › Capturas de Tela"), 104, g_cfg.dest == 3));
     items.push_back(item(Tr(L"Área de Transferência"), 103, g_cfg.dest == 2));
-    std::wstring otherName;  // a pasta escolhida em "Outro Local…" aparece com o nome dela, como no Mac
+    std::wstring otherName;  // the folder chosen in "Other Location…" appears with its name, as on Mac
     if (!g_cfg.other.empty()) { otherName = g_cfg.other.substr(g_cfg.other.find_last_of(L'\\') + 1); if (otherName.empty()) otherName = g_cfg.other; }
     if (!otherName.empty()) items.push_back(item(otherName.c_str(), 106, g_cfg.dest == 4));
     items.push_back(item(Tr(L"Outro Local…"), 105, false));
@@ -1265,11 +1265,11 @@ static void StartSession(int kind, bool clip) {
     double t0 = Now();
     bool hadThumb = g_thumbOn;
     DismissThumb();
-    if (hadThumb) DwmFlush();  // a miniatura não pode sair na foto
+    if (hadThumb) DwmFlush();  // the thumbnail cannot appear in the photo
     if (kind == 3) {
         Shot sh;
         if (!Snap(sh)) return;
-        Job j; j.kind = J_SCREENS; j.clip = clip || g_cfg.dest == 2;  // o Ctrl vem do Shell (estado na hora do atalho)
+        Job j; j.kind = J_SCREENS; j.clip = clip || g_cfg.dest == 2;  // Ctrl comes from the Shell (state at the time of the shortcut)
         Run(j, &sh);
         Logf(L"Win+Shift+3 em %.0f ms", Now() - t0);
         return;
@@ -1299,7 +1299,7 @@ static void StartSession(int kind, bool clip) {
     S.hover = S.mode == M_WINDOW ? WindowAt(S.cur) : -1;
     S.kb = SetWindowsHookExW(WH_KEYBOARD_LL, KbProc, g_inst, 0);
     double t1 = Now();
-    // escondidas (cloak) enquanto o primeiro quadro é desenhado: a tela não pisca
+    // hidden (cloak) while the first frame is drawn: the screen does not flicker
     for (auto& o : g_ov) {
         BOOL c = TRUE; DwmSetWindowAttribute(o.h, DWMWA_CLOAK, &c, sizeof(c));
         SetWindowPos(o.h, HWND_TOPMOST, o.m.rc.left, o.m.rc.top, o.m.rc.right - o.m.rc.left, o.m.rc.bottom - o.m.rc.top, SWP_SHOWWINDOW | SWP_NOACTIVATE);
@@ -1318,7 +1318,7 @@ static void OnMove(POINT p) {
     S.cur = p;
     switch (S.drag) {
     case D_NEW:
-        if (S.space) { S.p0.x += d.x; S.p0.y += d.y; }  // Espaço seguro: move a seleção
+        if (S.space) { S.p0.x += d.x; S.p0.y += d.y; }  // Safe space: moves the selection
         if (std::abs(S.cur.x - S.p0.x) > 2 || std::abs(S.cur.y - S.p0.y) > 2) S.moved = true;
         break;
     case D_MOVE: {
@@ -1381,7 +1381,7 @@ static void OnUp(POINT p) {
         return;
     }
     if (d == D_NEW) {
-        S.drag = D_NEW;  // para SelNow ver a seleção do arraste
+        S.drag = D_NEW;  // for SelNow to see the drag selection
         RECT r = SelNow();
         S.drag = D_NONE;
         bool big = S.moved && r.right - r.left >= 3 && r.bottom - r.top >= 3;
@@ -1409,7 +1409,7 @@ static void OnKey(UINT vk, bool down) {
     if (vk == VK_SPACE) {
         if (down && !S.space) {
             if (S.drag == D_NEW) S.space = true;
-            else if (!S.bar && S.drag == D_NONE) {  // Cmd+Shift+4 e Espaço: alterna a mira e a câmera de janela
+            else if (!S.bar && S.drag == D_NONE) {  // Cmd+Shift+4 and Space: toggles crosshair and window camera
                 S.mode = S.mode == M_WINDOW ? M_REGION : M_WINDOW;
                 GetCursorPos(&S.cur);
                 S.hover = S.mode == M_WINDOW ? WindowAt(S.cur) : -1;
@@ -1440,13 +1440,13 @@ static LRESULT CALLBACK OvProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP: if (S.on) OnUp(vp()); return 0;
     case WM_RBUTTONUP: return 0;
     case WM_CAPTURECHANGED: if (S.on && S.drag != D_NONE && (HWND)l != h) { S.drag = D_NONE; InvalidateAll(); } return 0;
-    case WM_DPICHANGED: return 0;  // a janela cobre o monitor em pixels físicos; nada a ajustar
+    case WM_DPICHANGED: return 0;  // the window covers the monitor in physical pixels; nothing to adjust
     case WM_CLOSE: if (S.on) EndSession(); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
 
-// ---------------------------------------------------------------- contagem regressiva (Temporizador)
+// ----------------------------------------------------------------countdown (Timer)
 struct Count { Layer L; Job j; int left = 0; float sc = 1; POINT pos{}; };
 static Count* g_count;
 
@@ -1487,10 +1487,10 @@ static void TickCount() {
     g_count->L.Destroy();
     delete g_count; g_count = nullptr;
     DwmFlush();
-    Run(j, nullptr);  // foto nova: o temporizador existe para pegar a tela de agora
+    Run(j, nullptr);  // new photo: the timer exists to capture the screen now
 }
 
-// ---------------------------------------------------------------- miniatura flutuante
+// ----------------------------------------------------------------floating thumbnail
 struct Thumb {
     Layer L; std::wstring path; float sc = 1; POINT home{};
     int phase = 0; double t0 = 0, stayUntil = 0; float off = 0, outFrom = 0; BYTE alpha = 0;
@@ -1548,9 +1548,9 @@ static void ThumbMenu(HWND h) {
     It sep; sep.separator = true;
     std::vector<It> items = { item(Tr(L"Abrir"), 1), item(Tr(L"Editar"), 2), sep, item(Tr(L"Mostrar no Finder"), 3), item(Tr(L"Copiar"), 4), sep, item(Tr(L"Apagar"), 5), item(Tr(L"Fechar"), 6) };
     g_thumb->down = false; g_thumb->hover = true;
-    // a miniatura não ativa (WS_EX_NOACTIVATE): sem a frente, o menu fechava na hora e "Copiar" nunca dava para
-    // clicar (issue #34). Alt com uma tecla sem uso no meio (vkE8, como o MenuMaskKey do AutoHotkey) libera a frente
-    // sem o app de trás tratar o Alt como a tecla de menu.
+    // the thumbnail is not active (WS_EX_NOACTIVATE): without the front, the menu would close immediately and "Copy" would never be possible
+    // click (issue #34). Alt with an unused key in the middle (vkE8, like AutoHotkey's MenuMaskKey) frees up the front
+    // without the back app treating Alt as the menu key.
     { const ULONG_PTR M = 0x53484C4C; keybd_event(VK_MENU, 0, 0, M); keybd_event(0xE8, 0, 0, M); keybd_event(0xE8, 0, KEYEVENTF_KEYUP, M); keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, M); }
     SetForegroundWindow(h);
     POINT pt; GetCursorPos(&pt);
@@ -1559,7 +1559,7 @@ static void ThumbMenu(HWND h) {
     std::wstring path = g_thumb->path;
     switch (id) {
     case 1: OpenShot(path); DestroyThumb(); return;
-    case 2: OpenShot(path); DestroyThumb(); return;  // Editar: a marcação é da Pré-Visualização, como no Mac
+    case 2: OpenShot(path); DestroyThumb(); return;  // Edit: Markup is from Preview, like on Mac
     case 3: {
         std::wstring folder = path.substr(0, path.find_last_of(L'\\'));
         std::wstring finder = AppDir() + L"\\" EXE_FINDER;
@@ -1576,13 +1576,13 @@ static void ThumbMenu(HWND h) {
             double dx = 96, dy = 96; fr->GetResolution(&dx, &dy);
             if (SUCCEEDED(cv->CopyPixels(nullptr, w * 4, (UINT)im.px.size(), im.px.data())) && ToClipboard(im, (float)dx)) {
                 Logf(L"miniatura: copiada");
-                AvisaShell(true);  // a ilha mostra "Captura copiada"
+                AvisaShell(true);  // the island shows "Copied Capture"
             }
         }
         Rel(cv); Rel(fr); Rel(dec);
         return;
     }
-    case 5: {  // para a Lixeira (dá para desfazer)
+    case 5: {  // to the Recycle Bin (you can undo it)
         std::wstring from = path + L'\0';
         SHFILEOPSTRUCTW op{}; op.wFunc = FO_DELETE; op.pFrom = from.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT;
         int r = SHFileOperationW(&op);
@@ -1626,8 +1626,8 @@ static LRESULT CALLBACK ThumbProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int dx = p.x - t.downPt.x, dy = p.y - t.downPt.y;
             if (!t.decided && std::abs(dx) + std::abs(dy) > (int)(6 * t.sc)) {
                 t.decided = true;
-                if (dx > 0 && dx > std::abs(dy) * 1.3) t.swipe = true;  // para a direita: guardar
-                else { ThumbDrag(h); return 0; }                         // para os lados/cima: arrastar o arquivo
+                if (dx > 0 && dx > std::abs(dy) * 1.3) t.swipe = true;  // right: save
+                else { ThumbDrag(h); return 0; }                         // sideways/up: drag the file
             }
             if (t.swipe) { t.off = (float)std::max(0, dx); ThumbPlace(); }
         }
@@ -1643,7 +1643,7 @@ static LRESULT CALLBACK ThumbProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             t.swipe = false;
             if (t.off > 30 * t.sc) ThumbOut(); else t.off = 0;
             ThumbPlace();
-        } else if (!t.decided) {  // clique: abre na Pré-Visualização (como no Mac) e a miniatura some
+        } else if (!t.decided) {  // click: opens in Preview (like on Mac) and the thumbnail disappears
             Logf(L"miniatura: abrir %ls", t.path.c_str());
             OpenShot(t.path);
             DestroyThumb();
@@ -1667,13 +1667,13 @@ static void ShowThumb(const Img& im, const std::wstring& path, const Mon& m) {
     t.margin = std::round(18 * t.sc);
     int W = (int)(t.imgW + 2 * t.margin), H = (int)(t.imgH + 2 * t.margin);
     if (!t.L.Create(L"SequoiaCapturaMiniatura", ThumbProc, W, H, WS_EX_NOACTIVATE)) { DestroyThumb(); return; }
-    // a imagem reduzida (WIC, alta qualidade) e pré-multiplicada para o Direct2D
+    // the image downscaled (WIC, high quality) and pre-multiplied for Direct2D
     IWICBitmap* wb = nullptr; IWICFormatConverter* cv = nullptr; IWICBitmapScaler* scl = nullptr; ID2D1Bitmap* bmp = nullptr;
     if (SUCCEEDED(g_wic->CreateBitmapFromMemory(im.w, im.h, GUID_WICPixelFormat32bppBGRA, im.w * 4, (UINT)im.px.size(), (BYTE*)im.px.data(), &wb)) &&
         SUCCEEDED(g_wic->CreateFormatConverter(&cv)) && SUCCEEDED(cv->Initialize(wb, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
         SUCCEEDED(g_wic->CreateBitmapScaler(&scl)) && SUCCEEDED(scl->Initialize(cv, (UINT)t.imgW, (UINT)t.imgH, WICBitmapInterpolationModeHighQualityCubic)))
         t.L.rt->CreateBitmapFromWicBitmap(scl, &bmp);
-    if (!im.alpha) {  // sombra própria da miniatura (a foto de janela já traz a dela)
+    if (!im.alpha) {  // the miniature's own shadow (the window photo already has its own)
         BYTE* px = (BYTE*)t.L.bits;
         float sig = 7 * t.sc;
         auto ax = Profile(W, t.margin, t.margin + t.imgW, sig), ay = Profile(H, t.margin + 3 * t.sc, t.margin + t.imgH + 3 * t.sc, sig);
@@ -1702,7 +1702,7 @@ static void ShowThumb(const Img& im, const std::wstring& path, const Mon& m) {
     }
     rt->EndDraw();
     Rel(br); Rel(bmp); Rel(scl); Rel(cv); Rel(wb);
-    // canto inferior direito da área de trabalho do monitor
+    // lower right corner of the monitor desktop
     int gap = (int)std::lround(14 * t.sc);
     t.home = { m.work.right - gap - (int)(t.margin + t.imgW), m.work.bottom - gap - (int)(t.margin + t.imgH) };
     t.phase = 0; t.t0 = Now(); t.off = 70 * t.sc; t.alpha = 0;
@@ -1711,16 +1711,16 @@ static void ShowThumb(const Img& im, const std::wstring& path, const Mon& m) {
     g_thumbOn = true;
 }
 
-// ---------------------------------------------------------------- janela de mensagens e início
+// ----------------------------------------------------------------message window and start
 static LRESULT CALLBACK MsgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_CAPTURA && WM_CAPTURA) {
         int kind = (int)w;
         if (kind == 3 || kind == 4 || kind == 5) {
-            if (g_count) return 0;  // contagem em andamento
+            if (g_count) return 0;  // count in progress
             if (S.on) { if (kind == 5 && !S.bar) { EndSession(); StartSession(5, (l & 1) != 0); } return 0; }
             StartSession(kind, (l & 1) != 0);
-        } else if (kind == 0) PostQuitMessage(0);  // sair (wParam 0)
-        else if (kind >= 103 && kind <= 105 && !S.on) {  // diagnóstico (/teste-regiao, /teste-janela, /teste-barra)
+        } else if (kind == 0) PostQuitMessage(0);  // exit (wParam 0)
+        else if (kind >= 103 && kind <= 105 && !S.on) {  // diagnosis (/teste-region, /teste-janela, /teste-bar)
             StartSession(kind == 105 ? 5 : 4, false);
             if (kind == 103 && S.on) { S.drag = D_NEW; S.moved = true; S.p0 = { S.cur.x - 400, S.cur.y - 250 }; }
             if (kind == 104 && S.on) { S.mode = M_WINDOW; S.hover = WindowAt(S.cur); }
@@ -1758,8 +1758,8 @@ static int ParseCmd(const wchar_t* cmd, bool& clip, bool& resident) {
         else if (a == L"/residente" || a == L"--residente") resident = true;
         else if (a == L"/sair" || a == L"--sair") kind = -1;
         else if (a == L"/teste-gpu") kind = -2;
-        else if (a == L"/teste-regiao") kind = -3;   // diagnóstico: foto da própria tela com a mira arrastando
-        else if (a == L"/teste-janela") kind = -4;   // ... com a câmera de janela
+        else if (a == L"/teste-regiao") kind = -3;   // diagnosis: photo of the screen itself with the crosshairs dragging
+        else if (a == L"/teste-janela") kind = -4;   // ...with the window camera
         else if (a == L"/teste-barra") kind = -5;    // ... com a barra do Win+Shift+5
     }
     if (argv) LocalFree(argv);
@@ -1773,7 +1773,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     int kind = ParseCmd(cmd, clip, resident);
     WM_CAPTURA = RegisterWindowMessageW(L"SequoiaCaptura");
     HANDLE one = CreateMutexW(nullptr, TRUE, L"SequoiaCapturaUmaInstancia");
-    if (GetLastError() == ERROR_ALREADY_EXISTS && kind != -2) {  // já residente: repassa o pedido
+    if (GetLastError() == ERROR_ALREADY_EXISTS && kind != -2) {  // already a resident: forward the request
         HWND w = FindWindowW(L"SequoiaCapturaMsg", nullptr);
         if (w && kind) PostMessageW(w, WM_CAPTURA, kind == -1 ? 0 : kind <= -3 ? 100 - kind : kind, clip ? 1 : 0);
         return 0;
@@ -1784,7 +1784,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
     PathRemoveFileSpecW(exe);
     g_dir = exe;
-    g_root = g_dir.substr(0, g_dir.find_last_of(L'\\'));  // bin fica dentro da pasta do projeto
+    g_root = g_dir.substr(0, g_dir.find_last_of(L'\\'));  // bin is inside the project folder
     g_log = _wfsopen((g_dir + L"\\captura.log").c_str(), L"w, ccs=UTF-8", _SH_DENYNO);
     simbolo::Dir() = g_root + L"\\icones\\simbolos";
     ctxmenu::Init(hi, g_log);
@@ -1798,7 +1798,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     wc.lpfnWndProc = MsgProc; wc.hInstance = hi; wc.lpszClassName = L"SequoiaCapturaMsg";
     RegisterClassExW(&wc);
     g_msg = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Captura de Tela", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, hi, nullptr);
-    ChangeWindowMessageFilterEx(g_msg, WM_CAPTURA, MSGFLT_ALLOW, nullptr);  // o Shell pode estar com outro nível de integridade
+    ChangeWindowMessageFilterEx(g_msg, WM_CAPTURA, MSGFLT_ALLOW, nullptr);  // the Shell may have another level of integrity
     Logf(L"Captura de Tela pronta (%ls), fonte %ls, destino %d", resident ? L"residente" : L"avulsa", g_family.c_str(), g_cfg.dest);
 
     // aquece o que demora na primeira vez (janelas por monitor, alvos do Direct2D, ponteiros, Direct3D)
@@ -1807,7 +1807,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int) {
     EnsureOverlays(Monitors());
     EnsureD3D();
     Logf(L"aquecido em %.0f ms", Now() - tw);
-    if (kind == -2) {  // diagnóstico: fotos de janelas pela captura do Windows, em %TEMP%\captura-teste-*.png
+    if (kind == -2) {  // diagnosis: photos of windows by Windows capture, in %TEMP%\captura-teste-*.png
         wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
         auto ws = ListWindows();
         int n = 0;

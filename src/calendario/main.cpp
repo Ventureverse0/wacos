@@ -1,8 +1,8 @@
-// Calendário (Calendar do Mac): Dia, Semana e Mês (Ctrl+1/2/3), "‹ Hoje ›" no alto à direita, o mês grande à
-// esquerda. Duplo clique cria um evento (no Mês: o dia inteiro; na Semana/Dia: uma hora a partir dali) e o nome
-// já fica para digitar. Botão direito no evento: horário, duração, cor, apagar. Ctrl+I importa um .ics (Google,
-// Outlook, iCloud exportam). Os lembretes com data (app Lembretes) aparecem como itens com quadradinho.
-// Dados: %APPDATA%\Shell\calendario.txt. O Shell avisa (banner do Mac) quando o evento começa.
+// Calendar (Mac Calendar): Day, Week and Month (Ctrl+1/2/3), "‹ Today ›" on the top right, the big month on the left
+// left. Double clicking creates an event (in the Month: the whole day; in the Week/Day: one hour from there) and the name
+// It's time to type. Right click on the event: time, duration, color, delete. Ctrl+I imports an .ics (Google,
+// Outlook, iCloud export). Reminders with a date (Reminders app) appear as items with a square.
+// Data: %APPDATA%\Shell\calendario.txt. The Shell notifies you (Mac banner) when the event starts.
 #include "../comum/app2d.h"
 #include <shobjidl.h>
 #include <map>
@@ -15,28 +15,28 @@ using namespace app2d;
 
 namespace {
 
-float TB = 64;  // macOS 27: 112 (barra de 52 + a linha do título)
+float TB = 64;  // macOS 27: 112 (52 slash + title line)
 const float WEEKHEAD = 30, HOUR = 48, ALLDAY = 26, LEFTCOL = 56;
 const UINT WM_FIELDLOST = WM_APP + 77;
 
 struct Ev { int id; long long start, end; bool allDay; std::wstring title; int color; std::wstring notes; int cal = 1; };
 std::vector<Ev> g_ev;
-// calendários (barra lateral): cada evento é de um; esconder um calendário esconde os eventos dele
+// calendars (sidebar): each event is one; hiding a calendar hides its events
 struct Cal { int id; std::wstring name; int color; bool on; };
 std::vector<Cal> g_cals;
 bool g_side = true;
 float SIDE = 200;  // macOS 27: 218,5
-std::wstring g_search;  // macOS 27: busca (Enter vai ao próximo evento com o texto)
+std::wstring g_search;  // macOS 27: search (Enter goes to the next event with text)
 Cal* FindCal(int id) { for (auto& c : g_cals) if (c.id == id) return &c; return nullptr; }
 bool CalOn(const Ev& e) { Cal* c = FindCal(e.cal); return !c || c->on; }
 int g_nextId = 1;
 std::wstring g_file, g_remFile;
 enum View { V_DAY, V_WEEK, V_MONTH, V_YEAR };
 View g_view = V_MONTH;
-long long g_anchor;  // um dia (minutos) dentro do período mostrado
-long long g_selDay;  // dia escolhido
+long long g_anchor;  // one day (minutes) within the period shown
+long long g_selDay;  // chosen day
 int g_selEv = -1;
-float g_scrollH = 8 * 48;  // Semana/Dia: rolagem (começa às 8h)
+float g_scrollH = 8 * 48;  // Week/Day: scrolling (starts at 8am)
 int g_editing = -1;
 IDWriteTextFormat *g_tfTitleG, *g_tfTitleYG, *g_tfSeg, *g_tfSideG, *g_tfSideBold, *g_tfSecG, *g_tfMiniT, *g_tfMiniD, *g_tfMiniW;
 IDWriteTextFormat *g_tfYearDay, *g_tfMonth, *g_tfYear, *g_tfBtn, *g_tfDay, *g_tfDayNum, *g_tfEv, *g_tfEvSmall, *g_tfHour, *g_tfHeadDay, *g_tfIcon;
@@ -47,17 +47,17 @@ D2D1_COLOR_F EvColor(int i) {
 }
 const wchar_t* COLOR_NAMES[] = { L"Azul", L"Vermelho", L"Laranja", L"Verde", L"Roxo", L"Amarelo", L"Marrom" };
 
-// Feriados nacionais (pedido no Reddit): o calendário "Feriados", só de leitura, com os feriados do país da região do
-// Windows, da Nager.Date (date.nager.at, sem chave). Os eventos têm id negativo e não vão para o calendario.txt;
-// cada ano baixado fica em feriados.txt (não baixa de novo). Desliga no quadradinho da lateral.
+// National holidays (requested on Reddit): the read-only "Holidays" calendar with the holidays of the country in the region of
+// Windows, from Nager.Date (date.nager.at, no key). Events have a negative id and do not go to calendario.txt;
+// each year downloaded is in holidays.txt (does not download again). Turn it off in the square on the side.
 const int HOL_CAL = -5;
 const UINT WM_HOLIDAYS = WM_APP + 6;
 bool g_holOn = true;
-std::wstring g_holCC;           // país (ISO de 2 letras)
-std::set<int> g_holYears;       // anos já carregados ou pedidos
+std::wstring g_holCC;           // country (2-letter ISO)
+std::set<int> g_holYears;       // years already loaded or ordered
 int g_holNextId = -1000;
 int g_firstDow = 0;             // primeiro dia da semana (WeekStart, mais abaixo): 0 = domingo, 1 = segunda
-bool g_firstDowSet = false;     // escolhido pelo usuário (senão vale a região do Windows)
+bool g_firstDowSet = false;     // chosen by the user (otherwise the Windows region applies)
 
 void Save() {
     std::vector<std::wstring> out{ L"# Calendário do WacOS (E = evento: id, início, fim em minutos desde 1970, dia inteiro, título, cor, notas)" };
@@ -82,7 +82,7 @@ void Load() {
         else if (f.size() >= 3 && f[0] == L"S" && f[1] == L"feriados") g_holOn = f[2] != L"0";
     }
     if (g_cals.empty()) g_cals = { { 1, Tr(L"Pessoal"), 0, true }, { 2, Tr(L"Trabalho"), 2, true }, { 3, Tr(L"Família"), 3, true } };
-    if (!g_firstDowSet) {  // a região do Windows: LOCALE_IFIRSTDAYOFWEEK 0 = segunda ... 6 = domingo
+    if (!g_firstDowSet) {  // the Windows region: LOCALE_ID FIRSTDAYOFWEEK 0 = Monday ... 6 = Sunday
         wchar_t b[4] = {};
         if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, b, 4)) g_firstDow = (_wtoi(b) + 1) % 7 == 1 ? 1 : 0;
     }
@@ -93,7 +93,7 @@ void Load() {
 }
 Ev* FindEv(int id) { for (auto& e : g_ev) if (e.id == id) return &e; return nullptr; }
 
-// lembretes com data (só leitura): "R id lista feito data título notas sinal"
+// reminders with date (read only): "R id list done date title notes sign"
 struct RemItem { long long due; std::wstring title; bool done; };
 std::vector<RemItem> Reminders() {
     std::vector<RemItem> v;
@@ -107,12 +107,12 @@ std::vector<RemItem> Reminders() {
 long long AddDays(long long day, int n) { SYSTEMTIME s = FromMin(day); s.wHour = 12; long long m = ToMin(s) + n * 24LL * 60; return DayStart(m); }
 long long MonthStart(long long m) { SYSTEMTIME s = FromMin(m); s.wDay = 1; s.wHour = s.wMinute = 0; return ToMin(s); }
 long long AddMonths(long long m, int n) { SYSTEMTIME s = FromMin(MonthStart(m)); int mo = s.wMonth - 1 + n; s.wYear = (WORD)(s.wYear + (mo >= 0 ? mo / 12 : (mo - 11) / 12)); s.wMonth = (WORD)(((mo % 12) + 12) % 12 + 1); return ToMin(s); }
-// primeiro dia da semana: 0 = domingo, 1 = segunda. Padrão: o da região do Windows (como o Mac, que segue a
-// região); o usuário troca com o botão direito nos nomes dos dias (pedido no Reddit); g_firstDow fica lá em cima
+// first day of the week: 0 = Sunday, 1 = Monday. Default: that of the Windows region (like Mac, which follows the
+// region); the user changes the names of the days by right clicking (request on Reddit); g_firstDow is up there
 long long WeekStart(long long m) { long long d = DayStart(m); return AddDays(d, -(((int)FromMin(d).wDayOfWeek - g_firstDow + 7) % 7)); }
-int DowAt(int col) { return (col + g_firstDow) % 7; }  // coluna 0..6 -> dia da semana
+int DowAt(int col) { return (col + g_firstDow) % 7; }  // column 0..6 -> day of the week
 
-// ---- feriados
+// ----holidays
 struct HolDay { int y, m, d; std::wstring name; };
 void AddHoliday(const HolDay& hd) {
     SYSTEMTIME st{}; st.wYear = (WORD)hd.y; st.wMonth = (WORD)hd.m; st.wDay = (WORD)hd.d;
@@ -121,7 +121,7 @@ void AddHoliday(const HolDay& hd) {
     g_ev.push_back({ g_holNextId--, day, AddDays(day, 1), true, hd.name, 1, L"", HOL_CAL });
 }
 std::wstring HolFile() { return DataPath(L"feriados.txt"); }
-void LoadHolidayCache() {  // H  país  ano  aaaammdd  nome
+void LoadHolidayCache() {  // H country year yyyymmdd name
     for (auto& line : ReadLines(HolFile())) {
         auto f = Split(line);
         if (f.size() < 5 || f[0] != L"H" || f[1] != g_holCC) continue;
@@ -130,7 +130,7 @@ void LoadHolidayCache() {  // H  país  ano  aaaammdd  nome
         if (v > 0) AddHoliday({ v / 10000, v / 100 % 100, v % 100, Unesc(f[4]) });
     }
 }
-std::wstring JsonStr(const std::string& j, size_t& p, const char* key) {  // o próximo "key":"valor" a partir de p
+std::wstring JsonStr(const std::string& j, size_t& p, const char* key) {  // the next "key":"value" from p
     std::string k = std::string("\"") + key + "\":\"";
     size_t a = j.find(k, p);
     if (a == std::string::npos) return L"";
@@ -144,7 +144,7 @@ std::wstring JsonStr(const std::string& j, size_t& p, const char* key) {  // o p
             else out += (wchar_t)(c == 'n' ? L' ' : c);
             continue;
         }
-        // UTF-8: junta os bytes do caractere
+        // UTF-8: joins character bytes
         unsigned char c = (unsigned char)j[i];
         int n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
         wchar_t w[4] = {}; int got = MultiByteToWideChar(CP_UTF8, 0, j.data() + i, std::min<int>(n, (int)(j.size() - i)), w, 4);
@@ -193,10 +193,10 @@ void RequestHolidays(int year) {
     }).detach();
 }
 void HolidaysArrived(int year, std::vector<HolDay>* list) {
-    if (year < 0) { g_holYears.erase(-year); delete list; return; }  // sem rede: tenta de novo depois
+    if (year < 0) { g_holYears.erase(-year); delete list; return; }  // no network: try again later
     auto lines = ReadLines(HolFile());
     if (lines.empty()) lines.push_back(L"# Feriados baixados pelo Calendário do WacOS (Nager.Date): H, país, ano, aaaammdd, nome");
-    lines.push_back(L"H\t" + g_holCC + L"\t" + std::to_wstring(year) + L"\t0\t");  // ano baixado (mesmo sem feriados)
+    lines.push_back(L"H\t" + g_holCC + L"\t" + std::to_wstring(year) + L"\t0\t");  // downloaded year (even without holidays)
     for (auto& hd : *list) {
         wchar_t v[16]; swprintf_s(v, L"%04d%02d%02d", hd.y, hd.m, hd.d);
         lines.push_back(L"H\t" + g_holCC + L"\t" + std::to_wstring(year) + L"\t" + v + L"\t" + Esc(hd.name));
@@ -210,8 +210,8 @@ bool OnDay(const Ev& e, long long day) { long long next = AddDays(day, 1); retur
 
 std::wstring Hm(long long m) { SYSTEMTIME s = FromMin(m); wchar_t b[16]; swprintf_s(b, L"%d:%02d", s.wHour, s.wMinute); return b; }
 
-// ---- desenho
-struct Hit { int kind, ev; long long day; D2D1_RECT_F r; };  // kind: 1 evento, 2 dia (célula/coluna), 3 botão, 4 visão
+// ----design
+struct Hit { int kind, ev; long long day; D2D1_RECT_F r; };  // kind: 1 event, 2 day (cell/column), 3 button, 4 view
 std::vector<Hit> g_hits;
 
 void Toolbar(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray) {
@@ -221,7 +221,7 @@ void Toolbar(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray) {
     float mw = TextW(g_tfMonth, mon);
     Text(mon, g_tfMonth, D2D1::RectF(20, 12, 20 + mw + 4, 52), text);
     Text(std::to_wstring(a.wYear), g_tfYear, D2D1::RectF(26 + mw, 12, 26 + mw + 120, 52), gray);
-    // Dia | Semana | Mês no meio
+    // Day | Week | Month in the middle
     const wchar_t* names[] = { L"Dia", L"Semana", L"Mês", L"Ano" };
     float segW = 70, sx = sz.width / 2 - segW * 2;
     Fill(D2D1::RectF(sx, 18, sx + segW * 4, 44), dark ? Rgb(58, 58, 60) : Rgb(232, 232, 237), 7);
@@ -231,7 +231,7 @@ void Toolbar(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray) {
         Text(Tr(names[i]), g_tfBtn, r, text);
         g_hits.push_back({ 4, i, 0, r });
     }
-    // ‹ Hoje ›
+    // < Today >
     D2D1_RECT_F prev = D2D1::RectF(sz.width - 150, 18, sz.width - 122, 44), today = D2D1::RectF(sz.width - 120, 18, sz.width - 50, 44), next = D2D1::RectF(sz.width - 48, 18, sz.width - 20, 44);
     Fill(today, dark ? Rgb(58, 58, 60) : Rgb(232, 232, 237), 7);
     Text(Tr(L"Hoje"), g_tfBtn, today, text);
@@ -245,7 +245,7 @@ void PaintMonth(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray,
     SYSTEMTIME am = FromMin(ms);
     float top = TB + WEEKHEAD, cw = sz.width / 7, rows = 6, ch = (sz.height - top) / rows;
     for (int d = 0; d < 7; d++) Text(WeekdayShort(DowAt(d)), g_tfHeadDay, D2D1::RectF(d * cw, TB, (d + 1) * cw - 8, TB + WEEKHEAD), gray);
-    g_hits.push_back({ 13, 0, 0, D2D1::RectF(0, TB, 7 * cw, TB + WEEKHEAD) });  // botão direito: começar a semana em...
+    g_hits.push_back({ 13, 0, 0, D2D1::RectF(0, TB, 7 * cw, TB + WEEKHEAD) });  // right button: start the week in...
     long long today = DayStart(NowMin());
     D2D1_COLOR_F line = dark ? Rgb(255, 255, 255, 0.10f) : Rgb(0, 0, 0, 0.10f);
     for (int i = 0; i < 42; i++) {
@@ -257,9 +257,9 @@ void PaintMonth(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray,
         if (day == g_selDay) Fill(c, dark ? Rgb(10, 132, 255, 0.16f) : Rgb(10, 132, 255, 0.08f));
         Fill(D2D1::RectF(c.left, c.top, c.right, c.top + 1), line);
         Fill(D2D1::RectF(c.right - 1, c.top, c.right, c.bottom), line);
-        // número do dia (hoje: no círculo vermelho)
+        // number of the day (today: in the red circle)
         std::wstring n = std::to_wstring(s.wDay);
-        if (s.wDay == 1) { std::wstring mn = MonthName(s.wMonth); n = n + L" " + (idioma::Pt() || idioma::En() ? mn.substr(0, 3) + L"." : idioma::MonthName(s.wMonth, true)); }  // "1 nov.", "1 11月"
+        if (s.wDay == 1) { std::wstring mn = MonthName(s.wMonth); n = n + L" " + (idioma::Pt() || idioma::En() ? mn.substr(0, 3) + L"." : idioma::MonthName(s.wMonth, true)); }  // "1 Nov.", "1 11月"
         D2D1_RECT_F nr = D2D1::RectF(c.right - 70, c.top + 4, c.right - 8, c.top + 26);
         if (day == today) {
             float w = TextW(g_tfDayNum, n) + 12;
@@ -267,7 +267,7 @@ void PaintMonth(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray,
             Text(n, g_tfDayNum, D2D1::RectF(c.right - 8 - w, c.top + 4, c.right - 14, c.top + 26), Rgb(255, 255, 255));
         } else Text(n, g_tfDayNum, nr, other ? gray : text);
         g_hits.push_back({ 2, -1, day, c });
-        // eventos do dia
+        // events of the day
         float y = c.top + 30, lineH = 18;
         int shown = 0, total = 0;
         std::vector<const Ev*> list;
@@ -304,7 +304,7 @@ void PaintGrid(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray, 
     long long first = g_view == V_DAY ? DayStart(g_anchor) : WeekStart(g_anchor), today = DayStart(NowMin());
     float cw = (sz.width - LEFTCOL) / cols;
     D2D1_COLOR_F line = dark ? Rgb(255, 255, 255, 0.10f) : Rgb(0, 0, 0, 0.10f);
-    // cabeçalho com os dias e a faixa de "dia inteiro"
+    // header with days and "all day" banner
     for (int d = 0; d < cols; d++) {
         long long day = AddDays(first, d);
         SYSTEMTIME s = FromMin(day);
@@ -319,7 +319,7 @@ void PaintGrid(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray, 
             Fill(er, e.id == g_selEv ? col : D2D1::ColorF(col.r, col.g, col.b, 0.3f), 4);
             if (e.id != g_editing) Text(e.title, g_tfEv, D2D1::RectF(er.left + 6, er.top, er.right, er.bottom), e.id == g_selEv ? Rgb(255, 255, 255) : text);
             g_hits.push_back({ 1, e.id, day, er });
-            break;  // uma por coluna na faixa (cabe pouco)
+            break;  // one per column in the strip (little fits)
         }
     }
     float top = TB + WEEKHEAD + ALLDAY;
@@ -355,7 +355,7 @@ void PaintGrid(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray, 
             float ya = y0 + (r.due - day) / 60.f * HOUR;
             Text(std::wstring(r.done ? L"☑ " : L"☐ ") + r.title, g_tfEv, D2D1::RectF(x + 6, ya, x + cw - 4, ya + 18), gray);
         }
-        if (day == today) {  // linha vermelha da hora atual
+        if (day == today) {  // red line of current time
             long long now = NowMin();
             float y = y0 + (now - day) / 60.f * HOUR;
             Fill(D2D1::RectF(x, y - 1, x + cw, y + 1), Rgb(255, 59, 48));
@@ -365,7 +365,7 @@ void PaintGrid(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray, 
     rt->PopAxisAlignedClip();
 }
 
-// Ano: os 12 meses em miniatura (4 × 3); hoje no círculo vermelho; um ponto nos dias com eventos. Clique: o Dia.
+// Year: the 12 months in miniature (4 × 3); today in the red circle; a point on days with events. Click: the Day.
 void PaintYear(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray) {
     SYSTEMTIME a = FromMin(g_anchor);
     float top = TB + 8, mw = (sz.width - 40) / 4, mh = (sz.height - top - 8) / 3;
@@ -397,12 +397,12 @@ void PaintYear(D2D1_SIZE_F sz, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray) 
 }
 
 // ================= macOS 27 (captura Calendar do 512 Pixels, 2x, medida em pt)
-// Barra unificada de 52: na barra lateral (218,5, tingida) os botões de vidro calendários/caixa de entrada (77,5 × 36 a
-// 133,5); no conteúdo o "+" redondo de 37 a 6 da lateral, a cápsula Dia/Semana/Mês/Ano de 241 × 36 no meio do conteúdo
-// e a busca redonda de 36 a 8 da borda. Embaixo da barra o título (mês em negrito de 34 + ano normal) a 16,5 do
-// conteúdo, centro a 79, e "‹ Hoje ›" (cápsulas cinza de 24) à direita. Lateral: seção a 68, linhas de 31,5 com a
-// caixinha de 13 a 17,5 e o nome a 41,5; o mini mês embaixo (título a 190 do fundo, letras a 157,5, dias a cada
-// 28 × 23,5 a partir de 133,5 do fundo).
+// Unified bar of 52: In the sidebar (218.5, tinted) the calendars/inbox glass buttons (77.5 × 36 a
+// 133.5); in the content the round "+" from 37 to 6 on the side, the Day/Week/Month/Year capsule of 241 × 36 in the middle of the content
+// and the 36 to 8 round search from the edge. Below the bar the title (month in bold 34 + normal year) at 16.5 of the
+// content, center at 79, and "‹ Today ›" (24 gray capsules) on the right. Side: section at 68, lines at 31.5 with the
+// box from 13 to 17.5 and the name at 41.5; the mini month below (title at 190 from the bottom, letters at 157.5, days each
+// 28 × 23.5 from 133.5 from the bottom).
 void MiniMonth(float x0, float bottom, bool dark, D2D1_COLOR_F text, D2D1_COLOR_F gray) {
     D2D1_COLOR_F soft = dark ? Rgb(255, 255, 255, 0.5f) : Rgb(0, 0, 0, 0.45f), faint = dark ? Rgb(255, 255, 255, 0.28f) : Rgb(0, 0, 0, 0.25f);
     Fill(D2D1::RectF(x0 + 19, bottom - 223.5f, x0 + 199, bottom - 223), dark ? Rgb(255, 255, 255, 0.12f) : Rgb(0, 0, 0, 0.10f));
@@ -448,18 +448,18 @@ void PaintGolden() {
     else if (g_view == V_MONTH) PaintMonth(csz, dark, text, gray, rems); else PaintGrid(csz, dark, text, gray, rems);
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
     for (size_t i = h0; i < g_hits.size(); i++) { g_hits[i].r.left += X0; g_hits[i].r.right += X0; }
-    // a faixa de cima do conteúdo (barra + título) por cima da grade
+    // the top strip of content (bar + title) above the grid
     Fill(D2D1::RectF(X0, 0, sz.width, TB), dark ? Rgb(30, 30, 30) : Rgb(255, 255, 255));
     if (g_side) {
         Fill(D2D1::RectF(0, 0, SIDE, sz.height), dark ? Rgb(43, 41, 40) : Rgb(237, 237, 236));
         Fill(D2D1::RectF(SIDE - 0.5f, 0, SIDE, sz.height), dark ? Rgb(0, 0, 0, 0.5f) : Rgb(0, 0, 0, 0.08f));
-        // calendários / caixa de entrada (vidro): o primeiro esconde a lateral
+        // calendars/inbox (glass): the first one hides the side
         D2D1_RECT_F grp = D2D1::RectF(133.5f, 8, 211, 44);
         GlassButton(grp, dark);
         D2D1_RECT_F b1 = D2D1::RectF(grp.left + 4, 12, grp.left + 35, 40), b2 = D2D1::RectF(grp.right - 35, 12, grp.right - 4, 40);
         Fill(b1, dark ? Rgb(255, 255, 255, 0.14f) : Rgb(0, 0, 0, 0.08f), 14);
         IconSidebar({ (b1.left + b1.right) / 2, (b1.top + b1.bottom) / 2 }, text);
-        {   // bandeja (caixa de entrada)
+        {   // tray (inbox)
             float cx = (b2.left + b2.right) / 2, cy = (b2.top + b2.bottom) / 2;
             br->SetColor(text);
             rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 8, cy - 5, cx + 8, cy + 6), 2.5f, 2.5f), br, 1.4f);
@@ -489,10 +489,10 @@ void PaintGolden() {
         g_hits.push_back({ 7, 0, 0, add });
         MiniMonth(0, sz.height, dark, text, gray);
     }
-    // barra: "+" redondo, Dia/Semana/Mês/Ano, busca
+    // bar: round "+", Day/Week/Month/Year, search
     float cl = X0, cr = sz.width;
     float plusL = g_side ? cl + 6 : 84;
-    if (!g_side) {  // lateral escondida: o botão dela vem para a barra, logo depois dos três botões (senão não voltava)
+    if (!g_side) {  // hidden side: its button comes to the bar, right after the three buttons (otherwise it wouldn't go back)
         D2D1_RECT_F sb = D2D1::RectF(84, 7.5f, 121, 44.5f);
         GlassButton(sb, dark);
         IconSidebar({ (sb.left + sb.right) / 2, 26 }, text);
@@ -520,14 +520,14 @@ void PaintGolden() {
     GlassButton(srch, dark);
     IconSearch({ (srch.left + srch.right) / 2, 26 }, text);
     g_hits.push_back({ 12, 0, 0, srch }); BarButton(srch);
-    // título
+    // Title
     SYSTEMTIME a = FromMin(g_anchor);
     std::wstring mon = g_view == V_YEAR ? L"" : MonthName(a.wMonth);
     if (!idioma::En() && !mon.empty()) mon[0] = towupper(mon[0]);
     float tx = cl + 16.5f, mw = mon.empty() ? 0 : TextW(g_tfTitleG, mon) + 10;
     if (!mon.empty()) Text(mon, g_tfTitleG, D2D1::RectF(tx, 58, tx + mw + 4, 100), text);
     Text(std::to_wstring(a.wYear), g_tfTitleYG, D2D1::RectF(tx + mw, 58, tx + mw + 160, 100), text);
-    // ‹ Hoje ›
+    // < Today >
     D2D1_COLOR_F pill = dark ? Rgb(255, 255, 255, 0.12f) : Rgb(234, 234, 234);
     D2D1_RECT_F nx = D2D1::RectF(cr - 34.5f, 69, cr - 10.5f, 93), td = D2D1::RectF(nx.left - 71, 69, nx.left - 6, 93), pv = D2D1::RectF(td.left - 29.5f, 69, td.left - 5.5f, 93);
     Fill(pv, pill, 12); Fill(td, pill, 12); Fill(nx, pill, 12);
@@ -539,7 +539,7 @@ void PaintGolden() {
 }
 
 void Paint() {
-    if (g_holOn) { int y = FromMin(g_anchor).wYear; RequestHolidays(y); if (FromMin(g_anchor).wMonth == 12) RequestHolidays(y + 1); }  // o ano à vista
+    if (g_holOn) { int y = FromMin(g_anchor).wYear; RequestHolidays(y); if (FromMin(g_anchor).wMonth == 12) RequestHolidays(y + 1); }  // the year in sight
     if (!BeginPaint()) return;
     g_hits.clear();
     barButtons.clear();
@@ -549,7 +549,7 @@ void Paint() {
     D2D1_COLOR_F text = dark ? Rgb(245, 245, 247) : Rgb(29, 29, 31), gray = dark ? Rgb(152, 152, 157) : Rgb(134, 134, 139);
     rt->Clear(dark ? Rgb(30, 30, 30) : Rgb(255, 255, 255));
     auto rems = Reminders();
-    // conteúdo deslocado pela barra lateral (os retângulos clicáveis também)
+    // content moved by sidebar (clickable rectangles too)
     float X0 = g_side ? SIDE : 0;
     D2D1_SIZE_F csz{ sz.width - X0, sz.height };
     rt->SetTransform(D2D1::Matrix3x2F::Translation(X0, 0));
@@ -558,7 +558,7 @@ void Paint() {
     else if (g_view == V_MONTH) PaintMonth(csz, dark, text, gray, rems); else PaintGrid(csz, dark, text, gray, rems);
     rt->SetTransform(D2D1::Matrix3x2F::Identity());
     for (size_t i = h0; i < g_hits.size(); i++) { g_hits[i].r.left += X0; g_hits[i].r.right += X0; }
-    if (g_side) {  // calendários
+    if (g_side) {  // Calendars
         Fill(D2D1::RectF(0, TB, SIDE, sz.height), SidebarColor());
         Fill(D2D1::RectF(SIDE - 1, TB, SIDE, sz.height), dark ? Rgb(0, 0, 0, 0.5f) : Rgb(0, 0, 0, 0.08f));
         Text(Tr(L"Calendários"), g_tfEv, D2D1::RectF(14, TB + 10, SIDE - 14, TB + 30), gray);
@@ -581,8 +581,8 @@ void Paint() {
     }
     Fill(D2D1::RectF(0, 0, sz.width, TB), dark ? Rgb(40, 40, 42) : Rgb(246, 246, 248));
     Fill(D2D1::RectF(0, TB - 1, sz.width, TB), dark ? Rgb(0, 0, 0, 0.5f) : Rgb(0, 0, 0, 0.1f));
-    D2D1_RECT_F tog = D2D1::RectF(10, 18, 40, 44);  // mostrar/esconder a barra lateral
-    IconSidebar({ (tog.left + tog.right) / 2, (tog.top + tog.bottom) / 2 }, g_side ? Rgb(10, 132, 255) : text);  // sidebar.left (antes o "hambúrguer" E700)
+    D2D1_RECT_F tog = D2D1::RectF(10, 18, 40, 44);  // show/hide sidebar
+    IconSidebar({ (tog.left + tog.right) / 2, (tog.top + tog.bottom) / 2 }, g_side ? Rgb(10, 132, 255) : text);  // sidebar.left (previously the E700 "hamburger")
     g_hits.push_back({ 5, 0, 0, tog });
     rt->SetTransform(D2D1::Matrix3x2F::Translation(36, 0));
     size_t t0 = g_hits.size();
@@ -592,7 +592,7 @@ void Paint() {
     EndPaint();
 }
 
-// ---- ações
+// ----actions
 void Rename(int id) {
     for (auto& h : g_hits) if (h.kind == 1 && h.ev == id) {
         Ev* e = FindEv(id);
@@ -612,7 +612,7 @@ void Rename(int id) {
 
 void NewEvent(long long day, long long at, bool allDay) {
     Ev e{ g_nextId++, allDay ? day : at, allDay ? AddDays(day, 1) : at + 60, allDay, Tr(L"Novo Evento"), 0, L"" };
-    for (auto& c : g_cals) if (c.on && c.id != HOL_CAL) { e.cal = c.id; e.color = c.color; break; }  // no primeiro calendário à vista
+    for (auto& c : g_cals) if (c.on && c.id != HOL_CAL) { e.cal = c.id; e.color = c.color; break; }  // on the first calendar in sight
     g_ev.push_back(e);
     g_selEv = e.id; g_selDay = day;
     Save();
@@ -662,7 +662,7 @@ void Nav(int dir) {
     InvalidateRect(wnd, nullptr, FALSE);
 }
 
-// ---- .ics (o básico: DTSTART, DTEND, SUMMARY, DESCRIPTION; datas locais ou UTC "Z")
+// ----.ics (the basics: DTSTART, DTEND, SUMMARY, DESCRIPTION; local dates or UTC "Z")
 long long IcsTime(const std::wstring& v, bool& allDay) {
     allDay = v.size() == 8;
     if (v.size() < 8) return 0;
@@ -681,7 +681,7 @@ void ImportIcs() {
     d->Release();
     if (path.empty()) return;
     auto lines = ReadLines(path);
-    // linhas dobradas (começam com espaço) continuam a anterior
+    // doubled lines (start with space) continue the previous one
     std::vector<std::wstring> un;
     for (auto& l : lines) { if (!l.empty() && (l[0] == L' ' || l[0] == L'\t') && !un.empty()) un.back() += l.substr(1); else un.push_back(l); }
     int n = 0; Ev cur{}; bool in = false;
@@ -711,7 +711,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SETTINGCHANGE: InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_CTLCOLOREDIT: return FieldColors((HDC)w, Dark() ? RGB(30, 30, 30) : RGB(255, 255, 255));
     case WM_FIELDLOST: if (field.h && GetFocus() != field.h) FieldEnd(0); return 0;
-    case WM_TIMER: InvalidateRect(h, nullptr, FALSE); return 0;  // a linha da hora atual e os lembretes
+    case WM_TIMER: InvalidateRect(h, nullptr, FALSE); return 0;  // the current time line and reminders
     case WM_HOLIDAYS: HolidaysArrived((int)w, (std::vector<HolDay>*)l); InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_MOUSEWHEEL: {
         if (field.h) FieldEnd(0);
@@ -727,7 +727,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         bool dbl = m == WM_LBUTTONDBLCLK, right = m == WM_RBUTTONUP;
         for (auto& ht : g_hits) if (ht.kind == 4 && In(ht.r, x, y)) { g_view = (View)ht.ev; InvalidateRect(h, nullptr, FALSE); return 0; }
         for (auto& ht : g_hits) if (ht.kind == 5 && In(ht.r, x, y)) { g_side = !g_side; InvalidateRect(h, nullptr, FALSE); return 0; }
-        for (auto& ht : g_hits) if (ht.kind == 8 && In(ht.r, x, y)) { g_anchor = g_selDay = ht.day; g_view = V_DAY; InvalidateRect(h, nullptr, FALSE); return 0; }  // Ano: o dia
+        for (auto& ht : g_hits) if (ht.kind == 8 && In(ht.r, x, y)) { g_anchor = g_selDay = ht.day; g_view = V_DAY; InvalidateRect(h, nullptr, FALSE); return 0; }  // Year: the day
         for (auto& ht : g_hits) if (ht.kind == 7 && In(ht.r, x, y)) {
             Cal c{ g_nextId++, Tr(L"Novo Calendário"), (int)g_cals.size() % 7, true };
             g_cals.push_back(c); Save(); Paint();
@@ -740,7 +740,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         for (auto& ht : g_hits) if (ht.kind == 6 && In(ht.r, x, y)) {
             Cal& c = g_cals[ht.ev];
             if (!right) { c.on = !c.on; Save(); if (c.id == HOL_CAL && c.on) RequestHolidays(FromMin(g_anchor).wYear); InvalidateRect(h, nullptr, FALSE); return 0; }
-            if (c.id == HOL_CAL) return 0;  // feriados: só ligar e desligar
+            if (c.id == HOL_CAL) return 0;  // holidays: just turn on and off
             HMENU mm = CreatePopupMenu(), col = CreatePopupMenu();
             for (int i = 0; i < 7; i++) AppendMenuW(col, MF_STRING | (c.color == i ? MF_CHECKED : 0), 10 + i, Tr(COLOR_NAMES[i]));
             AppendMenuW(mm, MF_STRING, 1, Tr(L"Renomear"));
@@ -766,7 +766,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         for (auto& ht : g_hits) if (ht.kind == 3 && In(ht.r, x, y)) { Nav(ht.ev); return 0; }
         for (auto& ht : g_hits) if (ht.kind == 9 && In(ht.r, x, y)) { NewEvent(g_selDay, g_selDay + 9 * 60, g_view == V_MONTH); return 0; }
         for (auto& ht : g_hits) if (ht.kind == 10 && In(ht.r, x, y)) { g_selDay = AddMonths(MonthStart(g_selDay), ht.ev); InvalidateRect(h, nullptr, FALSE); return 0; }
-        for (auto& ht : g_hits) if (ht.kind == 13 && right && In(ht.r, x, y)) {  // nomes dos dias: começar a semana em...
+        for (auto& ht : g_hits) if (ht.kind == 13 && right && In(ht.r, x, y)) {  // names of the days: start the week in...
             HMENU mm = CreatePopupMenu();
             AppendMenuW(mm, MF_STRING | (g_firstDow == 0 ? MF_CHECKED : 0), 1, Tr(L"Começar a Semana no Domingo"));
             AppendMenuW(mm, MF_STRING | (g_firstDow == 1 ? MF_CHECKED : 0), 2, Tr(L"Começar a Semana na Segunda-feira"));
@@ -782,7 +782,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         for (auto& ht : g_hits) if (ht.kind == 11 && In(ht.r, x, y)) { g_anchor = g_selDay = ht.day; InvalidateRect(h, nullptr, FALSE); return 0; }
-        for (auto& ht : g_hits) if (ht.kind == 12 && In(ht.r, x, y)) {  // busca: digita e Enter vai ao próximo evento com o texto
+        for (auto& ht : g_hits) if (ht.kind == 12 && In(ht.r, x, y)) {  // search: type and Enter go to the next event with the text
             D2D1_RECT_F fr = D2D1::RectF(ht.r.left - 200, ht.r.top + 8, ht.r.left - 8, ht.r.bottom - 8);
             FieldOpen(fr, g_search, 13, false, [](const std::wstring& q, int key) {
                 g_search = q;
@@ -804,7 +804,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto& ht = g_hits[i];
             if (ht.kind != 1 || !In(ht.r, x, y)) continue;
             g_selEv = ht.ev; g_selDay = ht.day;
-            if (ht.ev < 0) { g_selEv = -1; InvalidateRect(h, nullptr, FALSE); return 0; }  // feriado: só de leitura
+            if (ht.ev < 0) { g_selEv = -1; InvalidateRect(h, nullptr, FALSE); return 0; }  // holiday: read-only
             if (right) { InvalidateRect(h, nullptr, FALSE); EvMenu(ht.ev, scr); return 0; }
             if (dbl) { Rename(ht.ev); return 0; }
             InvalidateRect(h, nullptr, FALSE);
@@ -831,8 +831,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ctrl && w >= '1' && w <= '4') { g_view = (View)(w - '1'); InvalidateRect(h, nullptr, FALSE); return 0; }
         if (ctrl && w == 'I') { ImportIcs(); return 0; }
         if (ctrl && w == 'N') { NewEvent(g_selDay, g_selDay + 9 * 60, g_view == V_MONTH); return 0; }
-        if (ctrl && (w == 'W' || w == 'Q')) { DestroyWindow(h); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac
-        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
+        if (ctrl && (w == 'W' || w == 'Q')) { DestroyWindow(h); return 0; }  // Cmd+Q (Ctrl+Q), like no Mac
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H /Cmd+M, como no Mac
         if (ctrl && w == 'T') { Nav(0); return 0; }
         if (w == VK_LEFT) Nav(-1);
         else if (w == VK_RIGHT) Nav(1);
@@ -848,7 +848,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
-}  // namespace
+}  // Namespace
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     if (!Init()) return 1;
@@ -877,7 +877,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     g_tfMiniT = Fmt(13, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
     g_tfMiniD = Fmt(12.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
     g_tfMiniW = Fmt(11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
-    barWanted = 52;  // macOS 27: barra unificada
+    barWanted = 52;  // macOS 27: Unified Bar
     if (semaforo::Aqua()) { TB = 112; SIDE = 218.5f; }
     if (!CreateMain(hi, L"CalendarioJanela", Tr(L"Calendário"), Proc, semaforo::Aqua() ? 1137 : 1100, semaforo::Aqua() ? 760 : 760)) return 1;
     SetTimer(wnd, 1, 30000, nullptr);
