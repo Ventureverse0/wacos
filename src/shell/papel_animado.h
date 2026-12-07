@@ -50,6 +50,7 @@ bool NotificacaoAtual(UINT_PTR geracao);
 bool RestaurarUltimoBom(UINT_PTR geracao);
 void PapelEstaticoEscolhido();
 void RegistrarHistorico(const std::wstring& caminho, bool video);
+bool Testar(const std::wstring& caminho, std::wstring& resultado);
 
 // Desenha o quadro atual, cobrindo o retângulo (0,0,dw,dh) do dc, só no pedaço `parte` (coordenadas do dc;
 // nullptr = tudo). Devolve false se ainda não há quadro.

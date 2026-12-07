@@ -109,7 +109,7 @@ void Frame(HWND h, bool on);   // janela de cantos grandes com o vidro da Compos
 void Size(HWND h, float wpx, float hpx, bool dark);  // acompanha o tamanho (WM_SIZE) e o tema
 void SetTint(HWND h, D2D1_COLOR_F c);               // ajusta a cor/opacidade do vidro de fundo
 bool IsDarkTheme();
-void SetPanel(HWND h, D2D1_RECT_F dip, float radiusDip);  // onde o vidro aparece (a barra lateral flutuante)
+void SetPanel(HWND h, D2D1_RECT_F dip, float radiusDip);  // region that receives the composition glass
 float Radius(HWND h);          // raio atual da janela em DIPs (0 maximizada)
 bool PushWindowClip(ID2D1DeviceContext* dc, D2D1_SIZE_F s, float radius);  // PopLayer depois, se true
 ID2D1PathGeometry* Squircle(ID2D1Factory* f, D2D1_RECT_F r, float radius);  // canto contínuo da Apple (superelipse n = 5)
@@ -123,6 +123,11 @@ ID2D1DeviceContext* SceneBegin(ID2D1DeviceContext* main, int slot, D2D1_SIZE_F d
 void SceneEnd(int slot);
 const wchar_t* SceneError();  // por que SceneBegin devolveu nullptr
 void SceneDraw(ID2D1DeviceContext* dc, int slot, D2D1_RECT_F area, float band, D2D1_COLOR_F fade = D2D1::ColorF(0, 0, 0, 0));  // fade: cor do fundo para onde a faixa vai
+// Vidro que refrata: a cena `slot` desfocada dentro de `r` (canto `radius`), opacidade `opacity`. Uma superfície de
+// vidro chama isto antes da própria tinta e o que está atrás dela (pastas, texto) aparece dobrado pelo material.
+// back: véu do fundo na cópia (o vidro troca o que está atrás pela versão desfocada, não deixa a nítida aparecer)
+bool SceneGlass(ID2D1DeviceContext* dc, int slot, D2D1_RECT_F r, float radius, float deviation = 10.f, float opacity = 1.f,
+                D2D1_COLOR_F back = D2D1::ColorF(0, 0, 0, 0));
 }
 
 // ---- drop.cpp: soltar arquivos arrastados de outros apps (e colar).

@@ -5,6 +5,7 @@
 #include "../menu/context_menu.h"
 #include "../comum/simbolos.h"
 #include "../comum/vidro.h"
+#include "../comum/interruptor.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -96,6 +97,11 @@ bool ClearIcons() { return g_tahoe && aj::Setting(L"estilo_icones", L"padrao") =
 bool g_tileBare;  // desenhando a barra lateral: no estilo transparente, sem fundo nenhum
 float PanelR() { return std::max(10.f, tahoe::Radius(g_hwnd) - 7); }
 D2D1_RECT_F PanelRect(float H) { return D2D1::RectF(7, 7, SIDE_W - 1, std::floor(H - 7)); }  // bordas no grid de pixels
+void SetGlassTint() {
+    if (!g_tahoe || Golden()) return;
+    tahoe::SetTint(g_hwnd, g_dark ? D2D1::ColorF(0.05f, 0.07f, 0.055f, 0.14f)
+                                  : D2D1::ColorF(0.97f, 0.99f, 0.96f, 0.18f));
+}
 
 IDWriteTextFormat *g_tfSmallBoldCenter, *g_tfBody, *g_tfSmall, *g_tfBold, *g_tfTitle, *g_tfGlyph, *g_tfGlyphSmall, *g_tfSide, *g_tfCenter, *g_tfSmallCenter,
     *g_tfName, *g_tfTileText;
@@ -703,57 +709,21 @@ float HeaderHeight(const aj::Group& g, float w) {
 
 // ================= Desenho dos controles
 void DrawToggle(aj::Ctx& c, D2D1_RECT_F r, bool on, float t /*0..1 animação*/, bool enabled) {
-    if (Leo()) {  // Leopard: caixa de seleção Aqua de 14 px (gel azul com o visto branco ligada; perolada desligada)
+    if (Leo()) {  // Leopard: a caixa de seleção em vidro (o mesmo gel de antes, agora com o brilho laranja)
         (void)t;
         float x = r.right - 10 - 14, y = (r.top + r.bottom) / 2 - 7;
-        D2D1_RECT_F b = D2D1::RectF(x, y, x + 14, y + 14);
-        c.br->SetColor(D2D1::ColorF(1, 1, 1, 0.6f));
-        c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.top + 1, b.right, b.bottom + 1), 3, 3), c.br);
-        LeoGel(c.dc, b, 3, on);
-        c.br->SetColor(on ? D2D1::ColorF(0.12f, 0.27f, 0.58f, enabled ? 0.9f : 0.4f) : D2D1::ColorF(0, 0, 0, enabled ? 0.42f : 0.2f));
-        c.dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f), 2.5f, 2.5f), c.br, 1);
-        if (on) {
-            c.br->SetColor(D2D1::ColorF(0.05f, 0.08f, 0.15f, enabled ? 0.95f : 0.4f));  // o visto preto do Aqua
-            Line(c.dc, c.br, x + 3.2f, y + 7.2f, x + 6, y + 10.5f, 2.0f);
-            Line(c.dc, c.br, x + 6, y + 10.5f, x + 11.5f, y + 2.8f, 2.0f);
-        }
+        interruptor::Caixa(c.dc, D2D1::RectF(x, y, x + 14, y + 14), on, g_dark, enabled);
         return;
     }
-    if (g_tahoe) {  // Tahoe (guia macOS26-Theme-Reference, seção 43): switch pequeno de 36 × 16, o pino uma pílula branca
+    if (g_tahoe) {  // Tahoe (guia macOS26-Theme-Reference, seção 43): switch pequeno de 36 × 16
         const float TW = 36, TH = 16;
         float x = r.right - 10 - TW, y = (r.top + r.bottom) / 2 - TH / 2;
-        float pos = on ? t : 1 - t;                     // pode passar um pouco de 1 (a mola do switch passa 3 %)
-        float pc = std::clamp(pos, 0.f, 1.f);
-        D2D1_COLOR_F off = g_dark ? D2D1::ColorF(1, 1, 1, 0.18f) : D2D1::ColorF(0, 0, 0, 0.10f), onc = c.accent;
-        D2D1_COLOR_F col{ off.r + (onc.r - off.r) * pc, off.g + (onc.g - off.g) * pc, off.b + (onc.b - off.b) * pc, off.a + (onc.a - off.a) * pc };
-        if (!enabled) col.a *= 0.5f;
-        c.br->SetColor(col);
-        c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + TW, y + TH), TH / 2, TH / 2), c.br);
-        float kw = 20, kx = x + 2 + pos * (TW - 4 - kw);
-        D2D1_RECT_F k = D2D1::RectF(kx, y + 2, kx + kw, y + TH - 2);
-        float kr = (TH - 4) / 2;
-        c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.16f));
-        c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(k.left, k.top + 0.6f, k.right, k.bottom + 0.6f), kr, kr), c.br);
-        c.br->SetColor(D2D1::ColorF(1, 1, 1, enabled ? 1 : 0.7f));
-        c.dc->FillRoundedRectangle(D2D1::RoundedRect(k, kr, kr), c.br);
+        interruptor::Desenha(c.dc, D2D1::RectF(x, y, x + TW, y + TH), on, t, g_dark, enabled);
         return;
     }
     // chave "mini" do Ajustes do Sequoia: 26 x 15
     float x = r.right - 10 - 26, y = (r.top + r.bottom) / 2 - 7.5f;
-    float pos = on ? t : 1 - t;  // 0 = desligada, 1 = ligada
-    D2D1_COLOR_F off = g_dark ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.09f);
-    D2D1_COLOR_F onc = c.accent;
-    D2D1_COLOR_F col{ off.r + (onc.r - off.r) * pos, off.g + (onc.g - off.g) * pos, off.b + (onc.b - off.b) * pos, off.a + (onc.a - off.a) * pos };
-    if (!enabled) col.a *= 0.5f;
-    auto track = D2D1::RoundedRect(D2D1::RectF(x, y, x + 26, y + 15), 7.5f, 7.5f);
-    c.br->SetColor(col);
-    c.dc->FillRoundedRectangle(track, c.br);
-    if (!g_dark && pos < 0.5f) { c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.06f)); c.dc->DrawRoundedRectangle(track, c.br, 0.6f); }
-    float kx = x + 7.5f + pos * 11;
-    c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.18f));
-    c.dc->FillEllipse(D2D1::Ellipse({ kx, y + 7.9f }, 6.8f, 6.8f), c.br);
-    c.br->SetColor(D2D1::ColorF(1, 1, 1, enabled ? 1 : 0.7f));
-    c.dc->FillEllipse(D2D1::Ellipse({ kx, y + 7.5f }, 6.5f, 6.5f), c.br);
+    interruptor::Desenha(c.dc, D2D1::RectF(x, y, x + 26, y + 15), on, t, g_dark, enabled);
 }
 
 void DrawUpDown(aj::Ctx& c, float cx, float cy, D2D1_COLOR_F col) {
@@ -1397,16 +1367,7 @@ void LeoRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, float x0, float colX, 
     case aj::Kind::Toggle: {
         bool on = r.get ? r.get() : false;
         D2D1_RECT_F b = D2D1::RectF(colX, cy - 7, colX + 14, cy + 7);
-        c.br->SetColor(D2D1::ColorF(1, 1, 1, 0.6f));
-        c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.top + 1, b.right, b.bottom + 1), 3, 3), c.br);
-        LeoGel(c.dc, b, 3, on);
-        c.br->SetColor(on ? D2D1::ColorF(0.12f, 0.27f, 0.58f, r.enabled ? 0.9f : 0.4f) : D2D1::ColorF(0, 0, 0, r.enabled ? 0.45f : 0.2f));
-        c.dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f), 2.5f, 2.5f), c.br, 1);
-        if (on) {
-            c.br->SetColor(D2D1::ColorF(0.05f, 0.08f, 0.15f, r.enabled ? 0.95f : 0.4f));
-            Line(c.dc, c.br, colX + 3.2f, cy + 0.2f, colX + 6, cy + 3.5f, 2.0f);
-            Line(c.dc, c.br, colX + 6, cy + 3.5f, colX + 11.5f, cy - 4.2f, 2.0f);
-        }
+        interruptor::Caixa(c.dc, b, on, g_dark, r.enabled);
         LeoText(c, Tr(r.label), D2D1::RectF(colX + 20, cy - 10, rr.right, cy + 10), g_lf, ink, false);
         detail(colX + 20);
         g_hits.push_back({ H_TOGGLE, D2D1::RectF(colX - 4, rr.top, std::min(rr.right, colX + 30 + TextWidth(Tr(r.label), g_lf)), rr.top + 26), gi, ri });
@@ -1709,27 +1670,12 @@ void Render() {
         br->SetColor(pal.divider);
         dc->FillRectangle(D2D1::RectF(SIDE_W - 0.5f, 0, SIDE_W, s.height), br);
     } else if (g_tahoe) {
-        // Tahoe: janela inteira na cor do conteúdo; a barra lateral é um painel de vidro flutuante
-        D2D1_RECT_F panel = PanelRect(s.height);
-        tahoe::SetPanel(g_hwnd, panel, PanelR());
-        ID2D1Factory* f = nullptr; dc->GetFactory(&f);
-
-        ID2D1RectangleGeometry* all = nullptr; ID2D1PathGeometry* hole = nullptr; ID2D1PathGeometry* rest = nullptr;
-        f->CreateRectangleGeometry(D2D1::RectF(0, 0, s.width, s.height), &all);
-        hole = tahoe::Squircle(f, panel, PanelR());  // canto contínuo
-        f->CreatePathGeometry(&rest);
-        ID2D1GeometrySink* sk = nullptr;
-        if (all && hole && rest && SUCCEEDED(rest->Open(&sk))) {
-            all->CombineWithGeometry(hole, D2D1_COMBINE_MODE_EXCLUDE, nullptr, sk);
-            sk->Close(); sk->Release();
-            br->SetColor(pal.content);
-            dc->FillGeometry(rest, br);
-        }
-        if (rest) rest->Release();
-        if (all) all->Release();
-        f->Release();
-        br->SetColor(g_dark ? D2D1::ColorF(0, 0, 0, 0.10f) : D2D1::ColorF(1, 1, 1, 0.18f));
-        if (hole) { dc->FillGeometry(hole, br); hole->Release(); }
+        // Tahoe: composition glass covers the full window; the sidebar floats above it.
+        tahoe::SetPanel(g_hwnd, D2D1::RectF(0, 0, s.width, s.height), winR);
+        D2D1_COLOR_F film = pal.content;
+        film.a = g_dark ? 0.34f : 0.38f;
+        br->SetColor(film);
+        dc->FillRectangle(D2D1::RectF(0, 0, s.width, s.height), br);
     } else {
     br->SetColor(pal.side);
     dc->FillRectangle(D2D1::RectF(0, 0, SIDE_W, s.height), br);
@@ -1807,7 +1753,7 @@ void Render() {
     if (cdc) {
         tahoe::SceneEnd(0);
         dc = mainDc; c.dc = mainDc;
-        tahoe::SceneDraw(dc, 0, D2D1::RectF(SIDE_W + 0.5f, 0, s.width, s.height), TOOL_H + 10, D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.9f));
+        tahoe::SceneDraw(dc, 0, D2D1::RectF(SIDE_W + 0.5f, 0, s.width, s.height), TOOL_H + 10, D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.42f));
         Marca(1);
     } else {
     // barra de ferramentas: setas e título; linha embaixo quando há rolagem
@@ -1986,6 +1932,7 @@ void ApplyWindowTheme() {
         tahoe::Frame(g_hwnd, true);
         RECT rc; GetClientRect(g_hwnd, &rc);
         tahoe::Size(g_hwnd, (float)rc.right, (float)rc.bottom, g_dark);
+        SetGlassTint();
         shadow::SetRadius(tahoe::WindowR());
         return;
     }
@@ -2199,7 +2146,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_SIZE:
-        if (w != SIZE_MINIMIZED) { gfx::Resize(LOWORD(l), HIWORD(l)); if (g_tahoe) tahoe::Size(h, LOWORD(l), HIWORD(l), g_dark); g_scroll = g_scrollTarget = std::min(g_scroll, MaxScroll()); Render(); }
+        if (w != SIZE_MINIMIZED) { gfx::Resize(LOWORD(l), HIWORD(l)); if (g_tahoe) { tahoe::Size(h, LOWORD(l), HIWORD(l), g_dark); SetGlassTint(); } g_scroll = g_scrollTarget = std::min(g_scroll, MaxScroll()); Render(); }
         return 0;
     case WM_DPICHANGED: {
         g_dpi = HIWORD(w); g_scale = g_dpi / 96.f;

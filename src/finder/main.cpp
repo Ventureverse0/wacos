@@ -46,6 +46,7 @@
 #include "../comum/ampliacao.h"  // botão verde com a animação do ampliar do Shell
 #include "../comum/idioma.h"
 #include "../comum/vidro.h"
+#include "../comum/interruptor.h"
 #include "pastacor.h"  // Personalizar Pasta: cor e símbolo
 #include "../comum/abrircom.h"  // áudio abre no Música
 #include "../comum/semaforo.h"
@@ -824,34 +825,42 @@ static std::wstring KnownFolder(REFKNOWNFOLDERID id);
 struct Palette;
 static void DrawGlyph(ID2D1DeviceContext* dc, wchar_t g, D2D1_RECT_F r, ID2D1Brush* b, IDWriteTextFormat* tf = nullptr);
 
-// Rail (fase 1: borda esquerda em formato de ícone, agrupada: locais rápidos,
-// unidades e nuvem, com Ajustes fixo no fundo)
 // ---------------------------------------------------------------------------
-static std::vector<SideEntry> g_rail;      // itens da rail (locais, unidades, nuvem e Ajustes)
-static std::vector<int> g_railSide;        // em g_side: -1 = Ajustes, -2 = respiro, -3 = item próprio da rail
-static std::vector<float> g_railY;         // topo de cada slot, sem a rolagem
-static int g_railSettings = -1;            // slot do Ajustes (fixo no fundo)
-static float g_railContentH = 0.f;         // altura de todos os slots (para a rolagem)
-static float g_railScroll = 0.f;           // a rail rola quando não cabe na janela
-static float g_pillY = -1.f;               // y atual do pill ativo (com lerp)
+// Icon rail: a liquid-glass pill on the left edge, grouped into quick places,
+// drives and cloud, with Settings pinned to the bottom.
+
+static std::vector<SideEntry> g_rail;   // every rail item: places, drives, cloud and Settings
+static std::vector<int> g_railSide;     // index into g_side: -1 Settings, -2 spacer, -3 rail item
+static std::vector<float> g_railY;      // top of each slot, before scrolling
+static int g_railSettings = -1;         // slot of the pinned Settings button
+static float g_railContentH = 0.f;      // height of all slots (the scrolling range)
+static float g_railScroll = 0.f;        // the rail scrolls while it does not fit the window
+static float g_pillY = -1.f;            // current y of the active pill (eased)
 static float g_pillAlpha = 0.f;
+static float g_pillScroll = 0.f;        // scroll already taken out of the pill (follows the wheel)
 
-static const float RailIcon = 36.f;        // botão 36 × 36
-static const float RailStep = 44.f;        // 36 px de botão + 8 px de espaçamento
-static const float RailGap = 16.f;         // respiro entre os grupos
+// Hover labels ride out of the rail as a wave: one eased value per slot.
+struct RailGlow { float t = 0.f, v = 0.f; };
+static std::vector<RailGlow> g_railGlow;
 
-static float RailX() { return 8.f; }                 // margem esquerda de 8
-static float RailBtnX() { return RailX() + (Lay::SIDEBAR_W - 16.f - RailIcon) * 0.5f; }
-static float RailTopY() { return Lay::SIDE_TOP; }    // abaixo da barra de ferramentas
+static const float RailIcon = 36.f;     // 36 x 36 button
+static const float RailStep = 44.f;     // 36 px button + 8 px gap
+static const float RailGap = 16.f;      // extra space between groups
+
+static float RailX() { return 8.f; }                    // 8 px left margin
+static float RailW() { return Lay::SIDEBAR_W - 16.f; }  // the 56 px pill
+static float RailBtnX() { return RailX() + (RailW() - RailIcon) * 0.5f; }
+static float RailTopY() { return Lay::SIDE_TOP; }       // below the toolbar
+static float RailItemsTop() { return RailTopY() + 6.f; }  // keeps the first icon off the top cap
 static float RailBotY() { return ClientDip().height - 8.f; }
-static float RailSettingsY() { return RailBotY() - RailIcon; }
-static float RailViewH() { return std::max(RailIcon, RailSettingsY() - 10.f - RailTopY()); }
+static float RailSettingsY() { return RailBotY() - RailIcon - 4.f; }
+static float RailViewH() { return std::max(RailIcon, RailSettingsY() - 10.f - RailItemsTop()); }
 static float RailMaxScroll() { return std::max(0.f, g_railContentH - RailViewH()); }
 
 static int RailSlotOfY(float y) {
     if (y < RailTopY() || y > RailBotY()) return -1;
     if (g_railSettings >= 0 && y >= RailSettingsY() - 4.f && y < RailSettingsY() + RailIcon) return g_railSettings;
-    if (y >= RailSettingsY() - 4.f) return -1;  // a área do Ajustes fica fixa, não entra na rolagem
+    if (y >= RailSettingsY() - 4.f) return -1;  // Settings stays pinned: it never scrolls
     float yy = y + g_railScroll;
     for (int i = 0; i < (int)g_rail.size(); i++) {
         if (g_railSide[i] == -1 || g_railSide[i] == -2) continue;
@@ -863,7 +872,7 @@ static int SideOfSlot(int slot) { return (slot >= 0 && slot < (int)g_railSide.si
 static bool IsUnderPath(const std::wstring& child, const std::wstring& parent) {
     if (parent.empty()) return false;
     std::wstring p = parent;
-    if (p.back() != L'\\') p += L'\\';
+    if (p.back() != '\\') p += '\\';
     return child.rfind(p, 0) == 0;
 }
 static void BuildRail();
@@ -881,24 +890,24 @@ static void BuildRail() {
         pushEntry(std::move(e), -3);
     };
 
-    // Locais rápidos, na ordem do Finder
-    pushPath(g_recentFolder, Tr(L"Recentes"), 0xE823);
+    // Quick places, in Finder order
+    pushPath(g_recentFolder, TrPick(L"Recentes", L"Recents"), 0xE823);
     { std::wstring home = KnownFolder(FOLDERID_Profile);
-      std::wstring nome = home.empty() ? std::wstring() : home.substr(home.find_last_of(L'\\') + 1);
-      pushPath(home, nome, 0xE80F); }
-    pushPath(KnownFolder(FOLDERID_Desktop), Tr(L"Área de Trabalho"), 0xE7F4);
-    pushPath(KnownFolder(FOLDERID_Documents), Tr(L"Documentos"), 0xE8A5);
-    pushPath(KnownFolder(FOLDERID_Downloads), Tr(L"Downloads"), 0xE896);
-    pushPath(KnownFolder(FOLDERID_Pictures), Tr(L"Imagens"), 0xE91B);
-    pushPath(KnownFolder(FOLDERID_Music), Tr(L"Músicas"), 0xE8D6);
-    pushPath(KnownFolder(FOLDERID_Videos), Tr(L"Vídeos"), 0xE714);
-    pushPath(KnownFolder(FOLDERID_CommonPrograms), Tr(L"Aplicativos"), 0xE71D);
+      std::wstring name = home.empty() ? std::wstring() : home.substr(home.find_last_of('\\') + 1);
+      pushPath(home, name, 0xE80F); }
+    pushPath(KnownFolder(FOLDERID_Desktop), TrPick(L"Área de Trabalho", L"Desktop"), 0xE7F4);
+    pushPath(KnownFolder(FOLDERID_Documents), TrPick(L"Documentos", L"Documents"), 0xE8A5);
+    pushPath(KnownFolder(FOLDERID_Downloads), TrPick(L"Downloads", L"Downloads"), 0xE896);
+    pushPath(KnownFolder(FOLDERID_Pictures), TrPick(L"Imagens", L"Pictures"), 0xE91B);
+    pushPath(KnownFolder(FOLDERID_Music), TrPick(L"Músicas", L"Music"), 0xE8D6);
+    pushPath(KnownFolder(FOLDERID_Videos), TrPick(L"Vídeos", L"Videos"), 0xE714);
+    pushPath(KnownFolder(FOLDERID_CommonPrograms), TrPick(L"Aplicativos", L"Applications"), 0xE71D);
 
-    // Unidades: Este Computador e os discos (fixos, removíveis e de rede)
+    // Drives: This PC and every disk (fixed, removable and network)
     auto clouds = nuvem::PastasNuvem();
     if (g_sideDrives) {
         gap();
-        { SideEntry pc{ Tr(L"Este Computador"), L"", 0xE7F4, false }; pc.tag = VIEW_COMPUTER; pushEntry(std::move(pc), -3); }
+        { SideEntry pc{ TrPick(L"Este Computador", L"This PC"), L"", 0xE7F4, false }; pc.tag = VIEW_COMPUTER; pushEntry(std::move(pc), -3); }
         for (auto& d : nav::Discos()) {
             if (g_sideCloud && std::any_of(clouds.begin(), clouds.end(), [&](const nuvem::Conta& c) { return SamePath(c.caminho, d.raiz); })) continue;
             wchar_t glyph = (wchar_t)(d.tipo == DRIVE_REMOTE ? 0xE968 : d.tipo == DRIVE_REMOVABLE ? 0xE88E : 0xEDA2);
@@ -906,18 +915,18 @@ static void BuildRail() {
             pushEntry(std::move(e), -3);
         }
     }
-    // Armazenamento na nuvem
+    // Cloud storage
     if (g_sideCloud && !clouds.empty()) {
         gap();
         for (auto& c : clouds) { SideEntry e{ c.rotulo, c.caminho, 0xE753, false }; e.cloud = c.provider; pushEntry(std::move(e), -3); }
     }
 
-    // Ajustes: fixo no fundo da rail
+    // Settings, pinned to the bottom of the rail
     g_railSettings = (int)g_rail.size();
-    { SideEntry se; se.label = Tr(L"Ajustes"); se.glyph = 0xE713; pushEntry(std::move(se), -1); }
+    { SideEntry se; se.label = TrPick(L"Ajustes", L"Settings"); se.glyph = 0xE713; pushEntry(std::move(se), -1); }
 
-    // Posições: slots de 44 em 44, com respiro entre os grupos; o Ajustes é ancorado no fundo
-    float y = RailTopY();
+    // Slots 44 apart, with breathing room between groups; Settings is anchored at the bottom
+    float y = RailItemsTop();
     for (int k = 0; k < (int)g_rail.size(); k++) {
         if (k == g_railSettings) { g_railY.push_back(RailSettingsY()); break; }
         g_railY.push_back(y);
@@ -926,13 +935,17 @@ static void BuildRail() {
     g_railContentH = 0.f;
     for (int k = 0; k < (int)g_rail.size(); k++) {
         if (k == g_railSettings || g_railSide[k] == -2) continue;
-        g_railContentH = std::max(g_railContentH, g_railY[k] + RailIcon - RailTopY());
+        g_railContentH = std::max(g_railContentH, g_railY[k] + RailIcon - RailItemsTop());
     }
     g_railScroll = std::clamp(g_railScroll, 0.f, RailMaxScroll());
 }
 
+static void GlassFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, D2D1_COLOR_F c0, D2D1_COLOR_F c1, bool diag);  // defined below
+static void GlassPane(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_RECT_F r, float rad, int slot, float dev, float film);  // defined below
+
 static void DrawSidebar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidColorBrush* br) {
-    // pill ativa: o local mais específico que contém a pasta atual (ou a visão virtual)
+    g_railScroll = std::clamp(g_railScroll, 0.f, RailMaxScroll());  // window grew: back to the top
+    // Active pill: the most specific place that contains the current folder (or the virtual view).
     int act = -1;
     size_t best = 0;
     for (int i = 0; i < (int)g_rail.size(); i++) {
@@ -949,36 +962,54 @@ static void DrawSidebar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
         }
     }
     float tgtY = (act >= 0) ? (g_railY[act] - g_railScroll) : -1.f;
+    {   // the wheel moves the items: the pill travels with them instead of waiting for the ease
+        float ds = g_railScroll - g_pillScroll;
+        if (g_pillY >= 0.f && ds != 0.f) g_pillY -= ds;
+        g_pillScroll = g_railScroll;
+    }
     if (tgtY >= 0.f) {
         if (g_pillY < 0.f) g_pillY = tgtY;
         g_pillY += (tgtY - g_pillY) * 0.25f;
         if (std::fabs(tgtY - g_pillY) < 0.5f) g_pillY = tgtY;
+        else Invalidate();  // the app draws on demand: without this the pill froze mid-flight
         g_pillAlpha = 1.f;
     } else g_pillAlpha = 0.f;
 
-    // fundo do rail: pílula arredondada #1C1C24, raio 28
-    D2D1_RECT_F railRect{ RailX(), RailTopY(), RailX() + (Lay::SIDEBAR_W - 16.f), RailBotY() };
-    br->SetColor(D2D1::ColorF(28 / 255.f, 28 / 255.f, 36 / 255.f));
-    dc->FillRoundedRectangle(D2D1::RoundedRect(railRect, 28.f, 28.f), br);
+    const float rw = RailW();
+    D2D1_RECT_F railRect{ RailX(), RailTopY(), RailX() + rw, RailBotY() };
+    // The pill floats: a soft shadow under it, then the translucent glass body
+    for (int k = 4; k >= 1; k--) {
+        float d = k * 1.1f;
+        br->SetColor(D2D1::ColorF(0.04f, 0.06f, 0.05f, g_dark ? 0.045f : 0.05f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(railRect.left - d * 0.4f, railRect.top + d * 0.7f, railRect.right + d * 0.4f, railRect.bottom + d), rw * 0.5f, rw * 0.5f), br);
+    }
+    GlassFill(dc, railRect, rw * 0.5f,
+              g_dark ? D2D1::ColorF(1.f, 1.f, 1.f, 0.13f) : D2D1::ColorF(1.f, 1.f, 1.f, 0.44f),
+              g_dark ? D2D1::ColorF(1.f, 1.f, 1.f, 0.05f) : D2D1::ColorF(1.f, 1.f, 1.f, 0.22f), true);
+    // Thick glass edge: bright top-left, dark bottom-right, hairline all round
+    vidro::Borda(dc, railRect, rw * 0.5f, 1.0f, g_dark, 1.1f, true, 1.0f);
+    // Inner top light: the refracted edge of the material
+    br->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.20f : 0.55f));
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(railRect.left + 2.f, railRect.top + 1.5f, railRect.right - 2.f, railRect.bottom - 1.5f), rw * 0.5f - 1.f, rw * 0.5f - 1.f), br, 1.f);
 
     auto slot = [&](int i, float y, bool active) {
-        if (g_hoverSide == i && !active) {  // hover: retângulo 36×36 #282834, raio 14
-            br->SetColor(D2D1::ColorF(40 / 255.f, 40 / 255.f, 52 / 255.f));
-            dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(RailBtnX(), y, RailBtnX() + RailIcon, y + RailIcon), 14.f, 14.f), br);
+        D2D1_RECT_F btn = D2D1::RectF(RailBtnX(), y, RailBtnX() + RailIcon, y + RailIcon);
+        if (g_hoverSide == i && !active) {  // hover: a soft glass square
+            br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.09f) : D2D1::ColorF(0.24f, 0.33f, 0.26f, 0.10f));
+            dc->FillRoundedRectangle(D2D1::RoundedRect(btn, 14.f, 14.f), br);
         }
         const SideEntry& e = g_rail[i];
         if (!e.glyph) return;
-        // glyph (o do item ativo usa a cor de fundo do pill, "invertido")
-        if (active) br->SetColor(D2D1::ColorF(17 / 255.f, 17 / 255.f, 22 / 255.f));
-        else br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.9f) : D2D1::ColorF(0, 0, 0, 0.9f));
-        DrawGlyph(dc, e.glyph, D2D1::RectF(RailBtnX(), y, RailBtnX() + RailIcon, y + RailIcon), br);
+        if (active) br->SetColor(D2D1::ColorF(1, 1, 1, 0.98f));  // glyph sits on the sage pill
+        else br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.88f) : D2D1::ColorF(0.16f, 0.22f, 0.18f, 0.86f));
+        DrawGlyph(dc, e.glyph, btn, br);
     };
 
-    // os itens rolam por baixo do Ajustes: recorta só a área que rola
+    // Items scroll underneath Settings: only the scrolling area is clipped
     float clipBot = g_railSettings >= 0 ? RailSettingsY() - 6.f : RailBotY();
     dc->PushAxisAlignedClip(D2D1::RectF(RailX() - 2.f, RailTopY() - 2.f, RailX() + RailIcon + 16.f, clipBot), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     if (act >= 0 && g_pillAlpha > 0.f && g_pillY >= RailTopY() - 1.f) {
-        br->SetColor(D2D1::ColorF(203 / 255.f, 166 / 255.f, 247 / 255.f, g_pillAlpha));  // #CBA6F7
+        br->SetColor(g_dark ? D2D1::ColorF(0.61f, 0.79f, 0.55f, 0.96f * g_pillAlpha) : D2D1::ColorF(0.52f, 0.67f, 0.49f, 0.94f * g_pillAlpha));
         dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(RailBtnX(), g_pillY, RailBtnX() + RailIcon, g_pillY + RailIcon), 14.f, 14.f), br);
     }
     for (int i = 0; i < (int)g_rail.size(); i++) {
@@ -991,6 +1022,46 @@ static void DrawSidebar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
     if (g_railSettings >= 0) slot(g_railSettings, RailSettingsY(), false);
 }
 
+static float TextWidth(const std::wstring& s, IDWriteTextFormat* tf);  // defined further down
+
+// Hover labels: a smoked-glass capsule slides out of the rail, easing in with a
+// soft overshoot; labels of the slot just left glide back in behind it.
+static void DrawRailLabels(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br) {
+    if (g_railGlow.size() != g_rail.size()) g_railGlow.assign(g_rail.size(), RailGlow{});
+    const bool overRail = g_hoverSide >= 0 && g_hoverSide < (int)g_rail.size() && g_railSide[g_hoverSide] != -2;
+    const int at = overRail ? g_hoverSide : -1;
+    bool moving = false;
+    for (int i = 0; i < (int)g_railGlow.size(); i++) {
+        RailGlow& g = g_railGlow[i];
+        const float target = (i == at) ? 1.f : 0.f;
+        g.v += (target - g.t) * 0.30f;  // spring: quick out, gentle wave on the way back
+        g.v *= 0.62f;
+        g.t += g.v;
+        if (std::fabs(target - g.t) > 0.003f || std::fabs(g.v) > 0.003f) moving = true;
+        else { g.t = target; g.v = 0.f; }
+    }
+    if (moving) Invalidate();
+    const float clipBot = g_railSettings >= 0 ? RailSettingsY() - 6.f : RailBotY();
+    const float maxRight = ClientDip().width - 6.f;
+    for (int i = 0; i < (int)g_railGlow.size(); i++) {
+        const float t = std::clamp(g_railGlow[i].t, 0.f, 1.f);
+        if (t < 0.01f || !g_rail[i].glyph || g_rail[i].label.empty()) continue;
+        const float y = (i == g_railSettings) ? RailSettingsY() : g_railY[i] - g_railScroll;
+        const float cy = y + RailIcon * 0.5f;
+        if (cy < RailTopY() || y > clipBot) continue;  // the slot is scrolled out of the rail
+        const std::wstring& label = g_rail[i].label;
+        float w = std::ceil(TextWidth(label, g_tfSide)) + 24.f;
+        const float x0 = RailX() + RailW() + 6.f - (1.f - t) * 12.f;  // slides out of the rail
+        if (x0 + w > maxRight) w = std::max(40.f, maxRight - x0);
+        D2D1_RECT_F cap{ x0, cy - 13.f + (1.f - t) * 4.f, x0 + w, cy + 13.f + (1.f - t) * 4.f };
+        br->SetColor(D2D1::ColorF(0.04f, 0.06f, 0.05f, 0.80f * t));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(cap, 13.f, 13.f), br);
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.16f * t));
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cap.left + 0.5f, cap.top + 0.5f, cap.right - 0.5f, cap.bottom - 0.5f), 12.5f, 12.5f), br, 1.f);
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.97f * t));
+        dc->DrawTextW(label.c_str(), (UINT32)label.size(), g_tfSide, D2D1::RectF(cap.left + 11.f, cap.top, cap.right - 10.f, cap.bottom), br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+}
 static int HitSideRow(D2D1_POINT_2F p) {
     if (p.x < RailX() || p.x >= RailX() + (Lay::SIDEBAR_W - 16.f)) return -1;
     return RailSlotOfY(p.y);
@@ -2074,40 +2145,40 @@ struct Palette {
     D2D1_COLOR_F side, content, text, text2, line, hover, selIcon, accent, field, inactiveSel, bar;
 };
 
-// side: tinta por cima do acrílico na barra lateral; transparente para o fundo aparecer o máximo possível
+// side: ink painted over the acrylic on the sidebar; transparent so the backdrop shows through
 static Palette ColorsBase();
 static Palette Colors() {
     Palette p = ColorsBase();
     if (Anime()) {
-        // Paleta anime glassmorphism: azul crepuscular/índigo translúcido no escuro; pérola sakura/cristal no claro
+        // Liquid Glass palette: sage mist glass in light mode, smoked green glass in dark mode.
         if (g_dark) {
-            p.side = D2D1::ColorF(0.08f, 0.06f, 0.17f, 0.34f);
-            p.content = D2D1::ColorF(0.06f, 0.06f, 0.14f, 0.62f);
-            p.text = D2D1::ColorF(0.96f, 0.96f, 1.00f, 0.96f);
-            p.text2 = D2D1::ColorF(0.78f, 0.81f, 0.96f, 0.68f);
-            p.line = D2D1::ColorF(0.82f, 0.78f, 1.00f, 0.14f);
-            p.hover = D2D1::ColorF(1.00f, 0.65f, 0.86f, 0.14f);
-            p.selIcon = D2D1::ColorF(0.72f, 0.56f, 1.00f, 0.20f);
-            p.accent = D2D1::ColorF(0.98f, 0.43f, 0.69f, 1.0f);  // sakura vibrante
-            p.field = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.10f);
-            p.inactiveSel = D2D1::ColorF(0.76f, 0.72f, 1.00f, 0.20f);
-            p.bar = D2D1::ColorF(0.08f, 0.07f, 0.18f, 0.50f);
+            p.side = D2D1::ColorF(0.05f, 0.07f, 0.06f, 0.34f);
+            p.content = D2D1::ColorF(0.07f, 0.09f, 0.08f, 0.44f);  // the blurred desktop reads through the slab
+            p.text = D2D1::ColorF(0.95f, 0.97f, 0.94f, 0.96f);
+            p.text2 = D2D1::ColorF(0.78f, 0.85f, 0.79f, 0.66f);
+            p.line = D2D1::ColorF(0.85f, 0.92f, 0.85f, 0.13f);
+            p.hover = D2D1::ColorF(0.85f, 0.95f, 0.86f, 0.10f);
+            p.selIcon = D2D1::ColorF(0.62f, 0.79f, 0.58f, 0.22f);
+            p.accent = D2D1::ColorF(0.66f, 0.82f, 0.62f, 1.0f);   // mint
+            p.field = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.09f);
+            p.inactiveSel = D2D1::ColorF(0.72f, 0.84f, 0.70f, 0.18f);
+            p.bar = D2D1::ColorF(0.08f, 0.11f, 0.09f, 0.34f);
         } else {
-            p.side = D2D1::ColorF(1.00f, 0.97f, 1.00f, 0.40f);
-            p.content = D2D1::ColorF(0.97f, 0.96f, 1.00f, 0.68f);
-            p.text = D2D1::ColorF(0.12f, 0.10f, 0.24f, 0.94f);
-            p.text2 = D2D1::ColorF(0.24f, 0.22f, 0.42f, 0.62f);
-            p.line = D2D1::ColorF(0.45f, 0.36f, 0.70f, 0.11f);
-            p.hover = D2D1::ColorF(0.95f, 0.45f, 0.74f, 0.11f);
-            p.selIcon = D2D1::ColorF(0.88f, 0.45f, 0.82f, 0.14f);
-            p.accent = D2D1::ColorF(0.92f, 0.30f, 0.60f, 1.0f);  // rosa sakura cristalino
-            p.field = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.55f);
-            p.inactiveSel = D2D1::ColorF(0.55f, 0.48f, 0.82f, 0.16f);
-            p.bar = D2D1::ColorF(0.98f, 0.97f, 1.00f, 0.56f);
+            p.side = D2D1::ColorF(1.00f, 1.00f, 0.99f, 0.40f);
+            p.content = D2D1::ColorF(0.96f, 0.97f, 0.94f, 0.40f);  // the blurred desktop reads through the slab
+            p.text = D2D1::ColorF(0.11f, 0.14f, 0.12f, 0.94f);
+            p.text2 = D2D1::ColorF(0.35f, 0.42f, 0.36f, 0.62f);
+            p.line = D2D1::ColorF(0.38f, 0.48f, 0.40f, 0.13f);
+            p.hover = D2D1::ColorF(0.36f, 0.47f, 0.36f, 0.09f);
+            p.selIcon = D2D1::ColorF(0.42f, 0.56f, 0.40f, 0.16f);
+            p.accent = D2D1::ColorF(0.40f, 0.55f, 0.38f, 1.0f);   // deep sage
+            p.field = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.58f);
+            p.inactiveSel = D2D1::ColorF(0.45f, 0.55f, 0.45f, 0.15f);
+            p.bar = D2D1::ColorF(0.98f, 0.99f, 0.96f, 0.34f);
         }
         return p;
     }
-    if (!g_tahoe && tahoe::Leopard()) p.side = leopard::Sidebar(g_winActive, g_dark);  // Leopard: barra lateral azul-acinzentada, opaca
+    if (!g_tahoe && tahoe::Leopard()) p.side = leopard::Sidebar(g_winActive, g_dark);  // Leopard: opaque blue-grey sidebar
     return p;
 }
 static Palette ColorsBase() {
@@ -2121,7 +2192,6 @@ static Palette ColorsBase() {
              D2D1::ColorF(0, 0, 0, 0.06f), D2D1::ColorF(0, 0, 0, 0.09f), D2D1::ColorF(0.0f, 0.39f, 0.88f, 1),
              D2D1::ColorF(0, 0, 0, 0.05f), D2D1::ColorF(0, 0, 0, 0.14f), D2D1::ColorF(0.985f, 0.985f, 0.985f, 1) };
 }
-
 static ID2D1StrokeStyle* g_round;
 static ID2D1GradientStopCollection* g_folderStops;
 static ID2D1LinearGradientBrush* g_folderFront;
@@ -2486,37 +2556,103 @@ static bool DrawTahoeFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emb
     return true;
 }
 
-static void DrawFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emblem, ID2D1SolidColorBrush* br) {
-    if (g_tahoe && DrawTahoeFolder(dc, box, emblem)) return;
-    if (!g_tahoe && tahoe::Leopard() && DrawTahoeFolder(dc, box, emblem, true)) return;  // Leopard: as pastas azuis do 10.5
-    float S = box.right - box.left, x0 = box.left, y0 = box.top;
+// Liquid Glass folder: a tall coloured glass body with a rounded tab, and a
+// frosted white glass front resting on it (the folder from the reference art).
+struct FolderHue { D2D1_COLOR_F top, bottom; };
 
+static FolderHue FolderHueFor(wchar_t emblem) {
+    switch (emblem) {
+    case 0xE7F4: return { D2D1::ColorF(0.73f, 0.82f, 0.64f), D2D1::ColorF(0.44f, 0.58f, 0.36f) };  // Desktop: sage
+    case 0xE8A5: return { D2D1::ColorF(0.60f, 0.79f, 0.75f), D2D1::ColorF(0.33f, 0.55f, 0.54f) };  // Documents: teal
+    case 0xE896: return { D2D1::ColorF(0.86f, 0.79f, 0.60f), D2D1::ColorF(0.60f, 0.49f, 0.30f) };  // Downloads: sand
+    case 0xE91B: return { D2D1::ColorF(0.89f, 0.69f, 0.71f), D2D1::ColorF(0.63f, 0.42f, 0.47f) };  // Pictures: blush
+    case 0xE8D6: return { D2D1::ColorF(0.73f, 0.69f, 0.87f), D2D1::ColorF(0.46f, 0.42f, 0.67f) };  // Music: lavender
+    case 0xE714: return { D2D1::ColorF(0.64f, 0.71f, 0.87f), D2D1::ColorF(0.37f, 0.44f, 0.63f) };  // Videos: indigo
+    case 0xE80F: return { D2D1::ColorF(0.65f, 0.83f, 0.72f), D2D1::ColorF(0.35f, 0.58f, 0.49f) };  // Home: mint
+    case 0xE753: return { D2D1::ColorF(0.72f, 0.83f, 0.91f), D2D1::ColorF(0.42f, 0.59f, 0.72f) };  // Cloud: sky
+    }
+    return { D2D1::ColorF(0.64f, 0.78f, 0.60f), D2D1::ColorF(0.36f, 0.52f, 0.38f) };                 // default: sage
+}
+
+static void DrawFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emblem, ID2D1SolidColorBrush* br) {
+    const bool glass = Anime();  // the Liquid Glass folder is drawn, never the legacy art sets
+    if (!glass && g_tahoe && DrawTahoeFolder(dc, box, emblem)) return;
+    if (!glass && !g_tahoe && tahoe::Leopard() && DrawTahoeFolder(dc, box, emblem, true)) return;  // Leopard: the blue 10.5 folders
+    float S = box.right - box.left, x0 = box.left, y0 = box.top;
     auto R = [&](float a, float b, float c, float d) { return D2D1::RectF(x0 + a * S, y0 + b * S, x0 + c * S, y0 + d * S); };
-    float rad = Anime() ? 0.11f * S : 0.06f * S;
-    br->SetColor(Anime() ? D2D1::ColorF(0.49f, 0.36f, 0.86f, 0.92f) : D2D1::ColorF(0.06f, 0.49f, 0.78f));
-    dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.08f, 0.40f, 0.22f), 0.05f * S, 0.05f * S), br);  // aba
-    dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.13f, 0.97f, 0.90f), rad, rad), br);                 // fundo
-    auto front = R(0.03f, 0.20f, 0.97f, 0.90f);
-    if (Anime()) {
-        // Pasta de vidro cristal anime: gradiente pastel sakura -> lavanda -> ciano celeste com brilho superior
-        D2D1_GRADIENT_STOP stops[3] = {
-            { 0.0f, D2D1::ColorF(0.98f, 0.56f, 0.80f, 0.94f) },
-            { 0.5f, D2D1::ColorF(0.62f, 0.54f, 0.98f, 0.92f) },
-            { 1.0f, D2D1::ColorF(0.36f, 0.82f, 1.00f, 0.94f) }
-        };
+    float rad = glass ? 0.10f * S : 0.06f * S;
+    FolderHue hue = FolderHueFor(emblem);
+
+    auto grad = [&](D2D1_RECT_F r, float rr, D2D1_COLOR_F c0, D2D1_COLOR_F c1, bool diag) {
+        D2D1_GRADIENT_STOP st[2] = { { 0.f, c0 }, { 1.f, c1 } };
         ID2D1GradientStopCollection* gs = nullptr;
         ID2D1LinearGradientBrush* lb = nullptr;
-        if (SUCCEEDED(dc->CreateGradientStopCollection(stops, 3, &gs)) &&
-            SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ front.left, front.top }, { front.right, front.bottom }), gs, &lb))) {
-            dc->FillRoundedRectangle(D2D1::RoundedRect(front, rad, rad), lb);
-        }
+        if (SUCCEEDED(dc->CreateGradientStopCollection(st, 2, &gs)) &&
+            SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ r.left, r.top }, { diag ? r.right : r.left, r.bottom }), gs, &lb)))
+            dc->FillRoundedRectangle(D2D1::RoundedRect(r, rr, rr), lb);
         if (lb) lb->Release();
         if (gs) gs->Release();
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.32f));
-        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left + 0.04f * S, front.top + 0.03f * S, front.right - 0.04f * S, front.top + 0.22f * S), rad * 0.7f, rad * 0.7f), br);
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.55f));
-        dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left + 0.5f, front.top + 0.5f, front.right - 0.5f, front.bottom - 0.5f), std::max(0.5f, rad - 0.5f), std::max(0.5f, rad - 0.5f)), br, 0.8f);
+    };
+
+    if (glass) {
+        auto fade = [](D2D1_COLOR_F c, float a) { c.a = a; return c; };
+        // Contact shadow: the folder floats a little above the surface
+        for (int k = 5; k >= 1; k--) {
+            float d = 0.011f * k;
+            br->SetColor(D2D1::ColorF(0.04f, 0.07f, 0.05f, 0.032f));
+            dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.075f + d * 0.4f, 0.150f - d, 0.925f - d * 0.4f, 0.930f + d), rad, rad), br);
+        }
+        // Keep the folder tint subtle in light mode and slightly stronger against dark wallpaper.
+        grad(R(0.045f, 0.070f, 0.440f, 0.230f), 0.045f * S, fade(hue.top, 0.58f), fade(hue.bottom, 0.62f), true);
+        grad(R(0.045f, 0.130f, 0.955f, 0.900f), rad,
+             fade(hue.top, g_dark ? 0.36f : 0.30f), fade(hue.bottom, g_dark ? 0.44f : 0.38f), true);
+        const bool paperStack = S >= 48.f;
+        if (paperStack) {
+            auto paper = [&](D2D1_RECT_F page, float angle, D2D1_COLOR_F fill, bool colored, int lines) {
+                D2D1_MATRIX_3X2_F saved;
+                dc->GetTransform(&saved);
+                D2D1_POINT_2F center{ (page.left + page.right) * 0.5f, (page.top + page.bottom) * 0.5f };
+                dc->SetTransform(D2D1::Matrix3x2F::Rotation(angle, center) * saved);
+                float pageW = page.right - page.left, pageH = page.bottom - page.top;
+                float corner = std::max(1.f, 0.09f * pageW);
+                br->SetColor(D2D1::ColorF(0, 0, 0, 0.10f));
+                dc->FillRoundedRectangle(D2D1::RoundedRect(
+                    D2D1::RectF(page.left + 1.5f, page.top + 3.f, page.right + 1.5f, page.bottom + 3.f), corner, corner), br);
+                br->SetColor(fill);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(page, corner, corner), br);
+                br->SetColor(colored ? D2D1::ColorF(1, 1, 1, 0.62f) : D2D1::ColorF(0.78f, 0.78f, 0.78f, 0.90f));
+                float lineHeight = std::max(1.f, pageH * 0.045f);
+                for (int line = 0; line < lines; ++line) {
+                    float y = page.top + pageH * (0.18f + 0.22f * line);
+                    float right = page.left + pageW * (line == lines - 1 ? 0.58f : 0.84f);
+                    dc->FillRectangle(D2D1::RectF(page.left + pageW * 0.16f, y, right, y + lineHeight), br);
+                }
+                dc->SetTransform(saved);
+            };
+            auto backPage = R(0.21f, 0.255f, 0.72f, 0.625f);
+            auto middlePage = R(0.31f, 0.205f, 0.83f, 0.585f);
+            auto frontPage = R(0.25f, 0.165f, 0.76f, 0.555f);
+            paper(backPage, -8.f, D2D1::ColorF(0.545f, 0.486f, 0.965f, 0.98f), true, 2);
+            paper(middlePage, 8.f, D2D1::ColorF(0.941f, 0.725f, 0.369f, 0.98f), true, 2);
+            paper(frontPage, 0.f, D2D1::ColorF(1, 1, 1, 0.98f), false, 3);
+        }
+        // Frosted pocket: retain the same 0.42 transparency with a theme-appropriate glass tint.
+        D2D1_RECT_F front = R(0.045f, paperStack ? 0.420f : 0.200f, 0.955f, 0.900f);
+        D2D1_COLOR_F pocketTint = g_dark ? D2D1::ColorF(0.14f, 0.16f, 0.15f, 0.42f)
+                                          : D2D1::ColorF(1, 1, 1, 0.42f);
+        grad(front, rad, pocketTint, pocketTint, false);
+        br->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.30f : 0.22f));
+        dc->DrawLine({ front.left + rad * 0.45f, front.top + 1.f }, { front.right - rad * 0.45f, front.top + 1.f }, br, 1.2f);
+        br->SetColor(D2D1::ColorF(hue.bottom.r, hue.bottom.g, hue.bottom.b, 0.10f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left, front.bottom - 0.085f * S, front.right, front.bottom), rad, rad), br);
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.34f));
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(front, rad, rad), br, std::max(0.8f, 0.012f * S));
     } else {
+        // Classic blue folder (the non-liquid themes)
+        br->SetColor(D2D1::ColorF(0.06f, 0.49f, 0.78f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.08f, 0.40f, 0.22f), 0.05f * S, 0.05f * S), br);  // tab
+        dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.13f, 0.97f, 0.90f), rad, rad), br);                 // body
+        auto front = R(0.03f, 0.20f, 0.97f, 0.90f);
         if (!g_folderStops) {
             D2D1_GRADIENT_STOP stops[2] = { { 0, D2D1::ColorF(0.32f, 0.78f, 0.98f) }, { 1, D2D1::ColorF(0.14f, 0.63f, 0.87f) } };
             dc->CreateGradientStopCollection(stops, 2, &g_folderStops);
@@ -2525,9 +2661,9 @@ static void DrawFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emblem, 
         g_folderFront->SetStartPoint({ 0, front.top });
         g_folderFront->SetEndPoint({ 0, front.bottom });
         dc->FillRoundedRectangle(D2D1::RoundedRect(front, rad, rad), g_folderFront);
-        br->SetColor(D2D1::ColorF(0.18f, 0.55f, 0.76f));  // borda de baixo
+        br->SetColor(D2D1::ColorF(0.18f, 0.55f, 0.76f));  // darker bottom edge
         dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left, front.bottom - std::max(1.5f, 0.035f * S), front.right, front.bottom), rad, rad), br);
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));  // brilho na borda de cima da frente
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));  // highlight on the top edge of the front
         dc->DrawLine({ front.left + rad, front.top + 0.6f }, { front.right - rad, front.top + 0.6f }, br, 1.0f);
     }
     if (emblem) {
@@ -2542,14 +2678,20 @@ static void DrawFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emblem, 
             g_tfEmblem = tf;
             g_tfEmblemSize = size;
         }
-        auto er = R(0.03f, 0.25f, 0.97f, 0.86f);
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.45f));
-        DrawGlyph(dc, emblem, D2D1::RectF(er.left, er.top + 0.9f, er.right, er.bottom + 0.9f), br, g_tfEmblem);
-        br->SetColor(Anime() ? D2D1::ColorF(1, 1, 1, 0.92f) : D2D1::ColorF(0.05f, 0.42f, 0.72f, 0.9f));
+        auto er = R(0.03f, glass && S >= 48.f ? 0.46f : 0.25f, 0.97f, 0.86f);
+        if (glass) {
+            // Embossed emblem: a soft light copy just above the dark one
+            br->SetColor(D2D1::ColorF(1, 1, 1, 0.55f));
+            DrawGlyph(dc, emblem, D2D1::RectF(er.left, er.top + 0.9f, er.right, er.bottom + 0.9f), br, g_tfEmblem);
+            br->SetColor(D2D1::ColorF(0.15f, 0.20f, 0.17f, 0.86f));
+        } else {
+            br->SetColor(D2D1::ColorF(1, 1, 1, 0.45f));
+            DrawGlyph(dc, emblem, D2D1::RectF(er.left, er.top + 0.9f, er.right, er.bottom + 0.9f), br, g_tfEmblem);
+            br->SetColor(D2D1::ColorF(0.05f, 0.42f, 0.72f, 0.9f));
+        }
         DrawGlyph(dc, emblem, er, br, g_tfEmblem);
     }
 }
-
 // Documento sem miniatura, no estilo do Mac: folha branca com o canto dobrado e, no meio,
 // um símbolo do tipo (zíper, linhas de texto, nota musical...) ou a extensão escrita.
 static IDWriteTextFormat* g_tfDocExt;
@@ -2677,8 +2819,8 @@ static void DrawDocument(ID2D1DeviceContext* dc, D2D1_RECT_F box, const std::wst
     }
 }
 
-// ---- Helpers visuais anime glassmorphism (bordas suaves, brilho prismático e detalhes em vetor)
-static void AnimeGradFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, D2D1_COLOR_F c0, D2D1_COLOR_F c1, bool diag = true) {
+// ---- Liquid Glass helpers: frosted fills, hairline rims and the mist behind them
+static void GlassFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, D2D1_COLOR_F c0, D2D1_COLOR_F c1, bool diag = true) {
     D2D1_GRADIENT_STOP st[2] = { { 0.0f, c0 }, { 1.0f, c1 } };
     ID2D1GradientStopCollection* gs = nullptr;
     ID2D1LinearGradientBrush* lb = nullptr;
@@ -2690,11 +2832,12 @@ static void AnimeGradFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, D2D1
     if (gs) gs->Release();
 }
 
-static void AnimeGlassRim(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, bool dark, bool active = false, float width = 1.0f) {
+// Hairline rim in white and sage: lit at the top-left, softer on the opposite corner.
+static void GlassRim(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, bool dark, bool active = false, float width = 1.0f) {
     D2D1_GRADIENT_STOP st[3] = {
-        { 0.0f, active ? D2D1::ColorF(1.0f, 0.56f, 0.82f, dark ? 0.72f : 0.78f) : D2D1::ColorF(1.0f, 0.82f, 0.94f, dark ? 0.36f : 0.82f) },
-        { 0.5f, D2D1::ColorF(0.84f, 0.78f, 1.0f, active ? 0.42f : (dark ? 0.14f : 0.44f)) },
-        { 1.0f, active ? D2D1::ColorF(0.42f, 0.88f, 1.0f, dark ? 0.68f : 0.74f) : D2D1::ColorF(0.56f, 0.90f, 1.0f, dark ? 0.30f : 0.66f) }
+        { 0.0f, dark ? D2D1::ColorF(1.0f, 1.0f, 1.0f, active ? 0.34f : 0.16f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, active ? 0.92f : 0.78f) },
+        { 0.5f, D2D1::ColorF(0.82f, 0.90f, 0.82f, active ? 0.22f : (dark ? 0.08f : 0.30f)) },
+        { 1.0f, dark ? D2D1::ColorF(0.62f, 0.80f, 0.64f, active ? 0.28f : 0.12f) : D2D1::ColorF(0.66f, 0.79f, 0.64f, active ? 0.34f : 0.24f) }
     };
     ID2D1GradientStopCollection* gs = nullptr;
     ID2D1LinearGradientBrush* lb = nullptr;
@@ -2706,99 +2849,33 @@ static void AnimeGlassRim(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, bool
     if (gs) gs->Release();
 }
 
-static void AnimeSparkle(ID2D1DeviceContext* dc, ID2D1Brush* br, float cx, float cy, float size) {
-    ID2D1Factory* f = nullptr; dc->GetFactory(&f);
-    if (!f) return;
-    ID2D1PathGeometry* g = nullptr;
-    if (SUCCEEDED(f->CreatePathGeometry(&g))) {
-        ID2D1GeometrySink* sk = nullptr;
-        if (SUCCEEDED(g->Open(&sk))) {
-            float inner = size * 0.22f;
-            sk->BeginFigure({ cx, cy - size }, D2D1_FIGURE_BEGIN_FILLED);
-            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx + inner, cy - inner }, { cx + size, cy }));
-            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx + inner, cy + inner }, { cx, cy + size }));
-            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx - inner, cy + inner }, { cx - size, cy }));
-            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx - inner, cy - inner }, { cx, cy - size }));
-            sk->EndFigure(D2D1_FIGURE_END_CLOSED);
-            sk->Close(); sk->Release();
-            dc->FillGeometry(g, br);
-        }
-        g->Release();
+// A glass surface: what sits behind it (the blurred scene) reads through the material, then a thin frosted film
+// and the specular rim. Used by the floating toolbar capsules, the search field, the status bar, the list header
+// and Quick Look, so the folders and text underneath bend under the glass instead of only the desktop showing.
+static void GlassPane(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_RECT_F r, float rad, int slot, float dev = 16.f, float film = 1.f) {
+    for (int k = 3; k >= 1; k--) {  // it floats over the content: a short, soft shadow underneath
+        float d = k * 1.2f;
+        br->SetColor(D2D1::ColorF(0.03f, 0.05f, 0.04f, g_dark ? 0.05f : 0.035f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left - d * 0.4f, r.top + d * 0.5f, r.right + d * 0.4f, r.bottom + d), rad + d * 0.4f, rad + d * 0.4f), br);
     }
-    f->Release();
+    // the folders and text behind, bent by the glass; the film colour keeps thin text from showing through sharp
+    tahoe::SceneGlass(dc, slot, r, rad, dev, 0.92f,
+                      g_dark ? D2D1::ColorF(0.07f, 0.09f, 0.08f, 0.55f) : D2D1::ColorF(0.96f, 0.97f, 0.94f, 0.55f));
+    GlassFill(dc, r, rad,
+              g_dark ? D2D1::ColorF(1.f, 1.f, 1.f, 0.15f * film) : D2D1::ColorF(1.f, 1.f, 1.f, 0.42f * film),
+              g_dark ? D2D1::ColorF(0.84f, 0.93f, 0.86f, 0.05f * film) : D2D1::ColorF(0.88f, 0.95f, 0.88f, 0.18f * film), true);
+    vidro::Borda(dc, r, rad, 1.0f, g_dark, 1.0f, true, 0.9f);
+    GlassRim(dc, r, rad, g_dark, false, 0.7f);
 }
 
-static void AnimeSakura(ID2D1DeviceContext* dc, ID2D1Brush* br, float cx, float cy, float R) {
-    ID2D1Factory* f = nullptr; dc->GetFactory(&f);
-    if (!f) return;
-    const float pi = 3.14159265f;
-    for (int i = 0; i < 5; i++) {
-        float a = -pi / 2 + i * (2 * pi / 5);
-        float aL = a - 0.34f, aR = a + 0.34f;
-        float tipL = R * 0.96f, notch = R * 0.74f, base = R * 0.16f;
-        auto pt = [&](float ang, float rad) { return D2D1::Point2F(cx + std::cos(ang) * rad, cy + std::sin(ang) * rad); };
-        ID2D1PathGeometry* g = nullptr;
-        if (SUCCEEDED(f->CreatePathGeometry(&g))) {
-            ID2D1GeometrySink* sk = nullptr;
-            if (SUCCEEDED(g->Open(&sk))) {
-                sk->BeginFigure(pt(a, base), D2D1_FIGURE_BEGIN_FILLED);
-                sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(aL - 0.12f, R * 0.65f), pt(a - 0.11f, tipL)));
-                sk->AddLine(pt(a, notch));
-                sk->AddLine(pt(a + 0.11f, tipL));
-                sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(aR + 0.12f, R * 0.65f), pt(a, base)));
-                sk->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sk->Close(); sk->Release();
-                dc->FillGeometry(g, br);
-            }
-            g->Release();
-        }
-    }
-    f->Release();
+// The composition backdrop supplies the live wallpaper blur; theme-tinted film and sheen
+// keep the same transparency while maintaining contrast in both appearance modes.
+static void LiquidBackdrop(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_SIZE_F s, bool dark) {
+    br->SetColor(dark ? D2D1::ColorF(0.14f, 0.16f, 0.15f, 0.285f) : D2D1::ColorF(1, 1, 1, 0.285f));
+    dc->FillRectangle(D2D1::RectF(0, 0, s.width, s.height), br);
+    GlassFill(dc, D2D1::RectF(0, 0, s.width, s.height * 0.34f), 26.f,
+              D2D1::ColorF(1, 1, 1, dark ? 0.10f : 0.14f), D2D1::ColorF(1, 1, 1, 0.03f), false);
 }
-
-static void AnimeBackdropLayer(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_SIZE_F s, bool dark) {
-    // Fundo principal semitransparente em vidro anime (índigo/sakura no escuro, pérola/céu sakura no claro)
-    D2D1_GRADIENT_STOP bg[3] = {
-        { 0.0f, dark ? D2D1::ColorF(0.07f, 0.06f, 0.16f, 0.66f) : D2D1::ColorF(0.98f, 0.94f, 1.00f, 0.72f) },
-        { 0.52f, dark ? D2D1::ColorF(0.11f, 0.07f, 0.20f, 0.58f) : D2D1::ColorF(0.93f, 0.97f, 1.00f, 0.66f) },
-        { 1.0f, dark ? D2D1::ColorF(0.05f, 0.09f, 0.18f, 0.68f) : D2D1::ColorF(1.00f, 0.94f, 0.98f, 0.70f) }
-    };
-    ID2D1GradientStopCollection* gs = nullptr;
-    ID2D1LinearGradientBrush* lb = nullptr;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(bg, 3, &gs)) &&
-        SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { s.width, s.height }), gs, &lb))) {
-        dc->FillRectangle(D2D1::RectF(0, 0, s.width, s.height), lb);
-    }
-    if (lb) lb->Release();
-    if (gs) gs->Release();
-
-    // Brilho prismático diagonal suave sobre o vidro
-    D2D1_GRADIENT_STOP beam[4] = {
-        { 0.0f, D2D1::ColorF(1, 1, 1, 0) },
-        { 0.35f, dark ? D2D1::ColorF(1.0f, 0.52f, 0.78f, 0.055f) : D2D1::ColorF(1.0f, 0.65f, 0.85f, 0.09f) },
-        { 0.65f, dark ? D2D1::ColorF(0.36f, 0.85f, 1.0f, 0.050f) : D2D1::ColorF(0.45f, 0.86f, 1.0f, 0.09f) },
-        { 1.0f, D2D1::ColorF(1, 1, 1, 0) }
-    };
-    gs = nullptr; lb = nullptr;
-    if (SUCCEEDED(dc->CreateGradientStopCollection(beam, 4, &gs)) &&
-        SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ s.width * 0.15f, 0 }, { s.width * 0.95f, s.height * 0.85f }), gs, &lb))) {
-        dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, 0, s.width, s.height), lb);
-    }
-    if (lb) lb->Release();
-    if (gs) gs->Release();
-
-    // Marca d'água delicada no canto inferior direito (flor de sakura + brilhos estelares)
-    float fx = s.width - 76.f, fy = s.height - 86.f;
-    if (s.width - Lay::SIDEBAR_W > 260 && s.height > 260) {
-        br->SetColor(dark ? D2D1::ColorF(1.0f, 0.56f, 0.82f, 0.065f) : D2D1::ColorF(0.95f, 0.42f, 0.70f, 0.075f));
-        AnimeSakura(dc, br, fx, fy, 42.f);
-        br->SetColor(dark ? D2D1::ColorF(0.45f, 0.88f, 1.0f, 0.09f) : D2D1::ColorF(0.35f, 0.68f, 0.98f, 0.10f));
-        AnimeSparkle(dc, br, fx - 54.f, fy - 24.f, 7.5f);
-        AnimeSparkle(dc, br, fx + 34.f, fy - 42.f, 5.0f);
-        AnimeSparkle(dc, br, fx - 28.f, fy + 36.f, 4.5f);
-    }
-}
-
 static void AnimeWindowBorder(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_SIZE_F s, float winR, bool dark) {
     ID2D1Factory* f = nullptr; dc->GetFactory(&f);
     if (!f) return;
@@ -2807,9 +2884,9 @@ static void AnimeWindowBorder(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, 
     f->Release();
     if (gOuter) {
         D2D1_GRADIENT_STOP st[3] = {
-            { 0.0f, dark ? D2D1::ColorF(1.0f, 0.56f, 0.84f, 0.52f) : D2D1::ColorF(1.0f, 0.70f, 0.86f, 0.82f) },
-            { 0.5f, dark ? D2D1::ColorF(0.76f, 0.64f, 1.0f, 0.34f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.88f) },
-            { 1.0f, dark ? D2D1::ColorF(0.40f, 0.88f, 1.0f, 0.50f) : D2D1::ColorF(0.48f, 0.86f, 1.0f, 0.78f) }
+            { 0.0f, dark ? D2D1::ColorF(0.72f, 0.88f, 0.72f, 0.26f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.90f) },
+            { 0.5f, dark ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f) : D2D1::ColorF(0.86f, 0.92f, 0.85f, 0.55f) },
+            { 1.0f, dark ? D2D1::ColorF(0.60f, 0.78f, 0.62f, 0.22f) : D2D1::ColorF(0.66f, 0.79f, 0.64f, 0.62f) }
         };
         ID2D1GradientStopCollection* gs = nullptr;
         ID2D1LinearGradientBrush* lb = nullptr;
@@ -2948,10 +3025,8 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
             r.top = Lay::TOOL_CY - half; r.bottom = Lay::TOOL_CY + half;
             float cr = (r.bottom - r.top) / 2;
             if (Anime()) {
-                AnimeGradFill(dc, r, cr,
-                    g_dark ? D2D1::ColorF(0.16f, 0.14f, 0.30f, 0.56f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.68f),
-                    g_dark ? D2D1::ColorF(0.10f, 0.14f, 0.26f, 0.48f) : D2D1::ColorF(0.94f, 0.96f, 1.0f, 0.54f));
-                AnimeGlassRim(dc, r, cr, g_dark, false, 0.9f);
+                // Liquid glass over the content: the list rolls underneath, so the capsule refracts it
+                GlassPane(dc, br, r, cr, 0);
             } else {
                 tahoe::Capsule(dc, br, r, -1, g_dark);
             }
@@ -2960,7 +3035,7 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
                 float lpx = g_toolLuz.x >= 0 ? g_toolLuz.x : g_toolMouse.x, lpy = g_toolLuz.y >= 0 ? g_toolLuz.y : g_toolMouse.y;
                 float lx = std::clamp((lpx - r.left) / (r.right - r.left), 0.f, 1.f), ly = std::clamp((lpy - r.top) / (r.bottom - r.top), 0.f, 1.f);
                 vidro::Borda(dc, r, cr, 1, g_dark, g_pressTool >= 0 ? 1.3f : 1.f, true, 1, lx, ly);
-                if (Anime()) AnimeGlassRim(dc, r, cr, g_dark, true, 1.0f);
+                if (Anime()) GlassRim(dc, r, cr, g_dark, true, 1.0f);
             }
         };
         {   // a luz anda atrás do ponteiro (um passo por quadro; enquanto anda, pede outro quadro)
@@ -2999,10 +3074,10 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
         if (current || (enabled && g_hoverTool == k)) {
             float rr = (g_tahoe || Anime()) ? (r.bottom - r.top) / 2 : 6;
             if (Anime() && current) {
-                AnimeGradFill(dc, r, rr,
-                    g_dark ? D2D1::ColorF(1.0f, 0.44f, 0.72f, 0.34f) : D2D1::ColorF(1.0f, 0.48f, 0.76f, 0.28f),
-                    g_dark ? D2D1::ColorF(0.36f, 0.84f, 1.0f, 0.28f) : D2D1::ColorF(0.42f, 0.82f, 1.0f, 0.26f));
-                AnimeGlassRim(dc, r, rr, g_dark, true, 0.8f);
+                GlassFill(dc, r, rr,
+                    g_dark ? D2D1::ColorF(0.55f, 0.72f, 0.52f, 0.30f) : D2D1::ColorF(0.45f, 0.60f, 0.42f, 0.26f),
+                    g_dark ? D2D1::ColorF(0.74f, 0.86f, 0.70f, 0.26f) : D2D1::ColorF(0.64f, 0.78f, 0.60f, 0.24f));
+                GlassRim(dc, r, rr, g_dark, true, 0.8f);
             } else {
                 float a = current ? 0.06f : pal.hover.a * (g_pressTool == k ? 2 : 1);
                 if (g_tahoe && current) a = g_dark ? 0.14f : 0.08f;
@@ -3062,10 +3137,8 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
     if (g_tahoe || Anime()) {
         D2D1_RECT_F cr{ sr.left, Lay::TOOL_CY - 18, sr.right, Lay::TOOL_CY + 18 };
         if (Anime()) {
-            AnimeGradFill(dc, cr, 18.f,
-                g_dark ? D2D1::ColorF(0.16f, 0.14f, 0.30f, 0.62f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.72f),
-                g_dark ? D2D1::ColorF(0.10f, 0.14f, 0.26f, 0.56f) : D2D1::ColorF(0.94f, 0.96f, 1.0f, 0.62f));
-            AnimeGlassRim(dc, cr, 18.f, g_dark, g_searchFocus, g_searchFocus ? 1.4f : 0.9f);
+            GlassPane(dc, br, cr, 18.f, 0, 16.f, 0.85f);  // the field sits on the content and reads it
+            if (g_searchFocus) GlassRim(dc, cr, 18.f, g_dark, true, 1.4f);
         } else {
             tahoe::Capsule(dc, br, cr, -1, g_dark);
         }
@@ -3354,10 +3427,12 @@ static void DrawListHeader(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Soli
     }
     if (Anime()) {
         D2D1_RECT_F hr{ Lay::SIDEBAR_W + 8.f, top + 2.f, s.width - 10.f, bottom - 2.f };
-        AnimeGradFill(dc, hr, 9.f,
-            g_dark ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(1, 1, 1, 0.44f),
-            g_dark ? D2D1::ColorF(0.65f, 0.72f, 1.0f, 0.03f) : D2D1::ColorF(0.95f, 0.94f, 1.0f, 0.28f), false);
-        AnimeGlassRim(dc, hr, 9.f, g_dark, false, 0.7f);
+        tahoe::SceneGlass(dc, 0, hr, 9.f, 16.f, 0.9f,
+                          g_dark ? D2D1::ColorF(0.07f, 0.09f, 0.08f, 0.55f) : D2D1::ColorF(0.96f, 0.97f, 0.94f, 0.55f));  // the rows scrolling under the header
+        GlassFill(dc, hr, 9.f,
+            g_dark ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(1, 1, 1, 0.30f),
+            g_dark ? D2D1::ColorF(0.84f, 0.93f, 0.86f, 0.03f) : D2D1::ColorF(0.90f, 0.96f, 0.90f, 0.16f), false);
+        GlassRim(dc, hr, 9.f, g_dark, false, 0.7f);
     } else {
         br->SetColor(pal.content);
         dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, top, s.width, bottom), br);
@@ -3423,10 +3498,10 @@ static void DrawListRows(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
             dc->FillRectangle(D2D1::RectF(c.left, top, c.right, bottom), br);
         } else if (e.sel && Anime()) {
             if (g_winActive) {
-                AnimeGradFill(dc, rr, 10.f,
+                GlassFill(dc, rr, 10.f,
                     g_dark ? D2D1::ColorF(1.0f, 0.42f, 0.72f, 0.38f) : D2D1::ColorF(1.0f, 0.45f, 0.72f, 0.30f),
                     g_dark ? D2D1::ColorF(0.36f, 0.80f, 1.0f, 0.32f) : D2D1::ColorF(0.38f, 0.78f, 1.0f, 0.26f));
-                AnimeGlassRim(dc, rr, 10.f, g_dark, true, 0.9f);
+                GlassRim(dc, rr, 10.f, g_dark, true, 0.9f);
             } else {
                 br->SetColor(pal.inactiveSel);
                 dc->FillRoundedRectangle(D2D1::RoundedRect(rr, 10, 10), br);
@@ -3506,10 +3581,10 @@ static void DrawColumn(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCol
         bool blue = sel && active && g_winActive;
         if (sel) {
             if (Anime() && blue) {
-                AnimeGradFill(dc, rr, 9.f,
+                GlassFill(dc, rr, 9.f,
                     g_dark ? D2D1::ColorF(1.0f, 0.42f, 0.72f, 0.38f) : D2D1::ColorF(1.0f, 0.45f, 0.72f, 0.30f),
                     g_dark ? D2D1::ColorF(0.36f, 0.80f, 1.0f, 0.32f) : D2D1::ColorF(0.38f, 0.78f, 1.0f, 0.26f));
-                AnimeGlassRim(dc, rr, 9.f, g_dark, true, 0.8f);
+                GlassRim(dc, rr, 9.f, g_dark, true, 0.8f);
             } else {
                 br->SetColor(blue ? pal.accent : pal.inactiveSel);
                 dc->FillRoundedRectangle(D2D1::RoundedRect(rr, Anime() ? 9.f : 5.f, Anime() ? 9.f : 5.f), br);
@@ -3737,16 +3812,16 @@ static void DrawIconGrid(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
         const Entry& e = g_items[i];
         auto ir = ToView(IconDoc(i));
         if (e.sel || i == g_dropHi) {
-            D2D1_RECT_F card = Inflate(ir, Anime() ? 7.f : 5.f);
-            float cardR = Anime() ? 14.f : 7.f;
+            D2D1_RECT_F selection = Inflate(ir, Anime() ? 7.f : 5.f);
+            float radius = Anime() ? 14.f : 7.f;
             if (Anime()) {
-                AnimeGradFill(dc, card, cardR,
-                    g_dark ? D2D1::ColorF(1.0f, 0.45f, 0.74f, 0.24f) : D2D1::ColorF(1.0f, 0.56f, 0.80f, 0.22f),
-                    g_dark ? D2D1::ColorF(0.36f, 0.82f, 1.0f, 0.20f) : D2D1::ColorF(0.42f, 0.82f, 1.0f, 0.20f));
-                AnimeGlassRim(dc, card, cardR, g_dark, true, 0.9f);
+                GlassFill(dc, selection, radius,
+                    g_dark ? D2D1::ColorF(1, 1, 1, 0.15f) : D2D1::ColorF(1, 1, 1, 0.32f),
+                    g_dark ? D2D1::ColorF(0.62f, 0.79f, 0.58f, 0.12f) : D2D1::ColorF(0.52f, 0.67f, 0.49f, 0.12f), true);
+                vidro::Borda(dc, selection, radius, 1.f, g_dark, 1.2f, true, 1.f);
             } else {
                 br->SetColor(i == g_dropHi ? D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.25f) : pal.selIcon);
-                dc->FillRoundedRectangle(D2D1::RoundedRect(card, cardR, cardR), br);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(selection, radius, radius), br);
             }
         }
         DrawItemIcon(dc, i, ir, br);
@@ -3755,21 +3830,14 @@ static void DrawIconGrid(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
         auto lr = ToView(LabelDoc(i));
         IDWriteTextLayout* tl = nullptr;
         if (FAILED(gfx::dw->CreateTextLayout(e.label.c_str(), (UINT32)e.label.size(), g_tfLabel, lr.right - lr.left, lr.bottom - lr.top, &tl))) continue;
-        if (e.sel) {  // nome dentro de uma "pílula" suave
+        if (e.sel && !Anime()) {  // nome dentro de uma "pílula" suave nos temas não líquidos
             DWRITE_TEXT_METRICS m{}; tl->GetMetrics(&m);
             float h = std::min(m.height, lr.bottom - lr.top);
             D2D1_RECT_F pill{ lr.left + m.left - 5, lr.top + m.top - 1.5f, lr.left + m.left + m.width + 5, lr.top + m.top + h + 1.5f };
-            float pr = Anime() ? 7.5f : 4.f;
-            if (Anime() && g_winActive) {
-                AnimeGradFill(dc, pill, pr,
-                    g_dark ? D2D1::ColorF(1.0f, 0.42f, 0.72f, 0.65f) : D2D1::ColorF(0.95f, 0.34f, 0.64f, 0.82f),
-                    g_dark ? D2D1::ColorF(0.38f, 0.74f, 1.0f, 0.65f) : D2D1::ColorF(0.36f, 0.64f, 0.98f, 0.82f));
-                br->SetColor(D2D1::ColorF(1, 1, 1, 1));
-            } else {
-                br->SetColor(g_winActive ? pal.accent : pal.inactiveSel);
-                dc->FillRoundedRectangle(D2D1::RoundedRect(pill, pr, pr), br);
-                br->SetColor(g_winActive ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
-            }
+            float pr = 4.f;
+            br->SetColor(g_winActive ? pal.accent : pal.inactiveSel);
+            dc->FillRoundedRectangle(D2D1::RoundedRect(pill, pr, pr), br);
+            br->SetColor(g_winActive ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
         } else {
             br->SetColor(pal.text);
         }
@@ -3886,7 +3954,7 @@ static void DrawScrollbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Solid
     float w = wide ? 9.f : 6.f;
     if (Anime()) {
         D2D1_RECT_F sr{ thumb.right - 3 - w, thumb.top, thumb.right - 3, thumb.bottom };
-        AnimeGradFill(dc, sr, w / 2,
+        GlassFill(dc, sr, w / 2,
             D2D1::ColorF(1.0f, 0.50f, 0.78f, (wide ? 0.68f : 0.45f) * alpha),
             D2D1::ColorF(0.42f, 0.84f, 1.0f, (wide ? 0.68f : 0.45f) * alpha), false);
     } else {
@@ -3986,10 +4054,10 @@ static void DrawPathBar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
         if (Anime()) {
             bool last = i + 1 == segs.size();
             if ((int)i == g_dropSeg || last) {
-                AnimeGradFill(dc, pill, 9.f,
+                GlassFill(dc, pill, 9.f,
                     g_dark ? D2D1::ColorF(1.0f, 0.48f, 0.76f, last ? 0.20f : 0.30f) : D2D1::ColorF(1.0f, 0.58f, 0.82f, last ? 0.26f : 0.35f),
                     g_dark ? D2D1::ColorF(0.38f, 0.82f, 1.0f, last ? 0.16f : 0.25f) : D2D1::ColorF(0.48f, 0.84f, 1.0f, last ? 0.24f : 0.30f));
-                AnimeGlassRim(dc, pill, 9.f, g_dark, last, 0.7f);
+                GlassRim(dc, pill, 9.f, g_dark, last, 0.7f);
             } else {
                 br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.05f) : D2D1::ColorF(1, 1, 1, 0.36f));
                 dc->FillRoundedRectangle(D2D1::RoundedRect(pill, 9, 9), br);
@@ -4594,8 +4662,24 @@ static void DrawQuickLook(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Solid
     const bool gg = semaforo::Aqua();
     D2D1_COLOR_F bg = g_dark ? D2D1::ColorF(0.11f, 0.11f, 0.12f, 1) : D2D1::ColorF(0.97f, 0.97f, 0.975f, 1);
     if (gg) bg = g_dark ? D2D1::ColorF(0.18f, 0.18f, 0.19f, 1) : D2D1::ColorF(0.945f, 0.94f, 0.935f, 1);  // moldura clara
-    br->SetColor(bg);
-    dc->FillRoundedRectangle(D2D1::RoundedRect(r, gg ? 16.f : 12.f, gg ? 16.f : 12.f), br);
+    if (Anime()) {
+        // Liquid glass panel: the folders behind it read through, blurred and bent by the material. The panel
+        // scales in over the icon, so the refraction is drawn in screen space and stays where the content is.
+        float qr = gg ? 16.f : 12.f;
+        D2D1_MATRIX_3X2_F cur;
+        dc->GetTransform(&cur);
+        dc->SetTransform(D2D1::IdentityMatrix());
+        tahoe::SceneGlass(dc, 0, r, qr, 16.f, 0.9f,
+                          g_dark ? D2D1::ColorF(0.07f, 0.09f, 0.08f, 0.55f) : D2D1::ColorF(0.96f, 0.97f, 0.94f, 0.55f));
+        dc->SetTransform(cur);
+        // milky film: the folders behind read as soft colour, not as legible items
+        br->SetColor(g_dark ? D2D1::ColorF(0.13f, 0.16f, 0.14f, 0.46f) : D2D1::ColorF(1, 1, 1, 0.46f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r, qr, qr), br);
+        vidro::Borda(dc, r, qr, 1.0f, g_dark, 1.2f, true, 1.0f);
+    } else {
+        br->SetColor(bg);
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r, gg ? 16.f : 12.f, gg ? 16.f : 12.f), br);
+    }
     if (gg) {  // vidro: a barra escurece no meio e clareia em cima e perto da foto (medido: 240 -> 196 -> 238), fio claro em cima
         D2D1_COLOR_F f1 = g_dark ? D2D1::ColorF(0.13f, 0.13f, 0.14f, 1) : D2D1::ColorF(0.80f, 0.78f, 0.76f, 1);
         D2D1_GRADIENT_STOP st[3] = { { 0, bg }, { 0.45f, f1 }, { 1, bg } };
@@ -4698,7 +4782,9 @@ static void DrawQuickLook(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Solid
         f->CreateRoundedRectangleGeometry(D2D1::RoundedRect(r, 12, 12), &clip);
         ID2D1Layer* cl = nullptr; dc->CreateLayer(nullptr, &cl);
         dc->PushLayer(D2D1::LayerParameters(bar, clip), cl);
-        br->SetColor(g_dark ? D2D1::ColorF(0.19f, 0.19f, 0.2f, bmp || video ? 0.86f : 1.f) : D2D1::ColorF(0.93f, 0.93f, 0.935f, bmp || video ? 0.86f : 1.f));
+        // over a photo the bar is darker glass; over an icon it stays clear, so the refracted content reads
+        float barA = (bmp || video) ? 0.86f : (Anime() ? (g_dark ? 0.50f : 0.40f) : 1.f);
+        br->SetColor(g_dark ? D2D1::ColorF(0.19f, 0.19f, 0.2f, barA) : D2D1::ColorF(0.93f, 0.93f, 0.935f, barA));
         if (!gg) dc->FillRectangle(bar, br);  // macOS 27: a barra é a própria moldura de vidro (já pintada)
         dc->PopLayer(); cl->Release(); clip->Release(); f->Release();
     }
@@ -5010,7 +5096,15 @@ static void Render() {
         pal.bar = pal.content;
         tahoe::SetPanel(g_hwnd, IsZoomed(g_hwnd) ? D2D1::RectF(0, 0, s.width, s.height) : D2D1::RectF(1.5f, 1.5f, s.width - 1.5f, s.height - 1.5f),
                         IsZoomed(g_hwnd) ? 0.f : winR * 2.85f);
-        AnimeBackdropLayer(dc, br, s, g_dark);
+        LiquidBackdrop(dc, br, s, g_dark);
+        // Thick glass sheet: an inner shadow just inside the edge, then the refracted rim
+        {
+            float r2 = std::max(0.f, winR - 2.f);
+            br->SetColor(D2D1::ColorF(0, 0, 0, g_dark ? 0.20f : 0.07f));
+            dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(2.4f, 2.4f, s.width - 2.4f, s.height - 2.4f), r2, r2), br, 2.0f);
+            br->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.20f : 0.55f));
+            dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(1.4f, 1.4f, s.width - 1.4f, s.height - 1.4f), std::max(0.f, winR - 1.f), std::max(0.f, winR - 1.f)), br, 1.0f);
+        }
     } else if (Golden()) {
         pal.bar = pal.content;
         tahoe::SetPanel(g_hwnd, D2D1::RectF(0, 0, 0, 0), 0);
@@ -5056,7 +5150,7 @@ static void Render() {
         tahoe::SceneEnd(0);
         { static int n; if (n++ < 2) Log(L"cena: conteúdo %.2f %.2f %.2f %.2f", pal.content.r, pal.content.g, pal.content.b, pal.content.a); }
         tahoe::SceneDraw(dc, 0, D2D1::RectF(Lay::SIDEBAR_W, 0, s.width, s.height - Lay::FOOTER_H), Lay::TOOLBAR_H + 10,
-                         anime ? D2D1::ColorF(0, 0, 0, 0) : D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.9f));
+                         anime ? D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.42f) : D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.9f));
         if (g_view == View::List) DrawListHeader(dc, pal, br);
     } else {
     DrawItems(dc, pal, br);
@@ -5069,12 +5163,10 @@ static void Render() {
         br->SetColor(pal.bar);  // status também um tom mais claro; a barra de caminho fica na cor da lista
         dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, s.height - Lay::STATUS_H, s.width, s.height), br);
     } else {
-        // Rodapé semitransparente em vidro anime suave
+        // Floating glass status bar
         D2D1_RECT_F stBar{ Lay::SIDEBAR_W + 8.f, s.height - Lay::STATUS_H + 2.f, s.width - 10.f, s.height - 6.f };
-        AnimeGradFill(dc, stBar, 11.f,
-            g_dark ? D2D1::ColorF(0.12f, 0.10f, 0.24f, 0.42f) : D2D1::ColorF(1, 1, 1, 0.50f),
-            g_dark ? D2D1::ColorF(0.08f, 0.12f, 0.22f, 0.36f) : D2D1::ColorF(0.95f, 0.96f, 1.0f, 0.40f));
-        AnimeGlassRim(dc, stBar, 11.f, g_dark, false, 0.7f);
+        GlassPane(dc, br, stBar, 11.f, 0);  // the bottom of the list runs under it, blurred
+
     }
     if (leo) {
         // Leopard: a janela "unified" do 10.5 — barra de título e de ferramentas numa peça só de metal, de ponta a
@@ -5085,11 +5177,11 @@ static void Render() {
         dc->DrawLine({ Lay::SIDEBAR_W + 0.5f, Lay::TOOLBAR_H }, { Lay::SIDEBAR_W + 0.5f, s.height }, br, 1);
     } else if (anime) {
         D2D1_RECT_F sp = SidePanelRect();
-        AnimeGradFill(dc, sp, SidePanelR(),
-            g_dark ? D2D1::ColorF(0.10f, 0.08f, 0.22f, 0.42f) : D2D1::ColorF(1, 1, 1, 0.46f),
-            g_dark ? D2D1::ColorF(0.07f, 0.11f, 0.22f, 0.36f) : D2D1::ColorF(0.95f, 0.96f, 1.0f, 0.38f));
+        GlassFill(dc, sp, SidePanelR(),
+            g_dark ? D2D1::ColorF(0.07f, 0.10f, 0.08f, 0.42f) : D2D1::ColorF(1, 1, 1, 0.42f),
+            g_dark ? D2D1::ColorF(0.05f, 0.08f, 0.06f, 0.36f) : D2D1::ColorF(0.97f, 0.98f, 0.95f, 0.36f));
         tahoe::Panel(dc, br, sp, SidePanelR(), g_dark);
-        AnimeGlassRim(dc, sp, SidePanelR(), g_dark, false, 1.0f);
+        GlassRim(dc, sp, SidePanelR(), g_dark, false, 1.0f);
     } else if (Golden()) {
     } else if (g_tahoe) {
         tahoe::Panel(dc, br, SidePanelRect(), SidePanelR(), g_dark);
@@ -5112,6 +5204,7 @@ static void Render() {
     DrawLights(dc, br);
     DrawSidebar(dc, pal, br);
     }
+    DrawRailLabels(dc, br);  // wave labels ride over the content
     if (CoverFlowH() > 0) DrawCoverFlow(dc, br);  // Leopard: o painel de capas em cima da lista
     DrawToolbar(dc, pal, br);
 
@@ -6040,14 +6133,7 @@ static void DrawViewOptions(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Sol
     };
     auto checkbox = [&](int id, const std::wstring& title, bool on, float indent = 0) {
         D2D1_RECT_F box{ x0 + indent, y + 8, x0 + indent + 14, y + 22 };
-        br->SetColor(on ? pal.accent : pal.field);
-        dc->FillRoundedRectangle(D2D1::RoundedRect(box, 3.5f, 3.5f), br);
-        if (!on) { br->SetColor(pal.text2); dc->DrawRoundedRectangle(D2D1::RoundedRect(box, 3.5f, 3.5f), br, 1); }
-        else {
-            br->SetColor(D2D1::ColorF(1, 1, 1));
-            Line(dc, br, box.left + 3.5f, box.top + 7, box.left + 6, box.top + 10, 1.6f);
-            Line(dc, br, box.left + 6, box.top + 10, box.left + 10.5f, box.top + 4, 1.6f);
-        }
+        interruptor::Caixa(dc, box, on, g_dark, true);  // a caixa de vidro com o brilho laranja
         label(title, indent + 22);
         g_optCtls.push_back({ D2D1::RectF(x0 + indent, y, x1, y + rowH), id });
         y += rowH;
@@ -6939,7 +7025,7 @@ static void ApplyWindowTheme() {
         tahoe::Frame(g_hwnd, true);
         RECT rc; GetClientRect(g_hwnd, &rc);
         tahoe::Size(g_hwnd, (float)rc.right, (float)rc.bottom, g_dark);
-        if (anime) tahoe::SetTint(g_hwnd, g_dark ? D2D1::ColorF(0.05f, 0.04f, 0.12f, 0.16f) : D2D1::ColorF(0.96f, 0.94f, 1.0f, 0.20f));
+        if (anime) tahoe::SetTint(g_hwnd, g_dark ? D2D1::ColorF(0.22f, 0.25f, 0.22f, 0.10f) : D2D1::ColorF(0.97f, 0.98f, 0.95f, 0.08f));
         shadow::SetRadius(IsZoomed(g_hwnd) ? 0.f : 26.f);
         return;
     }
@@ -7043,7 +7129,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             gfx::Resize(LOWORD(l), HIWORD(l));
             if (g_tahoe || Anime()) {
                 tahoe::Size(h, LOWORD(l), HIWORD(l), g_dark);
-                if (Anime()) tahoe::SetTint(h, g_dark ? D2D1::ColorF(0.05f, 0.04f, 0.12f, 0.16f) : D2D1::ColorF(0.96f, 0.94f, 1.0f, 0.20f));
+                if (Anime()) tahoe::SetTint(h, g_dark ? D2D1::ColorF(0.22f, 0.25f, 0.22f, 0.10f) : D2D1::ColorF(0.97f, 0.98f, 0.95f, 0.08f));
                 shadow::SetRadius(IsZoomed(h) ? 0.f : 26.f);
             }
             g_scroll = g_scrollTarget = std::min(g_scroll, MaxScroll());
@@ -7136,7 +7222,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_ql && In(QlPanel(), p)) g_qlMouseAt = GetTickCount();  // mostra os controles do vídeo
         {   // dica do botão do Quick Look sob o mouse (issue #8)
             std::wstring tip;
-            if (hs >= 0) tip = g_rail[hs].label;
+            // rail names come from its own wave labels, not from the OS tooltip
             int qi = g_ql && !g_qlClosing && !g_qlPanning ? QlItem() : -1;
             if (qi >= 0) {
                 const Entry& e = g_items[qi];

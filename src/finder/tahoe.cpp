@@ -282,7 +282,7 @@ void tahoe::Size(HWND h, float wpx, float hpx, bool dark) {
     g_darkTheme = dark;
     auto it = g_wins.find(h);
     if (it == g_wins.end()) return;
-    (void)wpx; (void)hpx;  // o vidro fica só no painel da barra lateral (SetPanel), não na janela toda
+    (void)wpx; (void)hpx;  // SetPanel defines the glass region: a sidebar pane or the full window
     try {
         // Tahoe claro: vidro quase branco, o que está atrás só aparece de leve (sem isso, sobre uma
         // janela escura atrás, a barra lateral saía cinza-médio); escuro: grafite translúcido
@@ -442,10 +442,15 @@ struct Scene {
     ID2D1Device* dev = nullptr;
     ID2D1DeviceContext* dc = nullptr;
     ID2D1Bitmap1* bmp = nullptr;
+    ID2D1Bitmap1* src = nullptr;  // cópia fora do alvo: o efeito de desfoque (e o pincel) só aceitam uma fonte assim
     ID2D1Effect* blur = nullptr;
+    ID2D1Bitmap1* frost = nullptr;  // desfocada uma vez por quadro: o que cada superfície de vidro refrata
+    float frostDev = -1;
     UINT w = 0, h = 0;
     float dpi = 96;
     void Reset() {
+        if (frost) frost->Release();
+        if (src) src->Release();
         if (blur) blur->Release();
         if (bmp) bmp->Release();
         if (dc) dc->Release();
@@ -468,7 +473,7 @@ ID2D1DeviceContext* tahoe::SceneBegin(ID2D1DeviceContext* main, int slot, D2D1_S
         s.Reset();
         s.dev = dev; dev->AddRef();
         if (HRESULT hr = dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &s.dc); FAILED(hr)) { swprintf_s(g_sceneErr, L"contexto 0x%08X", (unsigned)hr); dev->Release(); s.Reset(); return nullptr; }
-        if (FAILED(s.dc->CreateEffect(CLSID_D2D1GaussianBlur, &s.blur))) s.blur = nullptr;
+        if (HRESULT hr = s.dc->CreateEffect(CLSID_D2D1GaussianBlur, &s.blur); FAILED(hr)) { s.blur = nullptr; Log(L"cena: desfoque indisponível (0x%08X)", (unsigned)hr); }
     }
     dev->Release();
     UINT w = (UINT)std::ceil(dip.width * dpi / 96), h = (UINT)std::ceil(dip.height * dpi / 96);
@@ -478,12 +483,16 @@ ID2D1DeviceContext* tahoe::SceneBegin(ID2D1DeviceContext* main, int slot, D2D1_S
         auto bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi);
         if (HRESULT hr = s.dc->CreateBitmap(D2D1::SizeU(w, h), nullptr, 0, &bp, &s.bmp); FAILED(hr)) { swprintf_s(g_sceneErr, L"bitmap 0x%08X", (unsigned)hr); return nullptr; }
         s.w = w; s.h = h; s.dpi = dpi;
+        if (s.src) { s.src->Release(); s.src = nullptr; }
+        auto sp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi);
+        if (FAILED(s.dc->CreateBitmap(D2D1::SizeU(w, h), nullptr, 0, &sp, &s.src))) s.src = nullptr;
     }
     s.dc->SetTarget(s.bmp);
     s.dc->SetDpi(dpi, dpi);
     s.dc->BeginDraw();
     s.dc->SetTransform(D2D1::Matrix3x2F::Identity());
     s.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+    s.frostDev = -1;  // a cena mudou: a cópia desfocada é feita de novo no primeiro vidro do quadro
     return s.dc;
 }
 
@@ -491,6 +500,61 @@ void tahoe::SceneEnd(int slot) {
     if (slot < 0 || slot >= 4 || !g_scenes[slot].dc) return;
     g_scenes[slot].dc->EndDraw();
     g_scenes[slot].dc->SetTarget(nullptr);
+}
+
+// Vidro que refrata o conteúdo: a cena `slot` de novo, desfocada e recortada no canto de `r`. As superfícies de vidro
+// chamam isto antes da própria tinta, então as pastas e o texto que ficam atrás aparecem dobrados pelo material, em vez
+// de só o acrílico da janela. O desfoque é feito uma vez por quadro (frost) e reaproveitado por todas as superfícies.
+bool tahoe::SceneGlass(ID2D1DeviceContext* dc, int slot, D2D1_RECT_F r, float radius, float deviation, float opacity, D2D1_COLOR_F back) {
+    if (!dc || slot < 0 || slot >= 4) return false;
+    Scene& s = g_scenes[slot];
+    if (!s.bmp || r.right <= r.left || r.bottom <= r.top) return false;
+    // A cópia desfocada: a cena desce para ~1/8 num bitmap e sobe de volta pelo pincel com interpolação linear.
+    // O desfoque gaussiano por efeito saía vazio (o efeito não recebia a cena como fonte neste dispositivo);
+    // o mip é determinístico, custa uma passada por quadro e dá o mesmo véu do vidro.
+    const int div = std::clamp((int)std::lround(deviation * 0.5f), 2, 16);
+    const UINT fw = std::max(1u, (s.w + div - 1) / div), fh = std::max(1u, (s.h + div - 1) / div);
+    if (!s.frost || s.frost->GetPixelSize().width != fw || s.frost->GetPixelSize().height != fh) {
+        if (s.frost) { s.frost->Release(); s.frost = nullptr; }
+        auto bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), s.dpi, s.dpi);
+        if (FAILED(s.dc->CreateBitmap(D2D1::SizeU(fw, fh), nullptr, 0, &bp, &s.frost))) s.frost = nullptr;
+        s.frostDev = -1;
+    }
+    if (s.frost && s.frostDev != deviation) {
+        s.dc->SetTarget(s.frost);
+        s.dc->SetDpi(s.dpi, s.dpi);
+        s.dc->BeginDraw();
+        s.dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        s.dc->Clear(back);  // o véu do fundo: sem ele, o texto fino (alfa baixo no desfoque) ainda aparecia nítido
+        D2D1_RECT_F full{ 0, 0, fw * 96.f / s.dpi, fh * 96.f / s.dpi };
+        if (s.src) s.src->CopyFromBitmap(nullptr, s.bmp, nullptr);  // o alvo da cena não serve de fonte
+        s.dc->DrawBitmap(s.src ? static_cast<ID2D1Bitmap*>(s.src) : static_cast<ID2D1Bitmap*>(s.bmp), full, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        s.dc->EndDraw();
+        s.dc->SetTarget(nullptr);
+        s.frostDev = deviation;
+    }
+    // e entra como pincel de bitmap dentro do contorno arredondado (uma camada com máscara de geometria saía
+    // vazia aqui): o pincel anda em pixels, então volta para DIPs na escala do mip
+    ID2D1Bitmap1* img = s.frost ? s.frost : s.bmp;
+    ID2D1BitmapBrush* brush = nullptr;
+    auto props = D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    if (FAILED(dc->CreateBitmapBrush(img, &props, nullptr, &brush))) return false;
+    float k = s.frost ? (float)div : 1.f;  // cada pixel do mip cobre `div` pixels da cena
+    (void)s.dpi;
+    brush->SetTransform(D2D1::Matrix3x2F::Scale(k, k));
+    auto rr = D2D1::RoundedRect(r, radius, radius);
+    if (opacity >= 0.99f) {
+        dc->FillRoundedRectangle(rr, brush);
+    } else {
+        ID2D1Layer* layer = nullptr;
+        dc->CreateLayer(nullptr, &layer);
+        dc->PushLayer(D2D1::LayerParameters1(r, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), opacity), layer);
+        dc->FillRoundedRectangle(rr, brush);
+        dc->PopLayer();
+        if (layer) layer->Release();
+    }
+    brush->Release();
+    return true;
 }
 
 void tahoe::SceneDraw(ID2D1DeviceContext* dc, int slot, D2D1_RECT_F area, float band, D2D1_COLOR_F fade) {

@@ -1,90 +1,90 @@
-# Plano: continuação do navegador de arquivos (Finder + painel de pastas do Dock)
+# Plan: File Browser Continuation (Finder + Dock Folder Panel)
 
-Estado de partida (2026-12-02): `nav::` (`src/comum/navegador.{h,cpp}`) já é a única cópia de enumeração, ordem,
-ocultos, unidades, busca e histórico. O Finder e o painel de pastas do Dock (`src/shell/pilhas.cpp`, modo de navegação)
-usam essa mesma engrenagem. Nada aqui recria o que já existe.
+Starting State (2026-12-02): `nav::` (`src/comum/navegador.{h,cpp}`) is already the single copy of enumeration, order,
+hidden, drives, search and history. Finder and Dock folder panel (`src/shell/pilhas.cpp`, navigation mode)
+use this same engine. Nothing here recreates what already exists.
 
-## Regras que valem para todo item
+## Rules That Apply to Every Item
 
-1. **Memória**: nada de guardar a pasta inteira além do que já está em `g_tudo` (teto de 4000 entradas, uma pasta por
-   vez). Nenhuma lista espelhada, nenhum cache novo de miniaturas, nenhum vetor paralelo.
-2. **Latência**: nenhuma ida ao disco na thread da interface. Leitura sempre por `nav::Pedido`; miniatura sempre por
-   thread própria; desenho do painel só usa o que já está na memória.
-3. **CPU parada**: proibido sondar. Espera por evento do sistema (`WaitForMultipleObjects`), não por relógio.
-4. **Disco**: zero arquivo novo em `bin\`, zero asset, zero texto duplicado nos `.inc` (só as chaves que faltavam).
-5. **Nada destrutivo**: o painel continua sem arrastar para dentro; apagar arquivo continua sendo só o `DockDrop`.
+1. **Memory**: no storing the entire folder beyond what's already in `g_tudo` (cap of 4000 entries, one folder
+   at a time). No mirrored lists, no new thumbnail cache, no parallel vectors.
+2. **Latency**: no disk access on UI thread. Reading always via `nav::Pedido`; thumbnail always on
+   own thread; panel drawing only uses what's already in memory.
+3. **Idle CPU**: polling forbidden. Wait for system event (`WaitForMultipleObjects`), not a timer.
+4. **Disk**: zero new files in `bin\`, zero assets, zero duplicated text in `.inc` (only missing keys).
+5. **Nothing Destructive**: panel still has no drag-into; deleting file remains only `DockDrop`.
 
-## Ordem de execução
+## Execution Order
 
-### 1. Rodapé com página e metadados do item escolhido — *feito agora*
-- O que: no rodapé, à esquerda: `2 / 5` (com `+` quando a pasta passou do teto de 4000) e, com um item escolhido,
-  tamanho e data dele.
-- Por que: numa pasta paginada o usuário não sabia quantas páginas existiam nem via tamanho/data, que o Finder mostra;
-  os dados já vinham na enumeração e estavam sendo jogados fora.
-- Custo: um `IDWriteTextFormat` a mais e uma chamada de texto por quadro; nenhuma leitura de disco, nenhum byte em disco.
+### 1. Footer with Page and Selected Item Metadata — *done now*
+- What: in footer, left: `2 / 5` (with `+` when folder exceeded 4000 cap) and, with an item selected,
+  its size and date.
+- Why: in a paginated folder user didn't know how many pages existed nor saw size/date, which Finder shows;
+  data already came in enumeration and was being discarded.
+- Cost: one extra `IDWriteTextFormat` and one text call per frame; no disk reads, no bytes on disk.
 
-### 2. Vigia da pasta aberta (notificação de mudança) — *feito agora*
-- O que: `FindFirstChangeNotificationW` na pasta aberta; uma thread única do processo bloqueada em
-  `WaitForMultipleObjects` avisa a janela (`WM_PL_MUDOU`); o painel relê pela thread do navegador e volta na mesma
-  página, com o mesmo item escolhido. Rajada de gravação (200 ms) vira um aviso só.
-- Por que: hoje o painel só relê pelo menu "Recarregar"; um download que termina não aparece, um arquivo apagado
-  continua na grade e abrir o item falha.
-- Custo: um evento, um handle de notificação **só enquanto o painel está aberto** (fechado, zero), uma thread ociosa
-  parada em espera. Nada de `ReadDirectoryChangesW` com buffer, nada de polling.
+### 2. Open Folder Watcher (Change Notification) — *done now*
+- What: `FindFirstChangeNotificationW` on open folder; single process thread blocked on
+  `WaitForMultipleObjects` notifies window (`WM_PL_MUDOU`); panel re-reads via browser thread and returns to same
+  page, with same item selected. Write burst (200ms) becomes single notification.
+- Why: today panel only re-reads via "Reload" menu; a finished download doesn't appear, a deleted file
+  stays in grid and opening item fails.
+- Cost: one event, one notification handle **only while panel is open** (closed, zero), one idle thread
+  blocked waiting. No `ReadDirectoryChangesW` with buffer, no polling.
 
-### 3. "Mostrar no Finder" em arquivo — *feito agora*
-- O que: passa o caminho do arquivo (o Finder já separa arquivo → pasta + seleção); sem o `.exe` do Finder, abre a pasta.
-- Por que: abria só a pasta, sem selecionar nada — a única coisa que o item promete.
+### 3. "Show in Finder" on File — *done now*
+- What: passes file path (Finder already splits file → folder + selection); without Finder `.exe`, opens folder.
+- Why: opened only folder, selecting nothing — the only thing the item promises.
 
-### 4. Traduções que faltavam — *feito agora*
-- O que: `Abrir Pasta`, `Adicionar Pasta ao Dock` (e a variante com `…`) nos 12 `.inc`.
-- Por que: eram as únicas chaves visíveis sem tradução; o resto do painel está completo nos 13 idiomas.
-- Custo: 3 linhas por idioma.
+### 4. Missing Translations — *done now*
+- What: `Abrir Pasta`, `Adicionar Pasta ao Dock` (and variant with `…`) in 12 `.inc`.
+- Why: were the only visible keys without translation; rest of panel complete in 13 languages.
+- Cost: 3 lines per language.
 
-### 5. Ordenar / mostrar ocultos no próprio painel — *feito agora*
-- O que: submenu `Ordenar por` no botão direito do painel (grava em `pilha_ordem`, a chave que o painel já lê, então
-  painel e Pilha mostram a mesma ordem) + `Mostrar Arquivos Ocultos` (chave nova `painel_ocultos`), os dois releem a
-  pasta mantendo página e item escolhido. Nenhuma frase nova: as do menu do Dock servem.
-- Por que: hoje só dá para mudar pelo botão direito do ícone no Dock; dentro da pasta aberta não há como.
-- Custo: menu + uma releitura; nenhuma memória nova.
+### 5. Sort / Show Hidden in Panel Itself — *done now*
+- What: `Sort By` submenu on panel right-click (saves to `pilha_ordem`, key panel already reads, so
+  panel and Stack show same order) + `Show Hidden Files` (new key `painel_ocultos`), both re-read folder
+  keeping page and selected item. No new strings: Dock menu's serve.
+- Why: today can only change via right-click on Dock icon; inside open folder there's no way.
+- Cost: menu + one re-read; no new memory.
 
-### 6. Arrastar para fora do painel — *próximo, maior*
-- O que: `IDropTarget`/`IDropSource` como o `src/finder/drop.cpp` já faz; arrastar copia (Alt cria atalho).
-- Por que: é o gesto que falta em relação ao Finder e ao Spotlight (que já arrasta).
-- Custo: um `IDataObject` por arrasto, liberado ao soltar; precisa de teste manual com o Explorer.
+### 6. Drag Out of Panel — *next, larger*
+- What: `IDropTarget`/`IDropSource` like `src/finder/drop.cpp` already does; drag copies (Alt creates alias).
+- Why: it's the gesture missing compared to Finder and Spotlight (which already drag).
+- Cost: one `IDataObject` per drag, released on drop; needs manual test with Explorer.
 
-### 7. Migalhas no título — *depois*
-- O que: usar `nav::Migalhas` (declarada, nunca chamada) no título, com trecho clicável.
-- Por que: com pastas fundas o título mostra só o último nome; voltar exige Backspace várias vezes.
-- Custo: medir texto e mapas de acerto; nenhuma leitura extra.
+### 7. Breadcrumbs in Title — *later*
+- What: use `nav::Migalhas` (declared, never called) in title, with clickable segment.
+- Why: with deep folders title shows only last name; going back requires multiple Backspaces.
+- Cost: measure text and hit maps; no extra reading.
 
-### 8. Entrada para as unidades no painel — *depois*
-- O que: item "Unidades" no painel usando `nav::Discos()` (já existe, não lê conteúdo).
-- Por que: chegar em `D:\` pelo painel hoje exige o Finder.
+### 8. Drives Entry in Panel — *later*
+- What: "Drives" item in panel using `nav::Discos()` (already exists, doesn't read content).
+- Why: reaching `D:\` via panel today requires Finder.
 
-### 9. Cache de miniaturas compartilhado Finder/painel — *só com medida*
-- Hoje cada um gera no seu tamanho e guarda em bitmap; compartilhar exige uma chave (caminho + data + tamanho) e
-  política de descarte. Só vale se `PERFORMANCE_BASELINE` mostrar custo relevante.
+### 9. Shared Thumbnail Cache Finder/Panel — *only with measurement*
+- Today each generates at its size and stores in bitmap; sharing requires a key (path + date + size) and
+  eviction policy. Only worth it if `PERFORMANCE_BASELINE` shows relevant cost.
 
-### 10. Testes de `nav::` fora da interface — *quando houver CI de comportamento*
-- Um alvo de console lendo pastas de teste (vazia, oculta, nome longo, sem acesso, 50 mil itens) para não depender de
-  conferência manual. Nenhum ganho visível ao usuário; por isso fica por último.
+### 10. `nav::` Tests Outside UI — *when behavioral CI exists*
+- A console target reading test folders (empty, hidden, long name, no access, 50k items) to not depend on
+  manual verification. No visible gain to user; so stays last.
 
-## Orçamento desta rodada
+## This Round's Budget
 
-| item | RAM | CPU | disco |
+| item | RAM | CPU | disk |
 | --- | --- | --- | --- |
-| rodapé | ~1 formato de texto | 1 `DrawTextW`/quadro | 0 |
-| vigia | 1 evento + 1 thread ociosa + 1 handle aberto | 0 parado; 1 leitura por mudança (200 ms de debounce) | 0 |
-| "Mostrar no Finder" | 0 | 0 | 0 |
-| traduções | 0 | 0 | ~3 linhas × 12 |
+| footer | ~1 text format | 1 `DrawTextW`/frame | 0 |
+| watcher | 1 event + 1 idle thread + 1 open handle | 0 idle; 1 read per change (200ms debounce) | 0 |
+| "Show in Finder" | 0 | 0 | 0 |
+| translations | 0 | 0 | ~3 lines × 12 |
 
-## Como conferir (manual, não automatizado)
+## How to Verify (Manual, Not Automated)
 
-1. Abrir uma pasta do Dock com muitos arquivos: rodapé mostra `1 / n`; girar a roda muda para `2 / n`; escolher um
-   arquivo mostra tamanho e data; escolher uma pasta mostra só a data.
-2. Com o painel aberto, salvar um arquivo na pasta por fora: ele aparece sem "Recarregar" e a página não volta para 1.
-3. Apagar o arquivo que está escolhido, por fora: ele sai da grade, o painel continua na mesma página.
-4. Pasta com mais de 4000 itens: rodapé com `+`.
-5. "Mostrar no Finder" num arquivo: o Finder abre a pasta com o arquivo selecionado.
-6. Fechar o painel e conferir no Gerenciador de Tarefas que o Shell não ficou com CPU gasta (o vigia para ao fechar).
+1. Open a Dock folder with many files: footer shows `1 / n`; spin wheel changes to `2 / n`; pick a
+   file shows size and date; pick a folder shows only date.
+2. With panel open, save a file in folder from outside: it appears without "Reload" and page doesn't return to 1.
+3. Delete the selected file from outside: it leaves grid, panel stays on same page.
+4. Folder with more than 4000 items: footer with `+`.
+5. "Show in Finder" on a file: Finder opens folder with file selected.
+6. Close panel and check in Task Manager that Shell has no spent CPU (watcher stops on close).

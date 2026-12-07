@@ -1,50 +1,49 @@
-# Versão nativa encerrada (2026-11-12): o que ficou de bom
+# Native Version Ended (2026-11-12): What Stayed Good
 
-O usuário desistiu da versão nativa (Shell dentro do explorer.exe via MacBarra.dll) em 2026-11-12: no PC dele o
-ponteiro do mouse sumiu com ela instalada (causa não investigada). Ele desinstalou pelo Desfazer.cmd e usa só a
-versão que não mexe no Windows (`bin\SequoiaShell.exe`). **Não retomar a versão nativa sem ele pedir.**
+User abandoned native version (Shell inside explorer.exe via MacBarra.dll) on 2026-11-12: on his PC the
+mouse pointer disappeared with it installed (cause not investigated). He uninstalled via Desfazer.cmd and uses only
+the version that doesn't touch Windows (`bin\SequoiaShell.exe`). **Do not resume native version without him asking.**
 
-Foram apagados: `barra-nativa\`, `dist\SequoiaNativo-2026-11-12\`, `tools\vm-barra-dentro.ps1`,
-`tools\vm-apps-dentro.ps1` e a VM de testes. Os fontes nativos (sem binários) estão em
-`docs\nativo-fontes-2026-11-12.zip`. O histórico completo está em `docs\registro-mudancas.txt`.
+Deleted: `barra-nativa\`, `dist\SequoiaNativo-2026-11-12\`, `tools\vm-barra-dentro.ps1`,
+`tools\vm-apps-dentro.ps1` and test VM. Native sources (no binaries) are in
+`docs\nativo-fontes-2026-11-12.zip`. Full history in `docs\registro-mudancas.txt`.
 
-## Mudanças que continuam no código e servem à versão normal
+## Changes That Remain in Code and Serve Normal Version
 
-Estão em `src\`, não dependem do modo nativo. **Conferir se já estão compiladas no `bin\` atual** antes de dizer ao
-usuário que estão valendo: nesta sessão elas só foram compiladas dentro da MacBarra.dll e testadas na VM.
+They're in `src\`, don't depend on native mode. **Check if already compiled in current `bin\`** before telling
+user they're active: in this session they were only compiled inside MacBarra.dll and tested in VM.
 
-- **Alertas do Mac** (`src\shell\alertas.cpp`): caixas de mensagem comuns de qualquer programa (MessageBox com 1, 2 ou
-  3 botões) viram o alerta do Mac com o ícone do programa; a resposta volta pelo id do botão original. No tema Tahoe o
-  alerta tem o desenho novo (ícone em cima à esquerda, texto alinhado à esquerda, botões em cápsula empilhados, raio
-  26) e sombra própria. Ajuste `alertas_mac`.
-- **Janela de progresso** (`src\shell\progresso.cpp`): ignora os botões Minimizar/Maximizar/Fechar da barra ao ler a
-  janela de cópia (sem isso toda cópia parecia uma "pergunta").
-- **Vidro real sem captura** (`src\shell\backdrop.cpp`): onde o Windows recusa a captura de janelas (`rg::semCaptura`),
-  cai no vidro fosco com o raio e a cor da peça, em vez de ficar tudo preto.
-- **Fundo da tela bloqueada nos Ajustes** (`src\ajustes\paginas.cpp`, `lockbg`): escolher imagem ou vídeo (valida H.264
-  pelo Media Foundation); grava em `%APPDATA%\Shell\bloqueio\`. A parte que publica em `C:\Windows\Web\Screen\macOS`
-  era para o AuthUX e pede administrador.
-- **Ajustes abrindo ms-settings** (`src\ajustes\main.cpp`, `OpenUri`): usa ActivateForProtocol.
-- **Restaurar janela de administrador pelo Dock** (`shell::Restaurar` em `src\shell\shell.h`, usado em dock.cpp,
-  genio.cpp, apps.cpp, menubar.cpp): quando o ShowWindow é recusado, pede SC_RESTORE por mensagem.
-- **Registro de tela cheia** (`src\shell\main.cpp`, `CheckFullscreen`): anota no log qual janela fez o Dock e a barra
-  de menus sumirem.
-- **Miniaturas do Finder** (`src\finder\thumbs.cpp`): threads soltas (detach) para não derrubar o programa hospedeiro
-  ao sair.
-- **Cantos por tema** (`src\janelas\macjanela.cpp`): 16 pt no Tahoe, 12 pt no Sequoia (`TemaTahoe`).
-- **Fontes** (`tools\vm-windows-mac-dentro.ps1`): não substitui mais a Segoe UI Variable (derrubava Terminal e apps XAML).
+- **Mac Alerts** (`src\shell\alertas.cpp`): common message boxes from any program (MessageBox with 1, 2 or
+  3 buttons) become Mac alert with program's icon; response returns via original button id. In Tahoe theme the
+  alert has new design (icon top-left, left-aligned text, stacked capsule buttons, radius
+  26) and own shadow. Setting `alertas_mac`.
+- **Progress Window** (`src\shell\progresso.cpp`): ignores Minimize/Maximize/Close buttons on bar when reading
+  copy window (without this every copy looked like a "question").
+- **Real Glass Without Capture** (`src\shell\backdrop.cpp`): where Windows refuses window capture (`rg::semCaptura`),
+  falls back to frosted glass with piece's radius and color, instead of going all black.
+- **Lock Screen Background in Settings** (`src\ajustes\paginas.cpp`, `lockbg`): pick image or video (validates H.264
+  via Media Foundation); saves to `%APPDATA%\Shell\bloqueio\`. The part publishing to `C:\Windows\Web\Screen\macOS`
+  was for AuthUX and requires admin.
+- **Settings Opening ms-settings** (`src\ajustes\main.cpp`, `OpenUri`): uses ActivateForProtocol.
+- **Restore Admin Window via Dock** (`shell::Restaurar` in `src\shell\shell.h`, used in dock.cpp,
+  genio.cpp, apps.cpp, menubar.cpp): when ShowWindow is refused, requests SC_RESTORE via message.
+- **Fullscreen Registration** (`src\shell\main.cpp`, `CheckFullscreen`): logs which window made Dock and menu bar
+  disappear.
+- **Finder Thumbnails** (`src\finder\thumbs.cpp`): detached threads so they don't crash host process on exit.
+- **Corners by Theme** (`src\janelas\macjanela.cpp`): 16pt in Tahoe, 12pt in Sequoia (`TemaTahoe`).
+- **Fonts** (`tools\vm-windows-mac-dentro.ps1`): no longer replaces Segoe UI Variable (broke Terminal and XAML apps).
 
-## Só existe no modo nativo (desligado na versão normal)
+## Only Exists in Native Mode (Disabled in Normal Version)
 
-Os trechos `shell::nativo` em `src\shell` (main, menus, mesa, pastas, dialogs, tray...) e o `src\shell\barras.cpp`
-inteiro ficaram no código, inertes. `barras.cpp` ficou no meio de uma mudança nos símbolos das bolinhas (compila, não
-foi testada). Ideias dele que valeria levar para a SequoiaWindow.dll, se o usuário pedir:
+The `shell::nativo` sections in `src\shell` (main, menus, mesa, pastas, dialogs, tray...) and entire `src\shell\barras.cpp`
+remained in code, inert. `barras.cpp` was mid-change on traffic light symbols (compiles, not
+tested). Ideas worth porting to SequoiaWindow.dll if user asks:
 
-- bolinhas **na linha das abas** do Chrome/Edge/Electron, com as abas começando depois delas (o usuário gostou muito
-  do resultado visual; a implementação por cópia deslocada trouxe os problemas de clique, arrasto e ponteiro);
-- nunca mover o ponteiro do usuário por código: ele reclamou duas vezes.
+- traffic lights **on tab line** of Chrome/Edge/Electron, with tabs starting after them (user liked
+  visual result a lot; copy-shift implementation brought click, drag and pointer issues);
+- never move user's pointer by code: he complained twice.
 
-## Lições
+## Lessons
 
-- O usuário testa no PC real; o que só existe lá (Chrome sem o botão "buscar abas", mouse de verdade) não aparece na VM.
-- Perguntas de confirmação têm de aparecer por cima de tudo: um Read-Host num console de fundo passou despercebido.
+- User tests on real PC; what only exists there (Chrome without "search tabs" button, real mouse) doesn't show in VM.
+- Confirmation prompts must appear on top of everything: a Read-Host in background console went unnoticed.

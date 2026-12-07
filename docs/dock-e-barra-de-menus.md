@@ -1,73 +1,73 @@
-# Dock e barra de menus (Sequoia) — especificação
+# Dock and Menu Bar (Sequoia) — Specification
 
-Programa: `bin\Shell.exe` (`src\shell\`). Roda por cima do Explorador nesta fase: esconde a barra de
-tarefas do Windows enquanto está aberto e devolve tudo ao fechar (menu do logo → "Sair do Shell").
+Program: `bin\Shell.exe` (`src\shell\`). Runs on top of Explorer in this phase: hides the Windows
+taskbar while open and restores everything on close (logo menu → "Exit Shell").
 
-Medidas em pontos (pt = px a 100%). Onde não há número oficial, vale o que se mede no sistema e
-fica configurável em `%APPDATA%\Shell\ajustes.txt`.
+Measurements in points (pt = px at 100%). Where there's no official number, measured system values
+apply and are configurable in `%APPDATA%\Shell\ajustes.txt`.
 
-## Barra de menus (topo)
+## Menu Bar (top)
 
-| | Sequoia | Aqui |
+| | Sequoia | Here |
 |---|---|---|
-| Altura | 24 pt (telas sem entalhe) | 24 pt |
-| Fundo | translúcido, tingido pelo papel de parede | acrílico do Windows, tinta escura/clara conforme o tema |
-| Fonte | SF Pro 13 pt; nome do app em negrito | SF Pro Text (se instalada) / Inter / Segoe UI, 13 pt |
-| Destaque do item aberto | retângulo arredondado translúcido | idem (raio 4 pt) |
+| Height | 24 pt (displays without notch) | 24 pt |
+| Background | translucent, tinted by wallpaper | Windows acrylic, dark/light tint per theme |
+| Font | SF Pro 13 pt; app name bold | SF Pro Text (if installed) / Inter / Segoe UI, 13 pt |
+| Active item highlight | rounded translucent rectangle | same (radius 4 pt) |
 
-Esquerda → direita: **logo** (próprio, não o da Apple) · **nome do app ativo** (negrito) · **menus do app**.
-Direita ← esquerda: **relógio** ("sáb. 7 de nov. 10:45") · **Central de Controle** · **Spotlight** ·
-**ícones de status** (a bandeja dos apps, ver `estudo-bandeja.md`).
+Left → right: **logo** (own, not Apple's) · **active app name** (bold) · **app menus**.
+Right ← left: **clock** ("Sat Nov 7 10:45") · **Control Center** · **Spotlight** ·
+**status icons** (app tray, see `estudo-bandeja.md`).
 
-Menu do logo (equivalente ao menu Apple):
+Logo menu (equivalent to Apple menu):
 
 | Mac | Windows |
 |---|---|
-| Sobre Este Mac | Sobre Este Computador → `ms-settings:about` |
-| Ajustes do Sistema… | `ms-settings:` |
+| About This Mac | About This Computer → `ms-settings:about` |
+| System Settings… | `ms-settings:` |
 | App Store… | Microsoft Store |
-| Itens Recentes ▸ | últimos itens de `shell:Recent` |
-| Forçar Encerrar… | Gerenciador de Tarefas |
-| Repousar / Reiniciar… / Desligar… | suspender / reiniciar / desligar (com confirmação) |
-| Bloquear Tela | `LockWorkStation` |
-| Encerrar Sessão de *usuário*… | logoff (com confirmação) |
+| Recent Items ▸ | recent items from `shell:Recent` |
+| Force Quit… | Task Manager |
+| Sleep / Restart… / Shut Down… | sleep / restart / shut down (with confirmation) |
+| Lock Screen | `LockWorkStation` |
+| Log Out *user*… | logoff (with confirmation) |
 
-Menus do app ativo: se a janela tem menu Win32 (`GetMenu`), os **menus reais** do programa aparecem
-na barra, no nosso visual, e o item escolhido vai para o programa (`WM_COMMAND`). Programas sem menu
-(a maioria dos modernos) ganham o menu do app (Sobre, Ocultar, Ocultar Outros, Mostrar Tudo, Encerrar)
-e o menu **Janela** (Minimizar, Zoom, Trazer Tudo para a Frente, lista de janelas), como no Mac.
+Active app menus: if the window has a Win32 menu (`GetMenu`), the program's **real menus** appear
+in the bar, in our look, and the chosen item goes to the program (`WM_COMMAND`). Programs without
+menus (most modern ones) get the app menu (About, Hide, Hide Others, Show All, Quit)
+and the **Window** menu (Minimize, Zoom, Bring All to Front, window list), like on Mac.
 
 ## Dock
 
-| | Sequoia | Aqui |
+| | Sequoia | Here |
 |---|---|---|
-| Tamanho do ícone | 48 pt (padrão) | 48 pt |
-| Ampliação | desligada por padrão; até 128 pt | idem (`ampliacao=1` liga) |
-| Fundo | vidro translúcido arredondado, borda fina clara | acrílico + borda desenhada |
-| Indicador de app aberto | ponto pequeno embaixo do ícone | ponto de 4 pt |
-| Nome | etiqueta acima do ícone ao passar o mouse | idem |
-| Abrir app | ícone pula até o app abrir | idem (para quando a janela aparece) |
+| Icon size | 48 pt (default) | 48 pt |
+| Magnification | off by default; up to 128 pt | same (`ampliacao=1` enables) |
+| Background | rounded translucent glass, thin light border | acrylic + drawn border |
+| Open app indicator | small dot below icon | 4 pt dot |
+| Name | label above icon on hover | same |
+| Open app | icon bounces until app opens | same (stops when window appears) |
 
-Seções: **Arquivos** (o Finder, sempre o primeiro) · apps fixos · (separador) · apps abertos não fixos
-e recentes · (separador) · **Downloads** · pastas do usuário · minimizadas · **Lixeira**.
+Sections: **Files** (the Finder, always first) · pinned apps · (separator) · open non-pinned
+and recent apps · (separator) · **Downloads** · user folders · minimized · **Trash**.
 
-- Clique: abre o app; se já está aberto, traz todas as janelas dele para frente (restaura as minimizadas).
-- Botão direito (app aberto): lista de janelas · Opções ▸ (Manter no Dock, Abrir ao Iniciar Sessão,
-  Mostrar no Finder) · Mostrar Todas as Janelas · Ocultar · Encerrar. App fechado: Opções ▸ · Abrir.
-- Arrastar para reordenar; arrastar para fora e soltar remove.
-- Downloads: clique mostra os itens mais recentes; "Abrir no Finder".
-- Pastas do usuário: uma por linha em `%APPDATA%\Shell\dock-pastas.txt` (variáveis de ambiente valem; `#` comenta).
-  Ficam entre o Downloads e as janelas minimizadas, como no Mac. Clique abre a pasta no Finder; botão direito →
-  "Abrir no Finder" / "Remover do Dock"; arrastar arquivos para o ícone os move para a pasta (com desfazer). As
-  pastas conhecidas (Mesa, Documentos, Downloads, Música, Imagens e Vídeos) usam o desenho com o glifo próprio;
-  as demais, a pasta azul comum.
-- Lixeira: ícone vazio/cheio; clique abre; botão direito → Esvaziar Lixeira.
-- Primeira vez: os apps fixados na barra de tarefas do Windows viram os apps fixos do Dock.
+- Click: opens app; if already open, brings all its windows to front (restores minimized).
+- Right-click (open app): window list · Options ▸ (Keep in Dock, Open at Login,
+  Show in Finder) · Show All Windows · Hide · Quit. Closed app: Options ▸ · Open.
+- Drag to reorder; drag out and release removes.
+- Downloads: click shows recent items; "Open in Finder".
+- User folders: one per line in `%APPDATA%\Shell\dock-pastas.txt` (environment variables work; `#` comments).
+  Stay between Downloads and minimized windows, like on Mac. Click opens folder in Finder; right-click →
+  "Open in Finder" / "Remove from Dock"; dragging files onto the icon moves them to the folder (with undo). Known
+  folders (Desktop, Documents, Downloads, Music, Pictures, and Videos) use the drawing with their own glyph;
+  others use the common blue folder.
+- Trash: empty/full icon; click opens; right-click → Empty Trash.
+- First run: apps pinned to Windows taskbar become Dock's pinned apps.
 
-## Exceções conhecidas (nesta fase)
+## Known Exceptions (This Phase)
 
-- Janelas minimizadas voltam pelo ícone do app (opção "Minimizar janelas no ícone do aplicativo"
-  do Mac); ainda sem miniaturas à direita do Dock nem efeito "gênio".
-- Só o monitor principal.
-- A Lixeira abre no Explorador até o Arquivos ganhar a visão de Lixeira.
-- Wi-Fi/som/bateria da Central de Controle abrem as páginas do Windows; controles deslizantes depois.
+- Minimized windows return via the app icon (Mac's "Minimize windows into application icon"
+  option); still no thumbnails to the right of Dock nor "genie" effect.
+- Primary monitor only.
+- Trash opens in Explorer until Files gets the Trash view.
+- Wi-Fi/sound/battery in Control Center open Windows pages; sliders later.

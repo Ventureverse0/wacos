@@ -2,12 +2,14 @@
 // Enquanto roda, esconde a barra de tarefas do Windows e ajusta a área de trabalho; ao sair
 // (menu do logo → Sair do Shell, Ctrl+Alt+Shift+F12, ou erro), devolve tudo como estava.
 #include "shell.h"
+#include "papel_animado.h"
 #include "../comum/simbolos.h"
 #include "../comum/ajustes_arquivo.h"
 #include "../comum/idioma.h"
 #include "../comum/nuvem.h"
 #include "../menu/context_menu.h"
 #include <shlobj.h>
+#include <shellapi.h>
 #include <propkey.h>
 #include <dwmapi.h>
 #include <share.h>
@@ -1611,6 +1613,23 @@ static LRESULT CALLBACK MsgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 int AjudanteRodar(const wchar_t* cmd);  // ajudante.cpp: --sair, --aplicar-cursor... (para os scripts do instalador)
 
+int TestarPapelArgumento() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return 2;
+    if (argc != 4) { LocalFree(argv); return 2; }
+    std::wstring resultado;
+    bool ok = papelanim::Testar(argv[2], resultado);
+    HANDLE out = CreateFileW(argv[3], GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) { LocalFree(argv); return 3; }
+    resultado += L"\r\n";
+    DWORD escritos = 0;
+    BOOL gravou = WriteFile(out, resultado.data(), (DWORD)(resultado.size() * sizeof(wchar_t)), &escritos, nullptr);
+    CloseHandle(out);
+    LocalFree(argv);
+    return gravou && escritos == resultado.size() * sizeof(wchar_t) ? (ok ? 0 : 1) : 3;
+}
+
 // Aviso do BETA-TEST (pedido do usuário, 27/11/2026): na primeira vez que esta versão abre (depois de atualizar),
 // um alerta do Mac no idioma do WacOS (o mesmo do Dock e da barra) conta que a edição em Rust pode ser testada em
 // Ajustes do Sistema > Experimental. Uma vez só (aviso_beta_rust=1). Espera: nada de jogo, tela cheia de outro
@@ -1642,6 +1661,7 @@ void CALLBACK AvisoBetaRust(HWND, UINT, UINT_PTR id, DWORD) {
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     if (int r = AjudanteRodar(GetCommandLineW()); r >= 0) return r;
+    if (wcsstr(GetCommandLineW(), L"--testar-papel")) return TestarPapelArgumento();
     if (migrar::TrocarPeloNovo()) return 0;  // nome velho (SequoiaShell.exe): o WacOSShell.exe ao lado assume
     if (const wchar_t* a = wcsstr(GetCommandLineW(), L"--depois-de ")) {  // reinício: espera o Shell antigo sair (até 20 s)
         if (HANDLE old = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(a + 12, nullptr, 10))) { WaitForSingleObject(old, 20000); CloseHandle(old); }

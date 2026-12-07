@@ -7,6 +7,7 @@
 //  - Cronômetro: Iniciar/Parar, Volta/Zerar e a lista de voltas (a melhor em verde, a pior em vermelho).
 //  - Timer: escolher minutos (atalhos e − / +), Iniciar/Pausar/Cancelar; ao acabar toca e a janela vem para frente.
 #include "../comum/app2d.h"
+#include "../comum/interruptor.h"
 #include <mmsystem.h>
 #include <thread>
 #include <winhttp.h>
@@ -394,10 +395,9 @@ void Paint() {
             else if (a.days == 0x41) sub += L", " + std::wstring(Tr(L"fins de semana"));
             Text(sub, g_tfSub, D2D1::RectF(X, y + 56, W - 100, y + 76), gray);
             g_hits.push_back({ H_ALARMTIME, k, tr });
-            // interruptor
+            // interruptor Liquid Glass (o mesmo de todo o sistema: trilho escuro, brilho laranja, rótulo ON)
             D2D1_RECT_F sw = D2D1::RectF(W - 60, y + 26, W - 10, y + 54);
-            Fill(sw, a.on ? Rgb(48, 209, 88) : (dark ? Rgb(72, 72, 74) : Rgb(229, 229, 234)), 14);
-            Circle({ a.on ? sw.right - 14 : sw.left + 14, (sw.top + sw.bottom) / 2 }, 12, Rgb(255, 255, 255), true);
+            interruptor::Desenha(rt, sw, a.on, 1, dark, true);
             g_hits.push_back({ H_SWITCH, k, sw });
             g_hits.push_back({ H_ALARM, k, D2D1::RectF(X, y, W - 70, y + 84) });
             Fill(D2D1::RectF(X, y + 84, W, y + 85), line);

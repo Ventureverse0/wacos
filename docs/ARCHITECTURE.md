@@ -185,6 +185,15 @@ refresh; `ui::FrameAck` (and a `WH_GETMESSAGE` hook) keep exactly one frame in f
 (`leve::Ativo`) drops to ~60 Hz on high-refresh displays. Composition animations (`GpuMotionAnim`,
 `GpuSlide`, `backdrop::FadeAnim`) run inside the DWM with no per-frame CPU cost.
 
+#### Control Center width
+
+The Tahoe Control Center keeps its existing four-column grid, cell dimensions, gaps, controls
+and right-edge anchor (`src/shell/central.cpp`: `LayoutCCFor`, `PanelW`, `Place`). In its
+normal state the window width follows the right edge of the last occupied grid cell rather
+than reserving all four columns. The width expands back to the full grid while editing
+controls or showing an expanded module, since those views use the full-width layout. The
+legacy Control Center and its fixed width are unchanged.
+
 #### Live wallpaper (`papel_animado`)
 
 A video wallpaper plays *inside the existing desktop window* (`SequoiaMesa`), not in a new desktop
@@ -194,13 +203,15 @@ surface and not in a topmost window (`src/shell/papel_animado.{h,cpp}`):
   only (audio is never selected, so playback stays muted), `MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`
   + `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` (hardware *MFTs*; DXVA also needs
   `MF_SOURCE_READER_D3D_MANAGER`, which is not set, so frames are decoded in software), output
-  `MFVideoFormat_RGB32` capped to the largest monitor and to 2560×1440 at 30 fps. Frames are paced
-  from the sample timestamps (waiting on a stop event), never by polling; two shared frames
+  `MFVideoFormat_RGB32` normally capped to the largest monitor and to 2560×1440 at 30 fps. If the
+  decoder rejects that resized media type, it retries RGB32 at the native size for sources up to
+  3840×2160. Frames are paced from sample timestamps (waiting on a stop event), never by polling; two shared frames
   (`g_bufA`/`g_bufB`) are published through `g_pub`, so at most three buffers exist.
 - **Draw**: `WM_QUADRO` invalidates the desktop; `mesa.cpp` `Paint` blits the static wallpaper, then
   `papelanim::Desenhar` stretch-blits the current frame into the same DIB (`StretchDIBits`, cover-fit
   per monitor), then Direct2D draws the icons on top. Icon hit-testing, drag/select, context menus,
   the Dock and window z-order are untouched — the wallpaper is just the bottom of the existing paint.
+  `Desenhar` now reports GDI stretch failures instead of treating them as successful paints.
 - **Pause matrix** (`DefinirPausa` bits): user pause, desktop not visible, display off
   (`RegisterPowerSettingNotification`), suspend (`PowerRegisterSuspendResumeNotification`, because the
   message-only control window never receives the broadcast `PBT_APMSUSPEND`), session locked
@@ -213,13 +224,16 @@ surface and not in a topmost window (`src/shell/papel_animado.{h,cpp}`):
   restarts playback live, without restarting the shell.
 - **Failure and teardown**: missing/invalid media or a read error logs, clears `g_ativo`, posts
   `WM_PAROU` (the desktop repaints its static wallpaper) and leaves the settings alone; enabling again
-  or pressing play retries. `Parar` (disable, `DestroyDesk`, `mesa::Stop`) joins the thread, shuts
-  Media Foundation down and frees the frames.
+  or pressing play retries. Open failures include the Media Foundation stage and HRESULT in the log.
+  `WacOSShell.exe --testar-papel "<video>" "<report-file>"` runs an isolated decoder plus off-screen
+  render check before the shell's single-instance setup; exit code 0 means a frame decoded and changed
+  the render target, 1 means the check failed, and the report file contains the diagnostic. `Parar`
+  (disable, `DestroyDesk`, `mesa::Stop`) joins the thread, shuts Media Foundation down and frees the frames.
 
 Known limits: the same video covers each monitor independently (it does not span displays); audio is
 never decoded (no unmute option); the frame reaches the screen through GDI (`StretchDIBits` +
-`BitBlt`), so very high-resolution videos cost CPU on integrated GPUs (bounded by the 2560×1440 /
-30 fps cap).
+`BitBlt`), so very high-resolution videos cost CPU on integrated GPUs. The preferred output is capped
+at 2560×1440 / 30 fps, but decoder fallback can retain native resolution up to 3840×2160.
 
 ### 4.5 Window lifecycle and the Windows desktop
 
@@ -277,6 +291,25 @@ feature change; the cascade to binaries is in `DEPENDENCY_MAP.md`.
 | Window control | `shell/janelas.cpp`, `janelas/macjanela.cpp`, `janelas/controles.cpp`, `janelas/gancho.cpp` | `janelas::Start` (`main.cpp:1683`), `janelas::Foreground`; DLL entry `WacOSHost` in `rundll32.exe` | WinEvent hooks, `WacOSGancho*.dll`, `WacOSWindow*.dll` | 64-bit DLL injected directly, 32-bit via `rundll32.exe` + `MacJanela32Host` window. Risk: hook/injection is the most antivirus- and anti-cheat-sensitive part; games/admin windows are excluded. |
 | Memory / power | `shell/memoria.cpp`, `shell/jogo.cpp`, `shell/leve.cpp` | `memoria::Start` (`main.cpp:1685`), `jogo::Start`, `leve::Start` | `CreateToolhelp32Snapshot`/QoS, audio sessions, battery/AC | Memory pressure levels, App Nap/EcoQoS throttling, discardable memory (`memoria::Level`, `Napping`). Risk: throttling the wrong process is user-visible; exclusions matter. |
 | Finder | `finder/main.cpp` (~440 KB), `finder/finder.h`, `finder/{gfx,shadow,textfield,tahoe}.cpp` | `wWinMain`; hidden/`--quieto` reserved instance; `finder::Start/Request` thumbnail thread | `ui::`, `backdrop::`, shared drawing files, `context_menu.obj` | Separate process; also the folder-window replacement target of `pastas.cpp`. Risk: the large single file makes merge conflicts likely; the four shared drawing files also compile into other apps. |
+
+The Finder's modern `Render` path (`src/finder/main.cpp`) draws the full-window composition blur
+through a reference-matched glass film (alpha 0.285) and a restrained top sheen, with neutral
+white tint in light mode and smoked sage tint in dark mode. Icon-view items retain the existing
+cell spacing and are drawn directly on that surface, without a separate card behind each folder,
+image, or file. The `finder::DrawFolder` art uses fanned violet, amber, and white papers behind a
+0.42-opacity frosted pocket, tinted white in light mode and smoked sage in dark mode. This adapts
+`references/AuroraShell.cpp` while preserving Finder navigation and file operations. Compact
+toolbar and path icons retain their existing shapes.
+
+The shared `src/comum/interruptor.h` draws the Liquid Glass orange-glow switch in Settings,
+Control Center, Finder, Clock, and Time Machine. It maintains the supplied switch reference's
+dark track and frosted thumb in both appearance modes, with theme-aware edge contrast.
+
+System Settings' Tahoe `Render` path (`src/ajustes/main.cpp`) now applies the composition glass
+across the full window, with a separate floating sidebar. Golden Gate and Leopard rendering paths
+remain unchanged. These are rendering changes only; settings controls, persistence, and input
+behavior remain unchanged. Build with `build.cmd finder` and `build.cmd ajustes`. Launchpad remains
+a separate follow-up phase.
 
 ## 5. Title bars in other applications
 

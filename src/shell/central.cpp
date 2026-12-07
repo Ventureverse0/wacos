@@ -4,6 +4,7 @@
 #include "shell.h"
 #include "../menu/context_menu.h"
 #include "../comum/simbolos.h"
+#include "../comum/interruptor.h"
 #include <dwmapi.h>
 #include <wlanapi.h>
 #include <mmdeviceapi.h>
@@ -247,7 +248,13 @@ std::vector<Slot> LayoutCCFor(const std::vector<std::wstring>& ids, float* heigh
 float DetailH();
 extern int g_detail;
 const int EDIT_ROWS = 2;  // editando: duas fileiras de lugares vazios embaixo, para os controles novos
-float PanelW() { return Tahoe() ? T_W : PW; }
+float PanelW() {
+    if (!Tahoe()) return PW;
+    if (g_editing || g_detail >= 0) return T_W;
+    float right = 0;
+    for (const auto& slot : LayoutCC(nullptr)) right = std::max(right, slot.r.right);
+    return std::max(T_M * 2 + 112, right + T_M);
+}
 float PanelH() {
     if (Tahoe()) {
         float h; LayoutCC(&h);
@@ -856,7 +863,7 @@ void Tile(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const Pal& p, D2D1_R
     dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), TILE_R, TILE_R), br, 1);
 }
 
-// círculo de liga/desliga (azul quando ligado) com o símbolo branco
+// círculo de liga/desliga (laranja aceso quando ligado) com o símbolo branco
 void Circle(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const Pal& p, D2D1_POINT_2F c, float r, bool on, const wchar_t* sym, wchar_t fb, D2D1_COLOR_F onColor) {
     if (liquid::Leopard()) {  // botão redondo de gel: azul ligado, perolado desligado
         LeoGel(dc, br, D2D1::RectF(c.x - r, c.y - r, c.x + r, c.y + r), r, on, true);
@@ -865,15 +872,17 @@ void Circle(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, const Pal& p, D2D1
         return;
     }
     if (liquid::On() && !on) liquid::Tile(dc, D2D1::RectF(c.x - r, c.y - r, c.x + r, c.y + r), r, ui::Dark(), 1.3f);  // Tahoe: círculo de vidro
-    else if (liquid::On()) {  // Tahoe ligado: círculo branco com o símbolo na cor do controle
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.97f));
+    else if (liquid::On()) {  // Tahoe ligado: círculo laranja com o brilho radial e o símbolo branco
+        br->SetColor(onColor);
         dc->FillEllipse(D2D1::Ellipse(c, r, r), br);
+        interruptor::Brilho(dc, D2D1::Ellipse(c, r, r));
         float s = r * 0.45f;  // o glifo ocupa ~45% do raio, como no Mac (era 0,62: grande demais, issue #99)
-        Sym(dc, br, sym, fb, D2D1::RectF(c.x - s, c.y - s, c.x + s, c.y + s), onColor);
+        Sym(dc, br, sym, fb, D2D1::RectF(c.x - s, c.y - s, c.x + s, c.y + s), D2D1::ColorF(1, 1, 1, 1));
         return;
     } else {
         br->SetColor(on ? onColor : p.off);
         dc->FillEllipse(D2D1::Ellipse(c, r, r), br);
+        if (on) interruptor::Brilho(dc, D2D1::Ellipse(c, r, r));  // Sequoia: o mesmo brilho no círculo ligado
         if (liquid::On()) liquid::Rim(dc, D2D1::RectF(c.x - r, c.y - r, c.x + r, c.y + r), r, ui::Dark(), 0.6f);
     }
     float s = r * 0.45f;  // idem (Sequoia e os círculos apagados do Tahoe)
@@ -1007,7 +1016,7 @@ void Paint() {
     dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(1.5f, 1.5f, PW - 1.5f, PanelH() - 1.5f), R - 1, R - 1), br, 1);
     }
     g_hits.clear();
-    const D2D1_COLOR_F blue = D2D1::ColorF(0.04f, 0.52f, 1, 1);
+    const D2D1_COLOR_F lig = interruptor::Laranja();
 
     // conectividade
     D2D1_RECT_F conn = D2D1::RectF(M, M, M + COL, M + CONN_H);
@@ -1024,7 +1033,7 @@ void Paint() {
     for (int i = 0; i < 3; i++) {
         float cy = conn.top + 26 + i * 44;
         D2D1_POINT_2F c{ conn.left + 26, cy };
-        Circle(dc, br, p, c, 15, rows[i].on, rows[i].sym, rows[i].fb, blue);
+        Circle(dc, br, p, c, 15, rows[i].on, rows[i].sym, rows[i].fb, lig);
         Text(dc, br, rows[i].title, D2D1::RectF(c.x + 22, cy - 15, conn.right - 6, cy + 1), g_tfBold, p.text);
         Text(dc, br, rows[i].sub, D2D1::RectF(c.x + 22, cy + 1, conn.right - 6, cy + 15), g_tfSmall, p.text2);
         g_hits.push_back({ rows[i].btn, D2D1::RectF(c.x - 16, cy - 16, c.x + 16, cy + 16) });
@@ -1043,10 +1052,11 @@ void Paint() {
     for (auto [r, sym, fb, label, id] : { std::tuple{ mc, L"squares.leading.rectangle", (wchar_t)0xE7C4, Tr(L"Organizador\nVisual"), H_STAGE },
                                          std::tuple{ mir, L"rectangle.on.rectangle", (wchar_t)0xEC15, Tr(L"Espelhar\nTela"), H_MIRROR } }) {
         Tile(dc, br, p, r);
-        if (id == H_STAGE && palco::On()) {  // ligado: o módulo fica aceso (azul), como os outros ligados
+        if (id == H_STAGE && palco::On()) {  // ligado: o módulo fica aceso (laranja), como os outros ligados
             if (leo) LeoGel(dc, br, r, 5, true);
             else {
-            br->SetColor(D2D1::ColorF(0.04f, 0.47f, 1.f, 0.85f));
+            D2D1_COLOR_F o = interruptor::Laranja();
+            br->SetColor(D2D1::ColorF(o.r, o.g, o.b, 0.85f));
             dc->FillRoundedRectangle(D2D1::RoundedRect(r, 12, 12), br);
             }
         }
@@ -1074,7 +1084,7 @@ void Paint() {
     Slider(dc, br, p, vt, st.mute ? 0 : st.volume, st.mute || st.volume == 0 ? L"speaker.fill" : L"speaker.wave.2.fill", 0xE767);
     g_hits.push_back({ H_VOLUME, vt });
     D2D1_POINT_2F oc{ snd.right - 26, (vt.top + vt.bottom) / 2 };
-    Circle(dc, br, p, oc, 14, false, L"airplay.audio", 0xE7F5, blue);
+    Circle(dc, br, p, oc, 14, false, L"airplay.audio", 0xE7F5, lig);
     g_hits.push_back({ H_OUTPUT, D2D1::RectF(oc.x - 16, oc.y - 16, oc.x + 16, oc.y + 16) });
     // Tocando agora
     y += BLOCK + G;
@@ -1391,7 +1401,7 @@ float PressGrow() {  // 0..1: quanto o bloco apertado cresceu
 // ---- Tahoe: desenho
 void PaintTahoe() {
     float sc = Sc();
-    const float W = T_W, H = PanelH();
+    const float W = PanelW(), H = PanelH();
     int wpx = (int)std::lround(W * sc), hpx = (int)std::lround(H * sc);
     auto* dc = ui::GpuBegin(g_s, wpx, hpx, sc);
     if (!dc) return;
@@ -1420,7 +1430,7 @@ void PaintTahoe() {
     // 31 % de um cinza 0,29 por cima do fundo desfocado, igual nos dois modos
     const D2D1_COLOR_F tint = dark ? D2D1::ColorF(0.29f, 0.29f, 0.30f, 0.31f) : D2D1::ColorF(0.27f, 0.27f, 0.28f, 0.33f);
 
-    const D2D1_COLOR_F blue = D2D1::ColorF(0.04f, 0.52f, 1, 1);
+    const D2D1_COLOR_F lig = interruptor::Laranja();
     Pal p = Colors();
     const bool real = backdrop::Real();  // vidro real (refração): as peças vão para o backdrop, cada uma com a lente dela
     std::vector<backdrop::Piece> pieces;
@@ -1594,11 +1604,7 @@ void PaintTahoe() {
         Text(dc, br, Tr(titles[g_detail]), D2D1::RectF(L, full.top + 10, R - 60, full.top + 34), tfT ? tfT : g_tfBold, white);
         auto sw = [&](bool on) {  // switch de 54 × 24 à direita do título
             D2D1_RECT_F s = D2D1::RectF(R - 54, full.top + 10, R, full.top + 34);
-            br->SetColor(on ? blue : D2D1::ColorF(1, 1, 1, 0.22f));
-            dc->FillRoundedRectangle(D2D1::RoundedRect(s, 12, 12), br);
-            float kx = on ? s.right - 20 : s.left + 20;
-            br->SetColor(D2D1::ColorF(1, 1, 1, 1));
-            dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - 18, s.top + 2, kx + 18, s.bottom - 2), 10, 10), br);
+            interruptor::Desenha(dc, s, on, 1, dark, true);
             g_hits.push_back({ H_DET_SWITCH, s });
         };
         float y = full.top + DET_TOP;
@@ -1641,10 +1647,10 @@ void PaintTahoe() {
         switch (g_detail) {
         case D_WIFI:
             sw(st.radio[0] == 1);
-            if (!st.ssid.empty()) { head(Tr(L"Rede Conhecida")); row(st.ssid, L"wifi", 0xE701, true, blue, -1, true); }
+            if (!st.ssid.empty()) { head(Tr(L"Rede Conhecida")); row(st.ssid, L"wifi", 0xE701, true, lig, -1, true); }
             Text(dc, br, Tr(L"Outras Redes"), D2D1::RectF(L, y, R, y + 22), g_tfBold, white2); y += 22;
             if (nets.empty()) { Text(dc, br, g_detLoading ? Tr(L"Procurando…") : Tr(L"Nenhuma rede encontrada"), D2D1::RectF(L, y, R, y + DET_ROW), g_tfDet, white2); y += DET_ROW; }
-            for (size_t i = 0; i < nets.size() && i < 6; i++) row(nets[i], L"wifi", 0xE701, false, blue, (int)i, true);
+            for (size_t i = 0; i < nets.size() && i < 6; i++) row(nets[i], L"wifi", 0xE701, false, lig, (int)i, true);
             tail(Tr(L"Ajustes de Wi‑Fi…"));
             break;
         case D_BT:
@@ -1656,7 +1662,7 @@ void PaintTahoe() {
                 std::wstring label = device.name;
                 if (st.radio[1] == 1 && device.connected && device.battery >= 0)
                     label = std::to_wstring(device.battery) + L"%  " + label;
-                row(label, L"headphones", 0xE702, device.connected && st.radio[1] == 1, blue, (int)i);
+                row(label, L"headphones", 0xE702, device.connected && st.radio[1] == 1, lig, (int)i);
             }
             tail(Tr(L"Ajustes de Bluetooth…"));
             break;
@@ -1689,7 +1695,7 @@ void PaintTahoe() {
         case D_SOM:
             slider(H_VOLUME, st.mute ? 0 : st.volume, L"speaker.fill", 0xE74F, L"speaker.wave.3.fill", 0xE767);
             head(Tr(L"Saída"));
-            for (size_t i = 0; i < g_detOuts.size(); i++) row(g_detOuts[i].name, L"speaker.wave.2.fill", 0xE767, g_detOuts[i].def, blue, (int)i);
+            for (size_t i = 0; i < g_detOuts.size(); i++) row(g_detOuts[i].name, L"speaker.wave.2.fill", 0xE767, g_detOuts[i].def, lig, (int)i);
             tail(Tr(L"Ajustes de Som…"));
             break;
         }
@@ -1706,19 +1712,19 @@ void PaintTahoe() {
             float hw = (r.right - r.left) / 2, hh = (r.bottom - r.top) / 2;
             r = D2D1::RectF(g_dragPt.x - hw, g_dragPt.y - hh, g_dragPt.x + hw, g_dragPt.y + hh);
         }
-        if (id == L"wifi") capsule(r, H_WIFI_BTN, H_WIFI, sl.c->sym, sl.c->fb, L"Wi‑Fi", wifiSub, st.radio[0] == 1, blue);
-        else if (id == L"bluetooth") capsule(r, H_BT_BTN, H_BT, sl.c->sym, sl.c->fb, Tr(L"Bluetooth"), btSub, st.radio[1] == 1, blue);
-        else if (id == L"airdrop") capsule(r, H_AIRDROP, H_AIRDROP, sl.c->sym, sl.c->fb, L"AirDrop", airSub, st.airdrop > 0, blue);
+        if (id == L"wifi") capsule(r, H_WIFI_BTN, H_WIFI, sl.c->sym, sl.c->fb, L"Wi‑Fi", wifiSub, st.radio[0] == 1, lig);
+        else if (id == L"bluetooth") capsule(r, H_BT_BTN, H_BT, sl.c->sym, sl.c->fb, Tr(L"Bluetooth"), btSub, st.radio[1] == 1, lig);
+        else if (id == L"airdrop") capsule(r, H_AIRDROP, H_AIRDROP, sl.c->sym, sl.c->fb, L"AirDrop", airSub, st.airdrop > 0, lig);
         else if (id == L"foco") capsule(r, H_FOCUS, H_FOCUS_TEXT, sl.c->sym, sl.c->fb, Tr(L"Foco"), L"", st.focus, D2D1::ColorF(0.37f, 0.36f, 0.90f, 1));
         else if (id == L"tocando") nowPlaying(r);
         else if (id == L"tela") bar(r, Tr(L"Tela"), H_DISPLAY, H_BRIGHT, st.bright >= 0 ? st.bright : 1, L"sun.min", 0xE706, L"sun.max", 0xE706, false);
         else if (id == L"som") bar(r, Tr(L"Som"), H_SOUND, H_VOLUME, st.mute ? 0 : st.volume, L"speaker.fill", 0xE74F, L"speaker.wave.3.fill", 0xE767, true);
-        else if (id == L"mission") circle(r, H_MISSION, sl.c->sym, sl.c->fb, false, blue);
-        else if (id == L"organizador") circle(r, H_STAGE, sl.c->sym, sl.c->fb, palco::On(), blue);  // aceso quando ligado
-        else if (id == L"espelhar") circle(r, H_MIRROR, sl.c->sym, sl.c->fb, false, blue);
+        else if (id == L"mission") circle(r, H_MISSION, sl.c->sym, sl.c->fb, false, lig);
+        else if (id == L"organizador") circle(r, H_STAGE, sl.c->sym, sl.c->fb, palco::On(), lig);  // aceso quando ligado
+        else if (id == L"espelhar") circle(r, H_MIRROR, sl.c->sym, sl.c->fb, false, lig);
         else if (id == L"escuro") circle(r, H_DARK, sl.c->sym, sl.c->fb, dark, D2D1::ColorF(0.1f, 0.1f, 0.12f, 1));
-        else if (id == L"captura") circle(r, H_SHOT, sl.c->sym, sl.c->fb, false, blue);
-        else circle(r, H_EXTRA, sl.c->sym, sl.c->fb, false, blue, sl.idx);  // da galeria
+        else if (id == L"captura") circle(r, H_SHOT, sl.c->sym, sl.c->fb, false, lig);
+        else circle(r, H_EXTRA, sl.c->sym, sl.c->fb, false, lig, sl.idx);  // da galeria
     }
     float yEnd = bodyH;
     if (g_editing) {
@@ -2015,6 +2021,7 @@ D2D1_POINT_2F g_downPt{};
 // prévia com `id` no lugar mais perto de `pt` (DIP da Central): testa cada posição e fica com a que deixa o
 // controle mais perto do ponteiro (os outros se rearrumam como no Mac)
 void DragPreview(const std::wstring& id, D2D1_POINT_2F pt) {
+    float wBefore = PanelW();
     float hBefore = PanelH();
     auto base = SavedIds();
     base.erase(std::remove(base.begin(), base.end(), id), base.end());
@@ -2034,7 +2041,7 @@ void DragPreview(const std::wstring& id, D2D1_POINT_2F pt) {
     g_dragId = id;
     g_dragPt = pt;
     g_dragActive = true;
-    if (std::fabs(PanelH() - hBefore) > 0.5f) Place();  // cresceu ou encolheu
+    if (std::fabs(PanelW() - wBefore) > 0.5f || std::fabs(PanelH() - hBefore) > 0.5f) Place();
     // Editar Controles (só no Tahoe): o desenho vai no próximo quadro da tela, não a cada movimento do mouse. Pintando aqui,
     // cada WM_MOUSEMOVE redesenhava a Central inteira E o relógio de quadros (a luz que segue o ponteiro) pintava de novo:
     // duas pinturas por movimento, o que travava a edição num PC com vídeo integrado (issue #10)

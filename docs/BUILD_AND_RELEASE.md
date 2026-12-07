@@ -40,8 +40,8 @@ LIBS   = user32 gdi32 ole32 oleaut32 shell32 shlwapi d2d1 dwrite dwmapi shcore u
 LFLAGS = /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED <LIBS>
 ```
 
-Objects go to `bin\obj\` (and `bin\obj32\` for 32-bit; some targets use their own
-subfolder such as `bin\obj\notas\` so that `main.obj` from different targets does not collide).
+Objects go to `bin\obj\` (and `bin\obj32\` for 32-bit; targets with overlapping source names use
+their own subfolders such as `bin\obj\shell\` and `bin\obj\notas\` so `main.obj` does not collide).
 
 ---
 
@@ -93,9 +93,25 @@ matching binary.
 > The usage comment at `build.cmd:16` says `apps` builds only "Lembretes, Calendario e TextEdit";
 > the code (`build.cmd:132-154`) builds eleven apps. Trust the code, not that comment.
 
+### Live-wallpaper verification
+
+After `build.cmd shell`, the built `bin\WacOSShell.exe` can verify a selected video without
+starting or replacing the running desktop shell:
+
+```powershell
+.\bin\WacOSShell.exe --testar-papel "C:\path\to\wallpaper.mp4" "$env:TEMP\wacos-wallpaper-test.txt"
+Get-Content -Encoding Unicode "$env:TEMP\wacos-wallpaper-test.txt"
+```
+
+Exit code `0` confirms Media Foundation opened the video, decoded a frame and rendered it to
+an off-screen DIB; `1` reports a decode/render failure; `2` means invalid arguments; `3` means
+the report could not be written. Remove the report after reviewing it. This check covers the
+decoder and GDI frame-render path, not display-driver behavior or the complete interactive shell.
+
 ### Per-target special cases
 
-- **Shell** is the only target built with debug info:
+- **Shell** is the only target built with debug info. Its translation units go to
+  `bin\obj\shell\`, keeping its `main.obj` separate from Finder and other targets:
   `/Zi /Fd:bin\obj\shell.pdb … /DEBUG /OPT:REF /OPT:ICF /PDB:bin\obj\WacOSShell.pdb /PDBALTPATH:%_PDB%`.
   `/PDBALTPATH` strips the absolute path (which would leak the Windows account name) from the
   PDB reference kept inside the EXE. Extra libs: `version wlanapi powrprof propsys

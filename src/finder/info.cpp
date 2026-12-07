@@ -24,6 +24,7 @@
 #include "../comum/idioma.h"
 #include "../comum/semaforo.h"
 #include "../comum/nuvem.h"
+#include "../comum/interruptor.h"
 
 namespace {
 
@@ -421,19 +422,8 @@ void Chevron(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy
 }
 
 void Checkbox(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float x, float cy, bool on, bool enabled, bool dark) {
-    D2D1_RECT_F r{ x, cy - 7, x + 14, cy + 7 };
-    if (on) {
-        br->SetColor(enabled ? D2D1::ColorF(0.04f, 0.47f, 1.0f) : D2D1::ColorF(0.5f, 0.5f, 0.5f, 0.5f));
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 3.5f, 3.5f), br);
-        br->SetColor(D2D1::ColorF(1, 1, 1));
-        rt->DrawLine({ x + 3.5f, cy }, { x + 6, cy + 3 }, br, 1.6f);
-        rt->DrawLine({ x + 6, cy + 3 }, { x + 10.5f, cy - 3.5f }, br, 1.6f);
-    } else {
-        br->SetColor(dark ? D2D1::ColorF(1, 1, 1, enabled ? 0.12f : 0.06f) : D2D1::ColorF(1, 1, 1));
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 3.5f, 3.5f), br);
-        br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.22f) : D2D1::ColorF(0, 0, 0, 0.22f));
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), 3, 3), br, 1);
-    }
+    (void)br;  // a pintura é toda do interruptor compartilhado
+    interruptor::Caixa(rt, D2D1_RECT_F{ x, cy - 7, x + 14, cy + 7 }, on, dark, enabled);
 }
 
 void Paint(Info& in) {

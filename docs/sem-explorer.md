@@ -1,105 +1,105 @@
-# Shell sem o explorer.exe
+# Shell without explorer.exe
 
-O SequoiaShell desenha a mesa (papel de parede + ícones) sozinho (`src/shell/mesa.cpp`), então o
-explorer.exe pode ser fechado. O modo é escolhido em `%APPDATA%\Shell\ajustes.txt`:
+SequoiaShell draws the desktop (wallpaper + icons) on its own (`src/shell/mesa.cpp`), so
+explorer.exe can be closed. The mode is chosen in `%APPDATA%\Shell\ajustes.txt`:
 
-| ajuste | o que acontece |
+| setting | what happens |
 |---|---|
-| `explorer=1` (padrão) | como antes: o Explorador é a mesa. Se ele cair ou for fechado, a mesa do Shell aparece em 3 s (sem se registrar como shell) e some quando ele volta. |
-| `explorer=0` | o Shell pede ao Explorador para sair (mensagem `WM_USER+436` ao `Shell_TrayWnd` dele, o mesmo "Sair do Explorador" do Ctrl+Shift+clique direito na barra de tarefas; se não sair em 8 s, `TerminateProcess` código 0) e assume. Logo depois do login espera o Explorador ter 30 s de vida, para ele abrir os apps de inicialização. Se o Explorador voltar sozinho 3 vezes, o Shell desiste e fica com ele. |
+| `explorer=1` (default) | as before: Explorer is the desktop. If it crashes or is closed, Shell's desktop appears in 3s (without registering as shell) and disappears when it returns. |
+| `explorer=0` | Shell asks Explorer to exit (message `WM_USER+436` to its `Shell_TrayWnd`, same as "Exit Explorer" from Ctrl+Shift+right-click on taskbar; if it doesn't exit in 8s, `TerminateProcess` code 0) and takes over. Right after login, waits for Explorer to have 30s of life so it can open startup apps. If Explorer comes back on its own 3 times, Shell gives up and keeps it. |
 
-Trocar o ajuste com o Shell aberto vale na hora (o Ajustes avisa com `ShellAjustesMudaram`):
-`explorer=1` de novo → a nossa mesa fecha e o explorer.exe é aberto.
+Changing the setting with Shell open takes effect immediately (Settings notifies via `ShellAjustesMudaram`):
+`explorer=1` again → our desktop closes and explorer.exe opens.
 
-**Nunca fica sem mesa:** ao sair do Shell (menu da Apple, Ctrl+Alt+Shift+F12) a mesa dele fecha e o
-explorer.exe é aberto de novo. Se o Shell cair, um vigia (`SequoiaShell.exe --mesa-vigia <pid>`, outro
-processo) espera 1,5 s e abre o explorer.exe se não houver janela de shell. No fim da sessão do Windows
-nada é aberto.
+**Never without a desktop:** when exiting Shell (Apple menu, Ctrl+Alt+Shift+F12) its desktop closes and
+explorer.exe opens again. If Shell crashes, a watchdog (`SequoiaShell.exe --mesa-vigia <pid>`, another
+process) waits 1.5s and opens explorer.exe if no shell window exists. At end of Windows session
+nothing is opened.
 
-## Inventário: o que o Explorador fazia por nós
+## Inventory: what Explorer did for us
 
-| dependência | onde | substituto |
+| dependency | where | replacement |
 |---|---|---|
-| Papel de parede e ícones da mesa (Progman/WorkerW/SHELLDLL_DefView) | — | `mesa.cpp`: janela `SequoiaMesa` por monitor, sempre no fundo (`WM_WINDOWPOSCHANGING` → `HWND_BOTTOM`). Papel de parede do registro (`HKCU\Control Panel\Desktop` WallPaper/WallpaperStyle/TileWallpaper; se o arquivo sumiu, `Themes\TranscodedWallpaper`), com centralizar/lado a lado/esticar/ajustar/preencher (estender = preencher em cada monitor). Recarrega com `WM_SETTINGCHANGE SPI_SETDESKWALLPAPER`. |
-| Ícones da Área de Trabalho | — | Pasta do usuário + pública, só arquivos de verdade (sem ocultos/sistema). Grade do Mac a partir do canto superior direito, sem ficar embaixo dos widgets nem da barra/Dock. Posições em `%APPDATA%\Shell\mesa.txt`. Ícones/miniaturas por `IShellItemImageFactory` numa thread. |
-| Mexer nos ícones | — | clique, Ctrl+clique, retângulo de seleção, duplo clique/Enter abre (pastas e atalhos de pasta no Finder), arrastar com `SHDoDragDrop` (para o Finder, para uma pasta da mesa, ou para outra casa da grade), soltar de fora (alvo da pasta Área de Trabalho via `IDropTarget` da própria pasta), F2 renomeia (`IFileOperation::RenameItem`), Delete → Lixeira, Shift+Delete apaga (com confirmação), Ctrl+A/C/X/V, Ctrl+I, Ctrl+Shift+N, F5. Atualiza sozinha (`FindFirstChangeNotification` nas duas pastas + `SHChangeNotifyRegister`). |
-| Menu de contexto | — | Itens: o nosso menu (`ctxmenu::Show`, extensões reais do Windows). Fundo: Nova Pasta, Obter Informações, Colar, Alterar Fundo da Mesa… (Ajustes → `fundo`), Limpar, Limpar Por (Nome/Tipo/Data/Tamanho), Mais Opções do Windows…. "Usar Pilhas" ainda não. |
-| Widgets logo acima da mesa | `widgets.cpp` `DesktopTop` | `mesa::IsDeskClass` reconhece `SequoiaMesa`; `widgets::Areas()` diz à mesa onde eles estão. |
-| Clique no vazio mostra a mesa | `revelar.cpp` (UIA nos ícones) | na nossa mesa pergunta `mesa::IconAt`; sem Explorador não cria `IVirtualDesktopManager`. |
-| Gênio, tela cheia, área de trabalho, sombras, Nota Rápida, barra de menus ("Finder" ativo na mesa), Dock | `genio`, `main`, `sombras`, `notarapida`, `menubar`, `apps`, `missioncontrol` | todas as checagens de `Progman`/`WorkerW` passaram para `mesa::IsDeskClass`. |
-| Mesas virtuais | `mesas.cpp` (`IVirtualDesktopManagerInternal`) | a interface é do Explorador: sem ele não há mesas virtuais. `mesas::*` devolvem false; Mission Control mostra só a mesa atual. |
-| Janela de shell / Taskman / mensagens `HSHELL_*` | `main.cpp` `RegisterShellHookWindow` | sem Explorador: `SetShellWindow(mesa)` e `SetTaskmanWindow(ShellMensagens)` (user32). Ctrl+Esc (`SC_TASKLIST`) abre o Launchpad. O timer de 1 s do Shell continua relendo as janelas mesmo se algum `HSHELL_*` não vier. |
-| Minimizadas viram barrinhas no canto | — | `SPI_SETMINIMIZEDMETRICS` com `ARW_HIDE`, só na sessão (sem gravar no registro); volta ao sair. |
-| Bandeja (área de notificação) | `tray.cpp` | já era nossa (`Shell_TrayWnd` próprio). Sem Explorador não há para onde repassar; ao assumir, `TaskbarCreated` é enviado para os apps reenviarem os ícones. `SHAppBarMessage` (appbars de terceiros) fica sem resposta. |
-| Barra de tarefas, Iniciar | — | já substituídos (Dock, Launchpad). |
-| Win+E, Win+R, Win+D | atalhos do Explorador | gancho do teclado (`main.cpp`): Finder, Executar (shell32 #61), minimizar/devolver as janelas. Outros Win+… do Explorador (Win+X, Win+número, Win+Ctrl+setas) não fazem nada. |
-| Abrir pasta / "Mostrar no Explorador" | `spotlight.cpp` `explorer /select`, pastas especiais no Finder | abre um explorer.exe como **janela de pasta** (com a janela de shell nossa ele não vira mesa). Fica assim por enquanto. |
-| Imagem de fundo no Ajustes | `src/ajustes/sistema.cpp`, `paginas.cpp` (`IDesktopWallpaper`, do Explorador) | sem ele: `SystemParametersInfo(SPI_SETDESKWALLPAPER, SPIF_UPDATEINIFILE \| SPIF_SENDCHANGE)` e `WallpaperStyle`/`TileWallpaper` no registro. |
-| Menus de contexto, cópia, lixeira, Propriedades | — | rodam dentro do nosso processo (`IContextMenu`, `IFileOperation`), não precisam do Explorador. |
-| Apps de inicialização (Run, pasta Inicializar) | Explorador no login | no modo `explorer=0` o Explorador ainda abre no login e roda isso (o Shell espera 30 s). Se um dia o Shell for o shell do Windows (abaixo), isso terá de ser feito pelo Shell. |
-| Notificações (banners do Windows), Reprodução Automática, mesas de toque | Explorador / ShellExperienceHost | **a testar** sem o Explorador. |
+| Wallpaper and desktop icons (Progman/WorkerW/SHELLDLL_DefView) | — | `mesa.cpp`: `SequoiaMesa` window per monitor, always at bottom (`WM_WINDOWPOSCHANGING` → `HWND_BOTTOM`). Wallpaper from registry (`HKCU\Control Panel\Desktop` WallPaper/WallpaperStyle/TileWallpaper; if file missing, `Themes\TranscodedWallpaper`), with center/tile/stretch/fit/fill (span = fill per monitor). Reloads with `WM_SETTINGCHANGE SPI_SETDESKWALLPAPER`. |
+| Desktop Icons | — | User + public folders, only real files (no hidden/system). Mac grid from top-right, not under widgets or bar/Dock. Positions in `%APPDATA%\Shell\mesa.txt`. Icons/thumbnails via `IShellItemImageFactory` on a thread. |
+| Moving icons | — | click, Ctrl+click, selection rectangle, double-click/Enter opens (folders and folder shortcuts in Finder), drag with `SHDoDragDrop` (to Finder, to a desktop folder, or to another grid cell), drop from outside (target of Desktop folder via its own `IDropTarget`), F2 renames (`IFileOperation::RenameItem`), Delete → Trash, Shift+Delete deletes (with confirmation), Ctrl+A/C/X/V, Ctrl+I, Ctrl+Shift+N, F5. Auto-updates (`FindFirstChangeNotification` on both folders + `SHChangeNotifyRegister`). |
+| Context menu | — | Items: our menu (`ctxmenu::Show`, real Windows extensions). Background: New Folder, Get Info, Paste, Change Desktop Background… (Settings → `fundo`), Clean Up, Clean Up By (Name/Type/Date/Size), More Windows Options…. "Use Stacks" not yet. |
+| Widgets just above desktop | `widgets.cpp` `DesktopTop` | `mesa::IsDeskClass` recognizes `SequoiaMesa`; `widgets::Areas()` tells desktop where they are. |
+| Click empty shows desktop | `revelar.cpp` (UIA on icons) | on our desktop asks `mesa::IconAt`; without Explorer doesn't create `IVirtualDesktopManager`. |
+| Genie, fullscreen, desktop, shadows, Quick Note, menu bar ("Finder" active on desktop), Dock | `genio`, `main`, `sombras`, `notarapida`, `menubar`, `apps`, `missioncontrol` | all `Progman`/`WorkerW` checks moved to `mesa::IsDeskClass`. |
+| Virtual desktops | `mesas.cpp` (`IVirtualDesktopManagerInternal`) | interface belongs to Explorer: without it no virtual desktops. `mesas::*` return false; Mission Control shows only current desktop. |
+| Shell window / Taskman / `HSHELL_*` messages | `main.cpp` `RegisterShellHookWindow` | without Explorer: `SetShellWindow(mesa)` and `SetTaskmanWindow(ShellMensagens)` (user32). Ctrl+Esc (`SC_TASKLIST`) opens Launchpad. Shell's 1s timer keeps re-reading windows even if some `HSHELL_*` don't arrive. |
+| Minimized become bars in corner | — | `SPI_SETMINIMIZEDMETRICS` with `ARW_HIDE`, session only (no registry write); reverts on exit. |
+| Tray (notification area) | `tray.cpp` | already ours (own `Shell_TrayWnd`). Without Explorer nowhere to forward; on takeover, `TaskbarCreated` sent for apps to re-register icons. `SHAppBarMessage` (third-party appbars) gets no response. |
+| Taskbar, Start | — | already replaced (Dock, Launchpad). |
+| Win+E, Win+R, Win+D | Explorer shortcuts | keyboard hook (`main.cpp`): Finder, Run (shell32 #61), minimize/restore windows. Other Win+… from Explorer (Win+X, Win+number, Win+Ctrl+arrows) do nothing. |
+| Open folder / "Show in Explorer" | `spotlight.cpp` `explorer /select`, special folders in Finder | opens explorer.exe as **folder window** (with our shell window it doesn't become desktop). Stays this way for now. |
+| Wallpaper in Settings | `src/ajustes/sistema.cpp`, `paginas.cpp` (`IDesktopWallpaper`, from Explorer) | without it: `SystemParametersInfo(SPI_SETDESKWALLPAPER, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)` and `WallpaperStyle`/`TileWallpaper` in registry. |
+| Context menus, copy, trash, Properties | — | run inside our process (`IContextMenu`, `IFileOperation`), don't need Explorer. |
+| Startup apps (Run, Startup folder) | Explorer at login | in `explorer=0` mode Explorer still opens at login and runs them (Shell waits 30s). If Shell ever becomes Windows shell (below), this must be done by Shell. |
+| Notifications (Windows banners), AutoPlay, touch desktops | Explorer / ShellExperienceHost | **to test** without Explorer. |
 
-## Mudanças no registro
+## Registry Changes
 
-- `HKCU\Control Panel\Desktop` `WallPaper`, `WallpaperStyle`, `TileWallpaper`: só quando o fundo é trocado
-  pelo Ajustes **sem** o Explorador (são os mesmos valores que o Windows grava ao trocar o fundo).
-- Nada mais: `SetShellWindow`, `SetTaskmanWindow` e `ARW_HIDE` são só da sessão.
+- `HKCU\Control Panel\Desktop` `WallPaper`, `WallpaperStyle`, `TileWallpaper`: only when wallpaper is changed
+  by Settings **without** Explorer (same values Windows writes when changing wallpaper).
+- Nothing else: `SetShellWindow`, `SetTaskmanWindow` and `ARW_HIDE` are session-only.
 
-## Desfazer
+## Undo
 
-- Voltar ao normal: `explorer=1` em `%APPDATA%\Shell\ajustes.txt` (ou apagar a linha). O Explorador volta na hora.
-- Explorador sumiu e o Shell não está rodando: Ctrl+Shift+Esc → Executar nova tarefa → `explorer.exe`.
+- Back to normal: `explorer=1` in `%APPDATA%\Shell\ajustes.txt` (or delete the line). Explorer returns immediately.
+- Explorer gone and Shell not running: Ctrl+Shift+Esc → Run new task → `explorer.exe`.
 
-## O Shell como shell do Windows (feito em 08/11/2026, a pedido do usuário)
+## Shell as Windows Shell (done 08/11/2026, at user request)
 
-Registro alterado (antes não existia em HKCU; o HKLM continua `explorer.exe`, intocado):
+Registry changed (didn't exist in HKCU before; HKLM remains `explorer.exe`, untouched):
 
 ```
 HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon  Shell = %USERPROFILE%\Documents\shell-proprio\bin\SequoiaShell.exe
 ```
 
-Desfazer (o Explorador volta a ser o shell no próximo login):
+Undo (Explorer becomes shell again on next login):
 
 ```
 reg delete "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" /v Shell /f
 ```
 
-Se o Shell não abrir no login (tela preta): Ctrl+Shift+Esc → Executar nova tarefa → rodar o `reg delete` acima
-(ou `cmd`), depois sair e entrar de novo.
+If Shell doesn't open at login (black screen): Ctrl+Shift+Esc → Run new task → run the `reg delete` above
+(or `cmd`), then sign out and back in.
 
-O que muda com o registro:
-- No login o Windows abre o SequoiaShell no lugar do explorer.exe. A tarefa agendada `SequoiaShell` continua
-  (a segunda cópia sai sozinha: mutex `ShellProprioUmaInstancia`).
-- Com o registro, o Shell fica sempre sem o Explorador (o ajuste `explorer=1` deixa de valer).
-- Apps de inicialização: o Shell roda `Run` (HKCU, HKLM 64 e 32 bits) e as pastas Inicializar (usuário e todos),
-  pulando os desligados em `StartupApproved` (Gerenciador de Tarefas → Inicialização). Uma vez por sessão
-  (átomo global `SequoiaShellInicializacao`) e só se o Explorador não estava aberto quando o Shell abriu.
-  `RunOnce` **não** é rodado.
-- Sair do Shell: como o explorer.exe só vira mesa quando é o shell configurado, o Shell troca o valor
-  para `explorer.exe` por ~2 s, abre o Explorador e devolve o valor (testado: "Explorador é a mesa"). Se o
-  Shell cair depois de 30 s rodando, o vigia abre o Shell de novo; se cair antes, abre o Explorador.
+What changes with registry:
+- At login Windows opens SequoiaShell instead of explorer.exe. Scheduled task `SequoiaShell` still runs
+  (second copy exits on its own: mutex `ShellProprioUmaInstancia`).
+- With registry, Shell always runs without Explorer (setting `explorer=1` stops working).
+- Startup apps: Shell runs `Run` (HKCU, HKLM 64 and 32-bit) and Startup folders (user and all users),
+  skipping disabled in `StartupApproved` (Task Manager → Startup). Once per session
+  (global atom `SequoiaShellInicializacao`) and only if Explorer wasn't open when Shell opened.
+  `RunOnce` is **not** run.
+- Exit Shell: since explorer.exe only becomes desktop when it's the configured shell, Shell swaps
+  value to `explorer.exe` for ~2s, opens Explorer and restores value (tested: "Explorer is desktop"). If
+  Shell crashes after 30s running, watchdog opens Shell again; if before, opens Explorer.
 
-Ajuste `explorer` com o registro: `explorer=1` → o Explorador continua sendo a mesa (no login o Shell abre o
-explorer.exe e não roda os apps de inicialização); `explorer=0` ou sem a linha → sem Explorador.
-Hoje (08/11) o arquivo está com `explorer=1`.
+Setting `explorer` with registry: `explorer=1` → Explorer remains desktop (at login Shell opens
+explorer.exe and doesn't run startup apps); `explorer=0` or no line → no Explorer.
+Today (08/11) file has `explorer=1`.
 
-Ainda não testado: um login de verdade com o registro (só a troca ao vivo foi testada).
+Not yet tested: a real login with registry (only live swap was tested).
 
-## Travamento de 08/11 (12:18–12:22) e redes de segurança
+## Freeze of 08/11 (12:18–12:22) and Safety Nets
 
-O PC "travou" (apps rodando, nada clicável) com o Explorador aberto: o `explorer=0` ainda não tinha chegado
-ao Shell. Causa: o relógio de quadros (`ui::FrameClock`) desligava relógios de janelas "escondidas"; a do
-"clique na mesa mostra a mesa" (`revelar.cpp`) é só de mensagens, então a animação parou no meio e a camada
-dela (`ShellRevelarCamada`, por cima de tudo, do tamanho do monitor) ficou na tela engolindo os cliques
-(log: "relógio de quadros: ShellRevelar ... estava ligado com a janela escondida; desligado"). O corte foi
-tirado do `ui.cpp` às 12:24.
+PC "froze" (apps running, nothing clickable) with Explorer open: `explorer=0` hadn't reached
+Shell yet. Cause: frame clock (`ui::FrameClock`) was turning off clocks of "hidden" windows; the
+"click on desktop shows desktop" (`revelar.cpp`) is message-only, so animation stopped mid-way and its
+layer (`ShellRevelarCamada`, on top of everything, monitor-sized) stayed on screen swallowing clicks
+(log: "frame clock: ShellRevelar ... was on with window hidden; turned off"). Fix was
+removed from `ui.cpp` at 12:24.
 
-Redes de segurança (sempre ligadas, com ou sem Explorador):
-- `revelar.cpp`: animação parada há 2,5 s termina à força e a camada some.
-- Vigia (`SequoiaShell.exe --mesa-vigia <pid>`, outro processo): **Ctrl+Alt+Shift+F11** devolve o Explorador
-  (o Shell sai direito; se não responder, é encerrado e o Explorador é aberto). Se o Shell não responder por
-  5 s enquanto alguém usa o mouse/teclado, o mesmo acontece sozinho. O vigia escreve no `shell.log`.
+Safety nets (always on, with or without Explorer):
+- `revelar.cpp`: animation stuck for 2.5s is forced to end and layer disappears.
+- Watchdog (`SequoiaShell.exe --mesa-vigia <pid>`, another process): **Ctrl+Alt+Shift+F11** brings back Explorer
+  (Shell exits cleanly; if it doesn't respond, it's terminated and Explorer opens). If Shell doesn't respond for
+  5s while someone uses mouse/keyboard, same happens automatically. Watchdog writes to `shell.log`.
 
-Nota para outras sessões: as sessões do Claude rodam isoladas e o que gravam em `%APPDATA%` não chega ao
-arquivo de verdade (o `explorer=0`/`explorer=1` gravados por elas não valeram). Para mudar `ajustes.txt` ou o
-registro, use o terminal do app (fora do isolamento) ou o Ajustes do Sistema.
+Note for other sessions: Claude sessions run isolated and what they write to `%APPDATA%` doesn't reach
+the real file (the `explorer=0`/`explorer=1` written by them didn't count). To change `ajustes.txt` or the
+registry, use the app's terminal (outside isolation) or System Settings.

@@ -157,38 +157,69 @@ bool EscolherTamanho(UINT32 nw, UINT32 nh, int& ow, int& oh) {
     return ow > 1 && oh > 1;
 }
 
-bool AbrirLeitor(const std::wstring& path, IMFSourceReader** out, int& ow, int& oh, double& fps) {
+bool AbrirLeitor(const std::wstring& path, IMFSourceReader** out, int& ow, int& oh, double& fps, std::wstring* erro = nullptr) {
     *out = nullptr;
-    if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    auto falha = [&](const std::wstring& motivo) {
+        if (erro) *erro = motivo;
+        return false;
+    };
+    if (path.empty()) return falha(L"caminho do vídeo vazio");
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        wchar_t msg[64];
+        swprintf_s(msg, L"arquivo indisponível (erro %lu)", e);
+        return falha(msg);
+    }
 
     IMFAttributes* attr = nullptr;
-    if (FAILED(MFCreateAttributes(&attr, 2))) return false;
+    HRESULT hr = MFCreateAttributes(&attr, 2);
+    if (FAILED(hr)) {
+        wchar_t msg[96];
+        swprintf_s(msg, L"MFCreateAttributes falhou (0x%08X)", (unsigned)hr);
+        return falha(msg);
+    }
     attr->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
     attr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
     IMFSourceReader* rd = nullptr;
-    HRESULT hr = MFCreateSourceReaderFromURL(path.c_str(), attr, &rd);
+    hr = MFCreateSourceReaderFromURL(path.c_str(), attr, &rd);
     attr->Release();
-    if (FAILED(hr) || !rd) return false;
+    if (FAILED(hr) || !rd) {
+        wchar_t msg[112];
+        swprintf_s(msg, L"MFCreateSourceReaderFromURL falhou (0x%08X)", (unsigned)hr);
+        return falha(msg);
+    }
 
     rd->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
     rd->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
 
     IMFMediaType* nat = nullptr;
     UINT32 nw = 0, nh = 0, num = 0, den = 0;
-    if (SUCCEEDED(rd->GetNativeMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, &nat))) {
+    hr = rd->GetNativeMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, &nat);
+    if (SUCCEEDED(hr) && nat) {
         MFGetAttributeSize(nat, MF_MT_FRAME_SIZE, &nw, &nh);
         MFGetAttributeRatio(nat, MF_MT_FRAME_RATE, &num, &den);
         nat->Release();
+    } else {
+        rd->Release();
+        wchar_t msg[112];
+        swprintf_s(msg, L"GetNativeMediaType falhou (0x%08X)", (unsigned)hr);
+        return falha(msg);
     }
-    if (!nw || !nh) { rd->Release(); return false; }
+    if (!nw || !nh) { rd->Release(); return falha(L"o fluxo de vídeo não informou dimensões válidas"); }
     double taxa = (num && den) ? (double)num / den : 30.0;
 
     int w = (int)nw, h = (int)nh;
-    if (!EscolherTamanho(nw, nh, w, h)) { rd->Release(); return false; }
+    if (!EscolherTamanho(nw, nh, w, h)) { rd->Release(); return falha(L"não foi possível escolher o tamanho de decodificação"); }
     double taxaSaida = std::min(taxa, 30.0);
 
     IMFMediaType* tipo = nullptr;
-    if (FAILED(MFCreateMediaType(&tipo))) { rd->Release(); return false; }
+    hr = MFCreateMediaType(&tipo);
+    if (FAILED(hr)) {
+        rd->Release();
+        wchar_t msg[96];
+        swprintf_s(msg, L"MFCreateMediaType falhou (0x%08X)", (unsigned)hr);
+        return falha(msg);
+    }
     tipo->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     tipo->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
     MFSetAttributeSize(tipo, MF_MT_FRAME_SIZE, (UINT32)w, (UINT32)h);
@@ -196,14 +227,31 @@ bool AbrirLeitor(const std::wstring& path, IMFSourceReader** out, int& ow, int& 
     MFSetAttributeRatio(tipo, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     tipo->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
 
-    hr = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
-    if (FAILED(hr)) {
-        // alguns decodificadores recusam a taxa forçada: tenta a taxa nativa
+    HRESULT hrTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+    HRESULT hrNativo = E_NOTIMPL;
+    HRESULT hrSemTaxa = E_NOTIMPL;
+    if (FAILED(hrTaxa) && (UINT64)nw * nh <= (UINT64)3840 * 2160) {
+        // alguns decodificadores só aceitam RGB32 na resolução nativa
+        hrNativo = MFSetAttributeSize(tipo, MF_MT_FRAME_SIZE, nw, nh);
+        if (SUCCEEDED(hrNativo)) hrNativo = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+        if (FAILED(hrNativo)) {
+            // alguns decodificadores também recusam a taxa solicitada
+            tipo->DeleteItem(MF_MT_FRAME_RATE);
+            hrSemTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+        }
+        if (SUCCEEDED(hrNativo) || SUCCEEDED(hrSemTaxa)) { w = (int)nw; h = (int)nh; }
+    } else if (FAILED(hrTaxa)) {
         tipo->DeleteItem(MF_MT_FRAME_RATE);
-        hr = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
+        hrSemTaxa = rd->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, tipo);
     }
     tipo->Release();
-    if (FAILED(hr)) { rd->Release(); return false; }
+    if (FAILED(hrTaxa) && FAILED(hrNativo) && FAILED(hrSemTaxa)) {
+        rd->Release();
+        wchar_t msg[192];
+        swprintf_s(msg, L"SetCurrentMediaType RGB32 falhou (alvo 0x%08X, resolução nativa 0x%08X, sem taxa 0x%08X)",
+            (unsigned)hrTaxa, (unsigned)hrNativo, (unsigned)hrSemTaxa);
+        return falha(msg);
+    }
 
     IMFMediaType* cur = nullptr;
     if (SUCCEEDED(rd->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cur))) {
@@ -312,8 +360,9 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
             rd = nullptr;
             int nw = 0, nh = 0;
             double nf = 30;
-            if (!AbrirLeitor(arquivo, &rd, nw, nh, nf)) {
-                Log(L"papel animado: não foi possível reabrir %ls para repetir", arquivo.c_str());
+            std::wstring erro;
+            if (!AbrirLeitor(arquivo, &rd, nw, nh, nf, &erro)) {
+                Log(L"papel animado: não foi possível reabrir o vídeo para repetir: %ls", erro.c_str());
                 return false;
             }
             w = nw; h = nh; fps = nf;
@@ -360,12 +409,13 @@ void Trabalhar(Config c) {
         IMFSourceReader* rd = nullptr;
         int w = 0, h = 0;
         double fps = 30;
-        if (AbrirLeitor(c.arquivo, &rd, w, h, fps)) {
+        std::wstring erro;
+        if (AbrirLeitor(c.arquivo, &rd, w, h, fps, &erro)) {
             Log(L"papel animado: %ls (%dx%d, %.1f q/s)", c.arquivo.c_str(), w, h, fps);
             ok = Decodificar(rd, c.arquivo, w, h, fps, c.loop, c.geracao);
             if (rd) rd->Release();
         } else {
-            Log(L"papel animado: não abriu %ls (arquivo ausente ou formato sem decodificador); papel de parede estático", c.arquivo.c_str());
+            Log(L"papel animado: não abriu o vídeo (%ls); papel de parede estático", erro.c_str());
         }
         MFShutdown();
     }
@@ -534,8 +584,91 @@ bool Desenhar(HDC dc, int dw, int dh, const RECT* parte) {
     BITMAPINFO bi{};
     bi.bmiHeader = { sizeof(BITMAPINFOHEADER), q->w, -q->h, 1, 32, BI_RGB };
     SetStretchBltMode(dc, HALFTONE);
-    StretchDIBits(dc, dx, dy, ddx, ddy, sx0, sy0, sx1 - sx0, sy1 - sy0, q->px.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
-    return true;
+    int rows = StretchDIBits(dc, dx, dy, ddx, ddy, sx0, sy0, sx1 - sx0, sy1 - sy0, q->px.data(), &bi, DIB_RGB_COLORS, SRCCOPY);
+    return rows != 0 && rows != GDI_ERROR;
+}
+
+bool Testar(const std::wstring& caminho, std::wstring& resultado) {
+    HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(com)) {
+        wchar_t msg[96];
+        swprintf_s(msg, L"CoInitializeEx failed (0x%08X)", (unsigned)com);
+        resultado = msg;
+        return false;
+    }
+    HRESULT mf = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(mf)) {
+        CoUninitialize();
+        wchar_t msg[96];
+        swprintf_s(msg, L"Media Foundation startup failed (0x%08X)", (unsigned)mf);
+        resultado = msg;
+        return false;
+    }
+
+    IMFSourceReader* rd = nullptr;
+    int w = 0, h = 0;
+    double fps = 30;
+    bool ok = false;
+    std::wstring erro;
+    if (!AbrirLeitor(caminho, &rd, w, h, fps, &erro)) {
+        resultado = erro;
+    } else {
+        IMFSample* sample = nullptr;
+        HRESULT hr = S_OK;
+        DWORD flags = 0;
+        for (int i = 0; i < 128 && !sample; i++) {
+            hr = rd->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr, &sample);
+            if (FAILED(hr) || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM))) break;
+        }
+        if (FAILED(hr)) {
+            wchar_t msg[96];
+            swprintf_s(msg, L"ReadSample failed (0x%08X)", (unsigned)hr);
+            resultado = msg;
+        } else if (!sample) {
+            resultado = L"decoder did not produce a video frame";
+        } else if (!CopiarQuadro(sample, w, h, g_geracao.load())) {
+            resultado = L"decoded frame could not be published";
+        } else {
+            const int dw = 320, dh = 180;
+            BITMAPINFO bi{};
+            bi.bmiHeader = { sizeof(BITMAPINFOHEADER), dw, -dh, 1, 32, BI_RGB };
+            HDC screen = GetDC(nullptr);
+            void* pixels = nullptr;
+            HBITMAP bitmap = screen ? CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &pixels, nullptr, 0) : nullptr;
+            HDC dc = bitmap ? CreateCompatibleDC(screen) : nullptr;
+            if (!dc || !pixels) {
+                resultado = L"could not create the off-screen render target";
+            } else {
+                HGDIOBJ old = SelectObject(dc, bitmap);
+                if (!old || old == HGDI_ERROR) {
+                    resultado = L"could not select the off-screen bitmap";
+                } else {
+                    auto* out = static_cast<DWORD*>(pixels);
+                    std::fill(out, out + (size_t)dw * dh, 0x00FF00FF);
+                    bool rendered = Desenhar(dc, dw, dh, nullptr);
+                    GdiFlush();
+                    bool changed = std::any_of(out, out + (size_t)dw * dh, [](DWORD px) { return px != 0x00FF00FF; });
+                    ok = rendered && changed;
+                    resultado = ok ? L"OK: Media Foundation decoded and rendered an RGB32 frame" :
+                        L"decoded frame was not rendered to the off-screen target";
+                    SelectObject(dc, old);
+                }
+            }
+            if (dc) DeleteDC(dc);
+            if (bitmap) DeleteObject(bitmap);
+            if (screen) ReleaseDC(nullptr, screen);
+        }
+        if (sample) sample->Release();
+        rd->Release();
+        if (ok) {
+            wchar_t msg[80];
+            swprintf_s(msg, L" (%dx%d, %.1f fps)", w, h, fps);
+            resultado += msg;
+        }
+    }
+    MFShutdown();
+    CoUninitialize();
+    return ok;
 }
 
 namespace {

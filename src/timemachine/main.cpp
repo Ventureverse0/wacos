@@ -4,6 +4,7 @@
 // Windows (a "viagem no tempo" das versões); Opções: de quanto em quanto tempo e por quanto tempo guardar.
 // Nada é guardado pelo app: tudo é a configuração do Histórico de Arquivos (fhsvc).
 #include "../comum/app2d.h"
+#include "../comum/interruptor.h"
 #include <FhCfg.h>
 #include <FhSvcCtl.h>
 #include <FhStatus.h>
@@ -109,11 +110,10 @@ void Paint() {
         EndPaint();
         return;
     }
-    // interruptor "Fazer backup automaticamente"
+    // interruptor "Fazer backup automaticamente" (Liquid Glass: trilho escuro, brilho laranja, rótulo ON)
     bool on = g_status == FH_STATUS_ENABLED;
     D2D1_RECT_F sw = D2D1::RectF(W - 50, 80, W, 108);
-    Fill(sw, on ? Rgb(48, 209, 88) : (dark ? Rgb(72, 72, 74) : Rgb(209, 209, 214)), 14);
-    Circle({ on ? sw.right - 14 : sw.left + 14, (sw.top + sw.bottom) / 2 }, 12, Rgb(255, 255, 255), true);
+    interruptor::Desenha(rt, sw, on, 1, dark, true);
     g_hits.push_back({ H_TOGGLE, sw });
     Text(Tr(L"Fazer backup automaticamente"), g_tfRow, D2D1::RectF(X, 80, W - 60, 108), text);
     float y = 126;

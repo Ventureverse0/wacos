@@ -1,54 +1,51 @@
-# Pendências (anotado em 2026-11-11)
+# Pending (noted 2026-11-11)
 
-Da lista de ideias ("o que mais dá pra fazer"). Feitos: 1 (menu do botão verde), 2 (Pilhas no Dock), 3 (Exposé do app: Ctrl+Win+↓), 5 (Win+Q/H/W), 6 (painel Apps do Tahoe: tremer, arrastar, ×, Trazer de Volta) e, fora da lista, Cantos Ativos e o botão direito/"Mostrar Mais" no Spotlight e Launchpad.
+From the ideas list ("what else can be done"). Done: 1 (green button menu), 2 (Dock Stacks), 3 (App Exposé: Ctrl+Win+↓), 5 (Win+Q/H/W), 6 (Tahoe Apps panel: shake, drag, ×, Bring Back) and, off the list, Hot Corners and right-click/"Show More" in Spotlight and Launchpad.
 
-## Coisas do Mac que ainda faltam
-4. ~~Pilhas na mesa~~ feito em 2026-11-13 (botão direito na mesa > Usar Pilhas).
-- Feitos em 2026-11-13: Quick Look com espaço (mesa, Downloads, Ctrl+Y no Spotlight), Organizador Visual (Stage Manager), app Pré-Visualização. A conferir na tela: Quick Look, faixa do Organizador, abrir/fechar pilha.
-- Feitos em 2026-11-13 (tarde): Lembretes, Calendário, TextEdit, cor/símbolo nas pastas, Organizador no Tahoe, estilo de ícones no Launchpad/Spotlight, Ctrl+1..4 no Spotlight, menus do Spotify/VS Code, avisos de lembretes/eventos. A conferir com clique: criar lembrete/evento, Personalizar Pasta, Ctrl+1..4.
+## Mac Things Still Missing
+4. ~~Desktop Stacks~~ done 2026-11-13 (right-click desktop > Use Stacks).
+- Done 2026-11-13: Quick Look with Space (desktop, Downloads, Ctrl+Y in Spotlight), Stage Manager, Preview app. To verify on screen: Quick Look, Organizer bar, open/close stack.
+- Done 2026-11-13 (afternoon): Reminders, Calendar, TextEdit, folder color/symbol, Organizer in Tahoe, icon style in Launchpad/Spotlight, Ctrl+1..4 in Spotlight, Spotify/VS Code menus, reminder/event notifications. To verify with click: create reminder/event, Customize Folder, Ctrl+1..4.
 
-## Acabamento
-7. **Spotlight**: medir se os quadros lentos ao digitar sumiram (precisa de umas buscas digitadas).
-8. ~~Animação de abrir nos apps de 32 bits~~ feito em 2026-11-13 (falta conferir na tela).
+## Polish
+7. **Spotlight**: measure if slow frames while typing are gone (needs typed searches).
+8. ~~Open animation on 32-bit apps~~ done 2026-11-13 (needs screen verification).
 
-## Memória como no Mac (2026-11-14)
-- Feito: pressão de memória, Soneca de Apps (App Nap), memória descartável, Forçar Encerrar (Ctrl+Alt+Esc) e coluna App Nap no Monitor (detalhes no registro-mudancas).
-- A conferir: a limpeza na pressão alta e a janela automática na pressão crítica só acontecem com a memória quase no fim (não testado de verdade); Ctrl+Alt+Esc e o menu da Apple abrindo o Forçar Encerrar; a coluna App Nap.
+## Memory Like Mac (2026-11-14)
+- Done: memory pressure, App Nap, purgeable memory, Force Quit (Ctrl+Alt+Esc) and App Nap column in Monitor (details in registro-mudancas).
+- To verify: cleanup at high pressure and automatic window at critical pressure only happen with memory nearly full (not really tested); Ctrl+Alt+Esc and Apple menu opening Force Quit; App Nap column.
 
-## Manutenção
-9. **Instalador**: gerar o zip de novo (o atual é de 2026-11-10 16:50).
-10. ~~Limpar %LOCALAPPDATA%\SequoiaBinariosAntigos~~ feito em 2026-11-13 com autorização (656 apagados, 653 MB; 2 em uso ficaram). Zip refeito às 22:47.
+## Maintenance
+9. **Installer**: regenerate zip (current is 2026-11-10 16:50).
+10. ~~Clean %LOCALAPPDATA%\SequoiaBinariosAntigos~~ done 2026-11-13 with permission (656 deleted, 653 MB; 2 in use remained). Zip regenerated at 22:47.
 
-## Outros em aberto
-- Ícones: .md e tipos sem programa com a folha do Mac na mesa e nas pilhas (2026-11-13); no Explorador continuam com o ícone genérico do Windows; .txt, imagens, músicas e vídeos ficam com o ícone do app da Store (só mudaria trocando o app padrão).
-- Ícones: o desfazer da segunda parte (tools\icones-sistema-extra.ps1 -Desfazer) ainda não foi testado.
-- Idiomas: conferir cada app em inglês na tela.
-- Janela de copiar/excluir no estilo do Mac: feita em outra sessão (resumo em notas/progresso-copia.md); falta conferir na tela.
-- ~~Downloads no Dock: opção "Exibir como Pasta / Pilha"~~ já existia (pilhas.cpp).
-- 2026-11-13: conferido no código que já existem a galeria do "Editar Controles", o relógio de vidro do bloqueio, os modos do Spotlight (Ctrl+1..4), a cor/símbolo das pastas e o estilo de ícones no Launchpad/Spotlight; a lista do 9to5Mac abaixo está em dia só no que segue em aberto.
-- 2026-11-13: "Tema" do Ajustes ficava cinza com "Reduzir transparência" ligado; agora fica sempre livre.
+## Other Open Items
+- Icons: .md and types without program with Mac sheet on desktop and in stacks (2026-11-13); in Explorer they still have Windows generic icon; .txt, images, music and videos stay with Store app icon (would only change by swapping default app).
+- Icons: undo of second part (tools\icones-sistema-extra.ps1 -Desfazer) not yet tested.
+- Languages: verify each app in English on screen.
+- Mac-style copy/delete window: done in another session (summary in notas/progresso-copia.md); needs screen verification.
+- ~~Downloads in Dock: "Display as Folder / Stack" option~~ already existed (pilhas.cpp).
+- 2026-11-13: verified in code that "Edit Controls" gallery, lock screen glass clock, Spotlight modes (Ctrl+1..4), folder color/symbol and icon style in Launchpad/Spotlight already exist; 9to5Mac list below is current only for what remains open.
+- 2026-11-13: Settings "Theme" was grayed out with "Reduce transparency" on; now always free.
 
-## Refinamento pelo vídeo do 9to5Mac (macOS 26 Tahoe, walkthrough completo) — 2026-11-11
-Feito: estilo de ícones e widgets (Padrão/Escuro/Transparente/Tingido) no Dock; cápsula de vidro no ícone da barra
-do painel aberto (Central, Spotlight, relógio, menus); travamento ao digitar no Spotlight (vidro real).
-Ainda diferente do vídeo:
-- Central de Controle: "Editar Controles" com a galeria de controles (adicionar/remover/arrastar módulos).
-- Tela de bloqueio: relógio enorme de vidro (números translúcidos que mostram o papel de parede), data pequena em cima.
-- Cor das pastas (Automática + cores) e pastas com emoji/símbolo (Finder e mesa).
-- Spotlight num modo (Área de Transferência etc.): nome do modo + atalho "⌘4" na cápsula, círculo do modo destacado; filtros como fichas no campo (Arquivos).
-- Estilo dos ícones também no Launchpad/Apps, Spotlight e widgets (hoje só o Dock).
-- ~~Tingir janelas com o papel de parede e cantos maiores~~ feitos (barra lateral dos apps novos; cantos de 16 pt no Tahoe).
-- Live Activities do iPhone na barra de menus (não se aplica no Windows).
-## Rebranding Tahoe (guia macOS 26) — 2026-11-15
-Guia: `Documents\macOS26-Theme-Reference\...\LIQUID_GLASS_MACOS26.md` (medidas do macOS 26 real). O que foi aplicado
-está no `registro-mudancas.txt` (2026-11-15 22:20). Conferido no código que já batiam com o guia: barra de menus
-transparente com o nome do app em negrito, menus abrindo sem animação e sumindo em fade de 160 ms, ícones ao lado
-dos itens de menu, cantos de 16 (só título) e 26 (com barra de ferramentas), cores do semáforo, coluna de 344 da
-Central de Notificações, banner de 5 s, cor de destaque azul `#007AFF`, texto de 13 pt, Reduzir Transparência
-deixando o vidro quase opaco, estilos de ícone do Dock (Padrão/Escuro/Transparente/Tingido), ⌘-Tab sem animação.
+## Refinement from 9to5Mac Video (macOS 26 Tahoe, Full Walkthrough) — 2026-11-11
+Done: icon and widget styles (Default/Dark/Clear/Tinted) in Dock; glass capsule on icon of open panel (Control Center, Spotlight, clock, menus); Spotlight typing freeze (real glass).
+Still different from video:
+- Control Center: "Edit Controls" with control gallery (add/remove/drag modules).
+- Lock screen: huge glass clock (translucent numerals showing wallpaper), small date on top.
+- Folder colors (Automatic + colors) and folders with emoji/symbol (Finder and desktop).
+- Spotlight in a mode (Clipboard etc.): mode name + "⌘4" shortcut in capsule, highlighted mode circle; filters as chips in field (Files).
+- Icon styles also in Launchpad/Apps, Spotlight and widgets (today only Dock).
+- ~~Tint windows with wallpaper and larger corners~~ done (new-app sidebar; 16pt corners in Tahoe).
+- iPhone Live Activities in menu bar (doesn't apply on Windows).
 
-Itens que tinham ficado de fora: todos implementados na segunda leva (registro-mudancas.txt, 2026-11-15 22:55).
-Diferenças conscientes: nenhuma (alerta centralizado, vibrancy na barra e a mola da luz feitos em 2026-11-15 23:08).
-A conferir com o mouse (não simulei clique): módulos expandidos da Central, menu do botão verde, hover dos vidros,
-apertar (escala 1,06), gota do segmentado do Monitor, Reduzir Movimento, Apps com 7 colunas, barra do Finder, alerta centralizado, sacudir o ponteiro,
-Spotlight: arrastar um resultado para fora (copia) e "Mostrar no Finder" no botão direito (2026-11-16).
+## Tahoe Rebranding (macOS 26 Guide) — 2026-11-15
+Guide: `Documents\macOS26-Theme-Reference\...\LIQUID_GLASS_MACOS26.md` (real macOS 26 measurements). What was applied
+is in `registro-mudancas.txt` (2026-11-15 22:20). Verified in code that already matched guide: transparent menu bar
+with bold app name, menus opening without animation and fading out in 160ms, icons next to menu items, 16pt corners (title only) and 26pt (with toolbar), traffic light colors, 344px Notification Center column, 5s banner, blue accent `#007AFF`, 13pt text, Reduce Transparency making glass nearly opaque, Dock icon styles (Default/Dark/Clear/Tinted), ⌘-Tab without animation.
+
+Items left out: all implemented in second pass (registro-mudancas.txt, 2026-11-15 22:55).
+Conscious differences: none (centered alert, bar vibrancy and light spring done 2026-11-15 23:08).
+To verify with mouse (didn't simulate click): expanded Control Center modules, green button menu, glass hover,
+press (1.06 scale), Monitor segmented "drop", Reduce Motion, Apps at 7 columns, Finder bar, centered alert, shake pointer,
+Spotlight: drag result out (copies) and "Show in Finder" on right-click (2026-11-16).
