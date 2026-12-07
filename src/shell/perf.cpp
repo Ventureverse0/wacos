@@ -435,7 +435,7 @@ void LogSystem(uint64_t intervalTicks, uint64_t procKernel, uint64_t procUser, b
                const wchar_t* adapter, HANDLE uiThread) {
     const uint64_t now = perf::Qpc();
     const double interval = (double)intervalTicks / Frequency();
-    const double processors = (double)(std::max)(1u, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+    const double processors = (double)(std::max)((DWORD)1, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
     const uint64_t procDelta = procOk && procKernel + procUser >= g_previousProcKernel + g_previousProcUser
         ? (procKernel + procUser) - (g_previousProcKernel + g_previousProcUser) : 0;
     const uint64_t uiDelta = uiOk && uiKernel + uiUser >= g_previousUiKernel + g_previousUiUser

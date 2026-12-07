@@ -1,7 +1,7 @@
 ﻿// Ajustes do Sistema: janela, barra lateral, barra de ferramentas, grupos e controles no visual do
-// macOS Sequoia. Measurements come from Sequoia Adjustments screenshots (715 pt wide window).
+// macOS Sequoia. As medidas vêm de capturas do Ajustes do Sequoia (janela de 715 pt de largura).
 #include "ajustes.h"
-#include "../comum/fonte_cjk.h" // the reservation for Korean, Japanese and Chinese
+#include "../comum/fonte_cjk.h" // a reserva para coreano, japonês e chinês
 #include "../menu/context_menu.h"
 #include "../comum/simbolos.h"
 #include "../comum/vidro.h"
@@ -17,12 +17,12 @@
 #include <condition_variable>
 #include <mutex>
 #include <cstdarg>
-#include "../comum/ampliacao.h"  // green button with shell zoom animation
+#include "../comum/ampliacao.h"  // botão verde com a animação do ampliar do Shell
 #include "../comum/semaforo.h"
 #include "../comum/ajustes_arquivo.h"
-#include "../comum/leopard.h"  // Mac OS X Leopard theme: edge-to-edge metal bar
+#include "../comum/leopard.h"  // tema Mac OS X Leopard: barra metálica de ponta a ponta
 
-// Releases the SetForegroundWindow (the last entry was ours). Alt with a non-function key (vkE8) in the middle: Alt alone,
+// Libera o SetForegroundWindow (a última entrada foi nossa). Alt com uma tecla sem função (vkE8) no meio: Alt sozinho,
 // ao soltar, ligava a barra de menus do app da frente (Firefox, issue #8).
 static void LiberaFrente() {
     keybd_event(VK_MENU, 0, 0, 0); keybd_event(0xE8, 0, 0, 0); keybd_event(0xE8, 0, KEYEVENTF_KEYUP, 0); keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
@@ -34,29 +34,29 @@ void AskText(const std::wstring& title, const std::wstring& message, const std::
 
 namespace {
 
-// ----Measurements (pt), taken from reference
-// SIDE_W, SIDE_ROW and ROW_H change with the theme (ApplyWindowTheme). Tahoe: macOS26-Theme-Reference guide, section 43
-// (macOS 26 System Settings measured with Accessibility): 801 × 625 window, 239 sidebar with 8
-// indentation, lines of 32, content with margin of 20 (groups of 514) and lines of 42 within groups
+// ---- Medidas (pt), tiradas da referência
+// SIDE_W, SIDE_ROW e ROW_H mudam com o tema (ApplyWindowTheme). Tahoe: guia macOS26-Theme-Reference, seção 43
+// (Ajustes do Sistema do macOS 26 medido com Acessibilidade): janela 801 × 625, barra lateral de 239 com 8 de
+// recuo, linhas de 32, conteúdo com 20 de margem (grupos de 514) e linhas de 42 dentro dos grupos
 float SIDE_W = 215;
 float TOOL_H = 52;  // Leopard: 56 (a barra "unified" do 10.5, ApplyWindowTheme)
 float SIDE_ROW = 28;
 const float SIDE_GAP = 12;
-// SEARCH_Y and ACCOUNT_Y change in the Golden Gate (ApplyWindowTheme): search with the center at 75 and the count 6 below (capture)
+// SEARCH_Y e ACCOUNT_Y mudam no Golden Gate (ApplyWindowTheme): busca com o centro a 75 e a conta 6 mais abaixo (captura)
 float SEARCH_Y = 52, ACCOUNT_Y = 90;
 const float SEARCH_H = 28, ACCOUNT_H = 50;
 const float PAD = 20, GROUP_R = 8, GROUP_GAP = 11;
 float ROW_H = 38;
 const UINT WM_APP_REBUILD = WM_APP + 1, WM_APP_BITMAP = WM_APP + 2, WM_APP_NA_INTERFACE = WM_APP + 3;
-const UINT_PTR T_REFRESH = 1, T_ANIM = 2, T_CARET = 3, T_FRENTE = 4, T_BARRA = 5;  // T_FRONT: comes forward after appearing
-// Mac scroll indicator (issue #29: "scroll bar doesn't always appear"; there was none): appears when scrolling
-// and add 0.9 s after the last roll
+const UINT_PTR T_REFRESH = 1, T_ANIM = 2, T_CARET = 3, T_FRENTE = 4, T_BARRA = 5;  // T_FRENTE: vem para a frente depois de aparecer
+// Indicador de rolagem do Mac (issue #29: "a barra de rolagem nem sempre aparece"; não havia nenhuma): aparece ao rolar
+// e some 0,9 s depois da última rolagem
 DWORD g_barraAte = 0;
 float MaxScroll();
-// issue #61 (without the mouse wheel there was no way to scroll): like on Mac, the indicator also appears with the pointer on the edge
-// right of the content, it becomes wider and can be dragged; clicking on the rail skips a screen. PgUp/PgDn/Home/End/Space scroll.
+// issue #61 (sem roda do mouse não havia como rolar): como no Mac, o indicador também aparece com o ponteiro na borda
+// direita do conteúdo, fica mais largo e dá para arrastar; clicar no trilho pula uma tela. PgUp/PgDn/Home/End/Espaço rolam.
 bool g_barraHover = false;
-float g_barraPega = -1;  // dragging: distance from click to top of indicator (DIP); < 0 no drag
+float g_barraPega = -1;  // arrastando: distância do clique ao topo do indicador (DIP); < 0 sem arrasto
 void BarraGeo(float maxS, float& top, float& h, float& by, float& bh);
 void LigaRelogio(HWND h);
 
@@ -65,16 +65,16 @@ HINSTANCE g_inst;
 FILE* g_log;
 float g_dpi = 96, g_scale = 1;
 bool g_dark, g_winActive = true, g_hoverLights;
-bool g_tahoe;  // macOS Tahoe theme (liquid_glass=1): large corner window, floating sidebar, capsules
+bool g_tahoe;  // tema macOS Tahoe (liquid_glass=1): janela de cantos grandes, barra lateral flutuante, cápsulas
 // macOS 27 Golden Gate (golden_gate=1 junto com o Tahoe), medido nas capturas do 512 Pixels (Ajustes do Sistema, 2x):
-// 231 pt sidebar that goes to the edge (full color 236,235,236; no floating panel), 32 pt lines with
-// selection in pure highlight color, 10 pt indentation and radius 8; white content with boxes (247) ~20 pt from the edges
+// barra lateral de 231 pt que vai até a borda (cor cheia 236,235,236; sem painel flutuante), linhas de 32 pt com a
+// seleção na cor de destaque pura, 10 pt de recuo e raio 8; conteúdo branco com caixas (247) a ~20 pt das bordas
 bool Golden() { return g_tahoe && tahoe::Golden(); }
-bool g_leoAll = true;  // Leopard: "Show All" (the panel grid); an open panel puts false
-// Mac OS X Leopard (leopard=1 without Liquid Glass): Aqua controls from 10.5 (blue gel check boxes and pop-ups
-// pill buttons), the gray 232 background of the windows, and the blue gradient selection in the sidebar
+bool g_leoAll = true;  // Leopard: "Mostrar Todos" (a grade de painéis); um painel aberto põe false
+// Mac OS X Leopard (leopard=1 sem o Liquid Glass): os controles Aqua do 10.5 (caixas de seleção e pop-ups de gel azul,
+// botões em pílula), o fundo cinza 232 das janelas e a seleção azul em degradê na barra lateral
 bool Leo() { return !g_tahoe && tahoe::Leopard(); }
-// vertical gradient with corners (rad) — used by Aqua controls
+// degradê vertical com cantos (rad) — usado pelos controles Aqua
 void LeoFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, std::initializer_list<D2D1_GRADIENT_STOP> st) {
     ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
     if (SUCCEEDED(dc->CreateGradientStopCollection(st.begin(), (UINT32)st.size(), &gs)) &&
@@ -83,20 +83,20 @@ void LeoFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, std::initializer_
     if (lb) lb->Release();
     if (gs) gs->Release();
 }
-// Aqua gel: clear at the top, the break of shine in the middle and the light at the bottom (blue) or pearly white (common pill)
+// gel do Aqua: claro em cima, a quebra do brilho no meio e a luz de baixo (azul) ou o branco perolado (pílula comum)
 void LeoGel(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, bool blue) {
     if (blue) LeoFill(dc, r, rad, { { 0, D2D1::ColorF(0.66f, 0.80f, 0.98f, 1) }, { 0.5f, D2D1::ColorF(0.38f, 0.60f, 0.93f, 1) },
                                     { 0.5f, D2D1::ColorF(0.24f, 0.47f, 0.87f, 1) }, { 1, D2D1::ColorF(0.58f, 0.82f, 1.0f, 1) } });
     else LeoFill(dc, r, rad, { { 0, D2D1::ColorF(1, 1, 1, 1) }, { 0.5f, D2D1::ColorF(0.95f, 0.95f, 0.95f, 1) },
                                { 0.5f, D2D1::ColorF(0.88f, 0.88f, 0.88f, 1) }, { 1, D2D1::ColorF(0.98f, 0.98f, 0.98f, 1) } });
 }
-float GroupR() { return g_tahoe ? 11.f : GROUP_R; }  // rounder boxes on Tahoe (guide: group_radius 11)
-// Tahoe: "transparent" icon style (Appearance > Icon Style): symbols in the color of the text, without the
-// colored square; in the sidebar, just the symbol (as in the macOS 26 Settings screenshots)
+float GroupR() { return g_tahoe ? 11.f : GROUP_R; }  // caixas mais redondas no Tahoe (guia: group_radius 11)
+// Tahoe: estilo de ícones "transparente" (Aparência > Estilo de ícones): símbolos na cor do texto, sem o
+// quadradinho colorido; na barra lateral, só o símbolo (como nas capturas do Ajustes do macOS 26)
 bool ClearIcons() { return g_tahoe && aj::Setting(L"estilo_icones", L"padrao") == L"transparente"; }
 bool g_tileBare;  // desenhando a barra lateral: no estilo transparente, sem fundo nenhum
 float PanelR() { return std::max(10.f, tahoe::Radius(g_hwnd) - 7); }
-D2D1_RECT_F PanelRect(float H) { return D2D1::RectF(7, 7, SIDE_W - 1, std::floor(H - 7)); }  // borders on pixel grid
+D2D1_RECT_F PanelRect(float H) { return D2D1::RectF(7, 7, SIDE_W - 1, std::floor(H - 7)); }  // bordas no grid de pixels
 void SetGlassTint() {
     if (!g_tahoe || Golden()) return;
     tahoe::SetTint(g_hwnd, g_dark ? D2D1::ColorF(0.05f, 0.07f, 0.055f, 0.14f)
@@ -107,10 +107,10 @@ IDWriteTextFormat *g_tfSmallBoldCenter, *g_tfBody, *g_tfSmall, *g_tfBold, *g_tfT
     *g_tfName, *g_tfTileText;
 ID2D1StrokeStyle* g_round;
 
-// ----Navigation
+// ---- Navegação
 struct Entry {
     int side = 0;
-    std::vector<std::pair<std::wstring, aj::Builder>> stack;  // open subpages of the sidebar page
+    std::vector<std::pair<std::wstring, aj::Builder>> stack;  // subpáginas abertas a partir da página da barra lateral
 };
 std::vector<Entry> g_hist;
 int g_histAt = -1;
@@ -118,12 +118,12 @@ aj::Page g_page;
 float g_scroll = 0, g_scrollTarget = 0, g_contentH = 0;
 float g_sideScroll = 0, g_sideH = 0;
 
-// ----Search
+// ---- Busca
 TextField g_search;
 bool g_searchFocus = false;
 DWORD g_caretAt = 0;
 
-// ----Leaf (request for Wi-Fi password and similar)
+// ---- Folha (pedido de senha do Wi-Fi e parecidos)
 struct Sheet {
     bool open = false;
     std::wstring title, message, okLabel;
@@ -132,20 +132,20 @@ struct Sheet {
     std::function<void(const std::wstring&)> ok;
 } g_sheet;
 
-// ----Interaction
+// ---- Interação
 enum HitKind { H_NONE, H_LIGHT, H_BACK, H_FWD, H_SEARCH, H_SIDE, H_ACCOUNT, H_ROW, H_TOGGLE, H_POPUP, H_SLIDER, H_LINK, H_BUTTON, H_CUSTOM,
                H_SHEET_OK, H_SHEET_CANCEL, H_SHEET_FIELD };
 struct Hit {
     HitKind kind;
     D2D1_RECT_F r;
-    int a = -1, b = -1;  // side: index; line: group, line
+    int a = -1, b = -1;  // lado: índice; linha: grupo, linha
 };
 std::vector<Hit> g_hits;
 int g_hoverSide = -1;
-struct { int g = -1, r = -1; D2D1_RECT_F track{}; } g_drag;  // slider being dragged
-std::map<std::wstring, std::pair<DWORD, bool>> g_toggleAnim;  // key -> (start, new state)
+struct { int g = -1, r = -1; D2D1_RECT_F track{}; } g_drag;  // slider sendo arrastado
+std::map<std::wstring, std::pair<DWORD, bool>> g_toggleAnim;  // chave -> (início, novo estado)
 
-std::vector<int> g_sideVisible;  // SidebarItems() indexes shown (with search)
+std::vector<int> g_sideVisible;  // índices de SidebarItems() mostrados (com a busca)
 
 // ---- Imagens (miniaturas de fundo de tela, foto da conta)
 std::mutex g_bmpMx;
@@ -158,21 +158,21 @@ std::map<std::wstring, std::wstring> g_settings;
 
 void Invalidate() { if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE); }
 double Qpf() { static LARGE_INTEGER f{}; if (!f.QuadPart) QueryPerformanceFrequency(&f); return (double)f.QuadPart; }
-// scroll measurement (log "scroll: ..."): frames, time and how much it costs to draw a frame
+// medida da rolagem (log "rolagem: ..."): quadros, tempo e quanto custa desenhar um quadro
 struct Rolagem { bool on = false; int n = 0; double soma = 0, pior = 0, parte[6]{}; LARGE_INTEGER ini{}, ult{}; } g_rol;
-// frame parts (scroll diagnostics, issue #29): 0 content, 1 blurred scene, 2 sidebar and rest, 3 EndDraw, 4 Present
+// partes do quadro (diagnóstico da rolagem, issue #29): 0 conteúdo, 1 cena desfocada, 2 barra lateral e resto, 3 EndDraw, 4 Present
 static LARGE_INTEGER g_marca;
 static void Marca(int k) { LARGE_INTEGER t; QueryPerformanceCounter(&t); if (g_rol.on && k >= 0) g_rol.parte[k] += (t.QuadPart - g_marca.QuadPart) * 1000.0 / Qpf(); g_marca = t; }
 D2D1_POINT_2F ToDip(int x, int y) { return { x / g_scale, y / g_scale }; }
-// The scrolling drawn on the entire pixel of the screen. With the step of each frame of the monitor (build-30), the displacement fell
-// in different pixel fractions each frame and the text and Appearance thumbnails flickered (issue #8, 11/22/2026).
+// A rolagem desenhada em pixel inteiro da tela. Com o passo a cada quadro do monitor (build-30), o deslocamento caía
+// em frações de pixel diferentes a cada quadro e o texto e as miniaturas da Aparência tremiam (issue #8, 22/11/2026).
 float RoloPx() { return std::round(g_scroll * g_scale) / g_scale; }
 bool In(const D2D1_RECT_F& r, D2D1_POINT_2F p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
 D2D1_SIZE_F ClientDip() { RECT rc; GetClientRect(g_hwnd, &rc); return { rc.right / g_scale, rc.bottom / g_scale }; }
 D2D1_COLOR_F Rgb(UINT32 c, float a = 1) { return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a); }
 
 bool ReadDark() {
-    if (tahoe::Leopard()) return false;  // Leopard: always bright (10.5 didn't have dark mode)
+    if (tahoe::Leopard()) return false;  // Leopard: sempre claro (o 10.5 não tinha modo escuro)
     std::wstring t = aj::Setting(L"tema", L"auto");
     if (t == L"claro") return false;
     if (t == L"escuro") return true;
@@ -182,14 +182,14 @@ bool ReadDark() {
 }
 
 void LoadSettings() {
-    // lines of any size: with fgetws(512) Launchpad's apps_order was cut and the next save saved
-    // the cut list. Unable to open (file changed at that moment), what was already read: reset here
-    // it made SetSetting rewrite the file only with the new key.
+    // linhas de qualquer tamanho: com fgetws(512) a apps_ordem do Launchpad era cortada e a próxima gravação salvava
+    // a lista cortada. Sem conseguir abrir (arquivo trocado naquele instante), fica o que já estava lido: zerar aqui
+    // fazia o SetSetting regravar o arquivo só com a chave nova.
     std::map<std::wstring, std::wstring> novo;
     if (ajarq::Ler(g_settingsPath, novo)) g_settings.swap(novo);
 }
 
-}  // Namespace
+}  // namespace
 
 void Log(const wchar_t* fmt, ...) {
     if (!g_log) return;
@@ -199,16 +199,16 @@ void Log(const wchar_t* fmt, ...) {
     fputwc(L'\n', g_log); fflush(g_log);
 }
 
-// ================= API for pages
+// ================= API para as páginas
 std::wstring aj::Setting(const wchar_t* key, const wchar_t* def) {
     auto it = g_settings.find(key);
     return it != g_settings.end() ? it->second : def;
 }
 
-// Dragging a slider: the value changes with each mouse movement, and each write causes the Shell to redo the entire glass
-// (backdrop::Reload) — transparency slider "stuck" (11/20/2026). During trawling, the value is valid instantly here
-// (the button and the preview go together), but the file and the Shell receive at most every 120 ms; the last one always arrives
-// (timer and when releasing the button).
+// Arrastando um slider: o valor muda a cada movimento do mouse, e cada gravação faz o Shell refazer o vidro inteiro
+// (backdrop::Reload) — o slider de transparência "travava" (20/11/2026). Durante o arrasto o valor vale na hora aqui
+// (o botão e a prévia andam junto), mas o arquivo e o Shell recebem no máximo a cada 120 ms; o último sempre chega
+// (timer e ao soltar o botão).
 bool g_sliding = false;
 DWORD g_lastSend = 0;
 std::wstring g_pendKey;
@@ -225,24 +225,24 @@ void FlushSlide() {
 void aj::SetSetting(const wchar_t* key, const std::wstring& v) {
     if (g_sliding && GetTickCount() - g_lastSend < 120) {
         g_settings[key] = v;
-        if (!g_pendKey.empty() && g_pendKey != key) FlushSlide();  // another pending adjustment: go first
+        if (!g_pendKey.empty() && g_pendKey != key) FlushSlide();  // outro ajuste pendente: vai antes
         g_pendKey = key;
         if (g_hwnd) SetTimer(g_hwnd, T_SLIDE, 130, nullptr);
         return;
     }
     g_lastSend = GetTickCount();
     if (g_pendKey == key) { g_pendKey.clear(); if (g_hwnd) KillTimer(g_hwnd, T_SLIDE); }
-    LoadSettings();  // shell also writes here: part of current file
+    LoadSettings();  // o Shell também grava aqui: parte do arquivo atual
     g_settings[key] = v;
-    ajarq::Gravar(g_settingsPath, g_settings);  // atomic: Shell never reads the half-finished file
+    ajarq::Gravar(g_settingsPath, g_settings);  // atômico: o Shell nunca lê o arquivo pela metade
     // avisa o Shell (Dock, barra de menus) para reler os ajustes
     static UINT msg = RegisterWindowMessageW(L"ShellAjustesMudaram");
     HWND sh = FindWindowExW(HWND_MESSAGE, nullptr, L"ShellMensagens", nullptr);
     if (!sh) sh = FindWindowW(L"ShellMensagens", nullptr);
     if (!sh) sh = FindWindowW(nullptr, L"ShellMensagens");
     if (sh) {
-        // the change goes with it: the Shell writes it to its adjustments.txt (this app can be in a container
-        // which diverts the %APPDATA% to another copy) and reloads; no response, just the old warning
+        // a mudança vai junto: o Shell grava no ajustes.txt dele (este app pode estar num contêiner
+        // que desvia o %APPDATA% para outra cópia) e recarrega; sem resposta, só o aviso antigo
         std::wstring kv = std::wstring(key) + L"=" + v;
         COPYDATASTRUCT cd{ 0x534A5354, (DWORD)((kv.size() + 1) * sizeof(wchar_t)), (void*)kv.c_str() };
         DWORD_PTR r = 0;
@@ -265,7 +265,7 @@ D2D1_COLOR_F aj::Accent() {
     std::wstring d = Setting(L"destaque", L"azul");
     static const std::pair<const wchar_t*, UINT32> cols[] = {
         { L"azul", 0x007AFF }, { L"roxo", 0x953D96 }, { L"rosa", 0xF74F9E }, { L"vermelho", 0xE0383E },
-        { L"laranja", 0xF7821B }, { L"amarelo", 0xFCB827 }, { L"verde", 0x62BA46 }, { L"grafite", 0x8C8C8C }, { L"lavanda", 0x98A8D9 } };  // lavender: the 10th color of macOS 27
+        { L"laranja", 0xF7821B }, { L"amarelo", 0xFCB827 }, { L"verde", 0x62BA46 }, { L"grafite", 0x8C8C8C }, { L"lavanda", 0x98A8D9 } };  // lavanda: a 10ª cor do macOS 27
     for (auto& [n, c] : cols) if (d == n) return Rgb(c);
     return Rgb(g_dark ? 0x0A84FF : 0x007AFF);
 }
@@ -314,30 +314,30 @@ void aj::Push(const std::wstring& title, Builder b) {
 
 void aj::Text(Ctx& c, const std::wstring& s, D2D1_RECT_F r, IDWriteTextFormat* tf, D2D1_COLOR_F col) {
     c.br->SetColor(col);
-    std::wstring t = Tr(s);  // all text on the pages goes through here: the language (General > Language) applies to the design
+    std::wstring t = Tr(s);  // todo texto das páginas passa por aqui: o idioma (Geral > Idioma) se aplica no desenho
     c.dc->DrawTextW(t.c_str(), (UINT32)t.size(), tf, r, c.br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 void aj::Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wstring& symbol) {
     float w = r.right - r.left;
-    // Tahoe: Icons follow Appearance > Icon and widget style, as in macOS 26 Settings — Dark (square
-    // graphite with the symbol in its color), Transparent (clear glass, clear symbol) and Tinted (glass in the accent color)
+    // Tahoe: os ícones seguem Aparência > Estilo de ícones e widgets, como no Ajustes do macOS 26 — Escuro (quadrado
+    // grafite com o símbolo na cor dele), Transparente (vidro claro, símbolo claro) e Tingido (vidro na cor de destaque)
     std::wstring est = g_tahoe ? aj::Setting(L"estilo_icones", L"padrao") : L"padrao";
-    if (est == L"escuro" && aj::Setting(L"estilo_escuro_auto", L"0") == L"1" && !g_dark) est = L"padrao";  // macOS 27: Dark "Auto"
+    if (est == L"escuro" && aj::Setting(L"estilo_escuro_auto", L"0") == L"1" && !g_dark) est = L"padrao";  // macOS 27: Escuro "Auto"
     if (est == L"escuro" || est == L"transparente" || est == L"tingido") {
         auto rr = D2D1::RoundedRect(r, w * 0.24f, w * 0.24f);
         D2D1_COLOR_F ink = D2D1::ColorF(1, 1, 1, 1);
         if (est == L"escuro") {
-            c.br->SetColor(D2D1::ColorF(0.20f, 0.20f, 0.22f, 1));  // Softer background
+            c.br->SetColor(D2D1::ColorF(0.20f, 0.20f, 0.22f, 1));  // Fundo mais suave
             c.dc->FillRoundedRectangle(rr, c.br);
             ink = Rgb(color);
-            ink.r = std::min(1.f, ink.r * 1.30f + 0.10f); ink.g = std::min(1.f, ink.g * 1.30f + 0.10f); ink.b = std::min(1.f, ink.b * 1.30f + 0.10f);  // Boosted to dark mode
+            ink.r = std::min(1.f, ink.r * 1.30f + 0.10f); ink.g = std::min(1.f, ink.g * 1.30f + 0.10f); ink.b = std::min(1.f, ink.b * 1.30f + 0.10f);  // Aumentado para modo escuro
         } else {
             D2D1_COLOR_F acc = aj::Accent();
             if (est == L"tingido") c.br->SetColor(D2D1::ColorF(acc.r, acc.g, acc.b, c.dark ? 0.62f : 0.72f));
             else c.br->SetColor(c.dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(1, 1, 1, 0.55f));
             c.dc->FillRoundedRectangle(rr, c.br);
-            vidro::Borda(c.dc, r, w * 0.24f, 1, c.dark, 1, true);  // the glass: clear edge and shine in the corners
+            vidro::Borda(c.dc, r, w * 0.24f, 1, c.dark, 1, true);  // o vidro: fio claro e brilho nos cantos
             if (est == L"transparente" && !c.dark) ink = D2D1::ColorF(0.30f, 0.30f, 0.33f, 1);
         }
         float m = w * 0.19f;
@@ -356,7 +356,7 @@ void aj::Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wst
         return;
     }
     if (ClearIcons()) {
-        if (!g_tileBare) {  // in the content: translucent gray square with the clear symbol
+        if (!g_tileBare) {  // no conteúdo: quadradinho cinza translúcido com o símbolo claro
             c.br->SetColor(c.dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.06f));
             c.dc->FillRoundedRectangle(D2D1::RoundedRect(r, w * 0.24f, w * 0.24f), c.br);
         }
@@ -379,12 +379,12 @@ void aj::Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wst
         if (glyph) Text(c, std::wstring(1, glyph), r, glyph < 0xE000 ? g_tfTileText : (w > 22 ? c.glyph : c.glyphSmall), ink);
         return;
     }
-    // square with a light gradient (lighter at the top), like the Mac Settings icons
+    // quadradinho com gradiente leve (mais claro em cima), como os ícones do Ajustes do Mac
     ID2D1GradientStopCollection* stops = nullptr;
     D2D1_COLOR_F top = Rgb(color), bot = Rgb(color);
     top.r = std::min(1.f, top.r * 1.08f + 0.05f); top.g = std::min(1.f, top.g * 1.08f + 0.05f); top.b = std::min(1.f, top.b * 1.08f + 0.05f);
     D2D1_GRADIENT_STOP gs[2] = { { 0, top }, { 1, bot } };
-    // the Apple Intelligence and Siri icon: its gradient (yellow, orange, pink, purple and blue), diagonally
+    // o ícone do Apple Intelligence e da Siri: o degradê dele (amarelo, laranja, rosa, roxo e azul), na diagonal
     D2D1_GRADIENT_STOP ai[5] = { { 0, D2D1::ColorF(1.f, 0.78f, 0.25f) }, { 0.3f, D2D1::ColorF(1.f, 0.50f, 0.20f) }, { 0.55f, D2D1::ColorF(1.f, 0.30f, 0.50f) },
                                  { 0.78f, D2D1::ColorF(0.70f, 0.38f, 1.f) }, { 1, D2D1::ColorF(0.22f, 0.52f, 1.f) } };
     bool appleAI = symbol == L"apple.intelligence";
@@ -396,12 +396,12 @@ void aj::Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wst
     if (lg) c.dc->FillRoundedRectangle(rr, lg); else { c.br->SetColor(Rgb(color)); c.dc->FillRoundedRectangle(rr, c.br); }
     if (lg) lg->Release();
     if (stops) stops->Release();
-    if (!symbol.empty()) {  // SF Symbol white, ~62% of the square (as in Mac Settings)
+    if (!symbol.empty()) {  // SF Symbol branco, ~62% do quadradinho (como no Ajustes do Mac)
         float m = w * 0.19f;
         c.br->SetColor(D2D1::ColorF(1, 1, 1, 1));
         if (simbolo::Draw(c.dc, symbol, D2D1::RectF(r.left + m, r.top + m, r.right - m, r.bottom - m), c.br)) return;
     }
-    if (glyph == 1) {  // Appearance: circle half black, half white
+    if (glyph == 1) {  // Aparência: círculo metade preto, metade branco
         D2D1_POINT_2F m{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
         float rad = w * 0.3f;
         c.br->SetColor(D2D1::ColorF(1, 1, 1, 1));
@@ -412,7 +412,7 @@ void aj::Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wst
         return;
     }
     if (!glyph) return;
-    bool text = glyph < 0xE000;  // common letter (@): text font
+    bool text = glyph < 0xE000;  // letra comum (@): fonte do texto
     Text(c, std::wstring(1, glyph), r, text ? g_tfTileText : (w > 22 ? c.glyph : c.glyphSmall), D2D1::ColorF(1, 1, 1, 1));
 }
 
@@ -427,8 +427,8 @@ ID2D1Bitmap* aj::BitmapFromFile(const std::wstring& path, UINT maxPx) {
     }
     HWND w = g_hwnd;
     std::thread([path, maxPx, key, w] {
-        // maximum 3 at a time: Mac wallpapers are up to 8K, and decode dozens at once
-        // time ate gigabytes of memory
+        // no máximo 3 de cada vez: os papéis de parede do Mac têm até 8K, e decodificar dezenas ao mesmo
+        // tempo comia gigabytes de memória
         static std::mutex semMx;
         static std::condition_variable semCv;
         static int running = 0;
@@ -436,7 +436,7 @@ ID2D1Bitmap* aj::BitmapFromFile(const std::wstring& path, UINT maxPx) {
         struct Release { ~Release() { { std::lock_guard<std::mutex> l(semMx); running--; } semCv.notify_one(); } } rel;
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         auto* res = new BmpResult{ key, 0, 0, {} };
-        // thumbnail: first the one from the Windows cache (fast, without decoding the entire image)
+        // miniatura: primeiro a do cache do Windows (rápida, sem decodificar a imagem inteira)
         if (maxPx <= 512) {
             IShellItemImageFactory* sf = nullptr;
             if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&sf)))) {
@@ -451,7 +451,7 @@ ID2D1Bitmap* aj::BitmapFromFile(const std::wstring& path, UINT maxPx) {
                         res->w = bw; res->h = bh;
                         bool anyA = false;
                         for (size_t i = 3; i < res->px.size(); i += 4) if (res->px[i]) { anyA = true; break; }
-                        if (!anyA) for (size_t i = 3; i < res->px.size(); i += 4) res->px[i] = 255;  // photo: no alpha
+                        if (!anyA) for (size_t i = 3; i < res->px.size(); i += 4) res->px[i] = 255;  // foto: sem alfa
                     } else res->px.clear();
                     ReleaseDC(nullptr, sdc);
                     DeleteObject(hb);
@@ -490,7 +490,7 @@ ID2D1Bitmap* aj::BitmapFromFile(const std::wstring& path, UINT maxPx) {
 
 namespace {
 
-// ================= Sources
+// ================= Fontes
 IDWriteTextFormat* Format(const wchar_t* family, float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT a, bool wrap = false) {
     IDWriteTextFormat* tf = nullptr;
     cjk::Format(gfx::dw, family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"pt-br", &tf);
@@ -522,7 +522,7 @@ std::wstring PickFamily(std::initializer_list<const wchar_t*> names) {
 }
 
 void CreateFormats() {
-    // SF Pro only if it is installed on this PC (the license does not allow distribution); if not Inter.
+    // SF Pro só se estiver instalada neste PC (a licença não permite distribuir); senão a Inter.
     std::wstring ui = PickFamily({ L"SF Pro Text", L"Inter", L"Segoe UI Variable Text", L"Segoe UI" });
     std::wstring disp = PickFamily({ L"SF Pro Display", L"SF Pro Text", L"Inter", L"Segoe UI" });
     DWRITE_FONT_WEIGHT body = ui == L"SF Pro Text" ? DWRITE_FONT_WEIGHT_NORMAL : DWRITE_FONT_WEIGHT_MEDIUM;
@@ -536,7 +536,7 @@ void CreateFormats() {
     g_tfName = Format(disp.c_str(), 22, DWRITE_FONT_WEIGHT_BOLD, C);
     g_tfCenter = Format(ui.c_str(), 13, body, C);
     g_tfSmallCenter = Format(ui.c_str(), 11, body, C);
-    g_tfSmallBoldCenter = Format(ui.c_str(), 11, DWRITE_FONT_WEIGHT_SEMI_BOLD, C);  // a single line, with "..." (names of background images)
+    g_tfSmallBoldCenter = Format(ui.c_str(), 11, DWRITE_FONT_WEIGHT_SEMI_BOLD, C);  // uma linha só, com "…" (nomes das imagens de fundo)
     g_tfGlyph = Format(icons.c_str(), 14, DWRITE_FONT_WEIGHT_NORMAL, C);
     g_tfGlyphSmall = Format(icons.c_str(), 11.5f, DWRITE_FONT_WEIGHT_NORMAL, C);
     g_tfTileText = Format(ui.c_str(), 13, DWRITE_FONT_WEIGHT_BOLD, C);
@@ -545,7 +545,7 @@ void CreateFormats() {
 float TextWidth(const std::wstring& s0, IDWriteTextFormat* tf) {
     IDWriteTextLayout* tl = nullptr;
     float w = 0;
-    std::wstring s = Tr(s0);  // measures the text as aj::Text will draw it
+    std::wstring s = Tr(s0);  // mede o texto como aj::Text vai desenhá-lo
     if (SUCCEEDED(gfx::dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), tf, 4000, 100, &tl))) {
         DWRITE_TEXT_METRICS m{}; tl->GetMetrics(&m); w = m.widthIncludingTrailingWhitespace; tl->Release();
     }
@@ -571,8 +571,8 @@ Pal ColorsBase();
 Pal Colors() {  // Tahoe: o fundo da janela leva 10 % da cor do papel de parede (tahoe::Tint)
     Pal p = ColorsBase();
     if (Golden()) {
-        // measured: clear = bar (236,235,236), contents white, boxes 247; dark = contents (29,28,29), boxes (49,48,48),
-        // sidebar (43,41,40); selection in pure highlight color (0,122,255 in blue)
+        // medido: claro = barra (236,235,236), conteúdo branco, caixas 247; escuro = conteúdo (29,28,29), caixas (49,48,48),
+        // barra lateral (43,41,40); seleção na cor de destaque pura (0,122,255 no azul)
         p.side = g_dark ? D2D1::ColorF(43 / 255.f, 41 / 255.f, 40 / 255.f, 1) : D2D1::ColorF(236 / 255.f, 235 / 255.f, 236 / 255.f, 1);
         p.content = g_dark ? D2D1::ColorF(29 / 255.f, 28 / 255.f, 29 / 255.f, 1) : D2D1::ColorF(1, 1, 1, 1);
         p.group = g_dark ? D2D1::ColorF(1, 1, 1, 0.088f) : D2D1::ColorF(0, 0, 0, 0.031f);
@@ -609,7 +609,7 @@ void Line(ID2D1DeviceContext* dc, ID2D1Brush* b, float x1, float y1, float x2, f
     dc->DrawLine({ x1, y1 }, { x2, y2 }, b, w, g_round);
 }
 
-// ================= Navigation
+// ================= Navegação
 void ShowPage() {
     if (g_histAt < 0) return;
     Entry& e = g_hist[g_histAt];
@@ -625,7 +625,7 @@ void SelectSide(int i) {
     if (g_histAt >= 0 && g_hist[g_histAt].side >= 0 && g_hist[g_histAt].side < (int)items.size() &&
         items[g_hist[g_histAt].side].id == L"bem-vindo" && items[i].id != L"bem-vindo")
         aj::SetSetting(L"workspace_welcome_done", L"1");
-    if (g_leoAll) { g_leoAll = false; g_search.SetText(L"", false); g_searchFocus = false; Invalidate(); }  // Leopard: opened a panel
+    if (g_leoAll) { g_leoAll = false; g_search.SetText(L"", false); g_searchFocus = false; Invalidate(); }  // Leopard: abriu um painel
     if (g_histAt >= 0 && g_hist[g_histAt].side == i && g_hist[g_histAt].stack.empty()) return;
     g_hist.resize(g_histAt + 1);
     g_hist.push_back({ i, {} });
@@ -645,10 +645,10 @@ void Go(int delta) {
     Invalidate();
 }
 
-// Issue #292: the search only looked at the name of the panel and some keywords; "genius" didn't find the effect option. Now
-// each panel is assembled once (in the first search) and the group titles, labels,
-// descriptions and options for each line, in the Portuguese of the code and in the language of WacOS.
-std::vector<std::wstring> g_sideTexto;  // per sidebar item
+// Issue #292: a busca só olhava o nome do painel e umas palavras-chave; "gênio" não achava a opção do efeito. Agora
+// cada painel é montado uma vez (na primeira busca) e entram no texto procurado os títulos dos grupos, os rótulos, as
+// descrições e as opções de cada linha, no português do código e na língua do WacOS.
+std::vector<std::wstring> g_sideTexto;  // por item da barra lateral
 std::vector<bool> g_sideFeito;
 const std::wstring& TextoDoPainel(int i) {
     auto& items = SidebarItems();
@@ -675,7 +675,7 @@ void UpdateSideVisible() {
     std::wstring q = g_search.text;
     for (auto& ch : q) ch = towlower(ch);
     for (int i = 0; i < (int)items.size(); i++) {
-        if (items[i].id == L"conta") continue;  // is the account header, at the top
+        if (items[i].id == L"conta") continue;  // é o cabeçalho da conta, no topo
         if (!q.empty()) {
             std::wstring hay = items[i].name + L" " + Tr(items[i].name) + L" " + items[i].keywords + TextoDoPainel(i);
             for (auto& ch : hay) ch = towlower(ch);
@@ -685,11 +685,11 @@ void UpdateSideVisible() {
     }
 }
 
-// ================= Content layout
+// ================= Layout do conteúdo
 float RowHeight(const aj::Row& r, float w) {
     if (r.kind == aj::Kind::Custom || r.height > 0) return r.height;
     float h = r.icon ? (Golden() ? 49.f : 42.f) : ROW_H;
-    if (r.kind == aj::Kind::Slider && r.hasDef) h += 14;  // space for the "Standard" mark under the rail
+    if (r.kind == aj::Kind::Slider && r.hasDef) h += 14;  // espaço para a marca "Padrão" embaixo do trilho
     if (!r.detail.empty()) {
         float textW = w - 20 - (r.icon ? 34 : 0) - (r.kind == aj::Kind::Toggle ? 50 : r.kind == aj::Kind::Button ? 120 : 0);
         h = std::max(h, 12 + 17 + TextHeight(r.detail, g_tfSmall, textW) + 9);
@@ -707,21 +707,21 @@ float HeaderHeight(const aj::Group& g, float w) {
     return h + 7;
 }
 
-// ================= Controls design
-void DrawToggle(aj::Ctx& c, D2D1_RECT_F r, bool on, float t /*0..1 animation*/, bool enabled) {
-    if (Leo()) {  // Leopard: the glass selection box (the same gel as before, now with the orange glow)
+// ================= Desenho dos controles
+void DrawToggle(aj::Ctx& c, D2D1_RECT_F r, bool on, float t /*0..1 animação*/, bool enabled) {
+    if (Leo()) {  // Leopard: a caixa de seleção em vidro (o mesmo gel de antes, agora com o brilho laranja)
         (void)t;
         float x = r.right - 10 - 14, y = (r.top + r.bottom) / 2 - 7;
         interruptor::Caixa(c.dc, D2D1::RectF(x, y, x + 14, y + 14), on, g_dark, enabled);
         return;
     }
-    if (g_tahoe) {  // Tahoe (macOS26-Theme-Reference guide, section 43): 36×16 small switch
+    if (g_tahoe) {  // Tahoe (guia macOS26-Theme-Reference, seção 43): switch pequeno de 36 × 16
         const float TW = 36, TH = 16;
         float x = r.right - 10 - TW, y = (r.top + r.bottom) / 2 - TH / 2;
         interruptor::Desenha(c.dc, D2D1::RectF(x, y, x + TW, y + TH), on, t, g_dark, enabled);
         return;
     }
-    // Sequoia Settings "mini" key: 26 x 15
+    // chave "mini" do Ajustes do Sequoia: 26 x 15
     float x = r.right - 10 - 26, y = (r.top + r.bottom) / 2 - 7.5f;
     interruptor::Desenha(c.dc, D2D1::RectF(x, y, x + 26, y + 15), on, t, g_dark, enabled);
 }
@@ -741,13 +741,13 @@ void DrawChevronRight(aj::Ctx& c, float cx, float cy, D2D1_COLOR_F col) {
 }
 
 D2D1_RECT_F ButtonRect(const std::wstring& label, float right, float cy) {
-    // Tahoe (guide, section 11): 24 capsule regular button (radius = height /2)
+    // Tahoe (guia, seção 11): botão regular de 24 em cápsula (raio = altura / 2)
     float w = std::max(TextWidth(label, g_tfCenter) + (g_tahoe ? 28 : 22), 60.f), h = g_tahoe ? 12.f : 11.f;
     return D2D1::RectF(right - w, cy - h, right, cy + h);
 }
 
 void DrawButton(aj::Ctx& c, D2D1_RECT_F b, const std::wstring& label, bool enabled, bool primary = false) {
-    if (Leo()) {  // Leopard: pearlescent Aqua pill (the standard blue gel button), gray outline and white relief underneath
+    if (Leo()) {  // Leopard: pílula Aqua perolada (o botão padrão em gel azul), contorno cinza e o relevo branco embaixo
         float rad = (b.bottom - b.top) / 2;
         c.br->SetColor(D2D1::ColorF(1, 1, 1, 0.6f));
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.top + 1, b.right, b.bottom + 1), rad, rad), c.br);
@@ -757,14 +757,14 @@ void DrawButton(aj::Ctx& c, D2D1_RECT_F b, const std::wstring& label, bool enabl
         aj::Text(c, label, b, g_tfCenter, D2D1::ColorF(0, 0, 0, enabled ? 0.9f : 0.35f));
         return;
     }
-    if (g_tahoe && primary) {  // Tahoe: the standard button is also a capsule, in the accent color
+    if (g_tahoe && primary) {  // Tahoe: o botão padrão também é cápsula, na cor de destaque
         float rad = (b.bottom - b.top) / 2;
         c.br->SetColor(c.accent);
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(b, rad, rad), c.br);
         aj::Text(c, label, b, g_tfCenter, D2D1::ColorF(1, 1, 1, enabled ? 1 : 0.5f));
         return;
     }
-    if (g_tahoe && !primary) {  // Tahoe: translucent gray capsule, without shadow or border
+    if (g_tahoe && !primary) {  // Tahoe: cápsula cinza translúcida, sem sombra nem borda
         float rad = (b.bottom - b.top) / 2;
         c.br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.12f) : D2D1::ColorF(0, 0, 0, 0.07f));
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(b, rad, rad), c.br);
@@ -779,7 +779,7 @@ void DrawButton(aj::Ctx& c, D2D1_RECT_F b, const std::wstring& label, bool enabl
         aj::Text(c, label, b, g_tfCenter, D2D1::ColorF(1, 1, 1, enabled ? 1 : 0.5f));
         return;
     }
-    if (!g_dark) {  // white button with thin shadow underneath
+    if (!g_dark) {  // botão branco com sombra fina embaixo
         c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.10f));
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.top + 0.5f, b.right, b.bottom + 0.8f), 5.5f, 5.5f), c.br);
         c.br->SetColor(D2D1::ColorF(1, 1, 1, 1));
@@ -798,26 +798,26 @@ void DrawButton(aj::Ctx& c, D2D1_RECT_F b, const std::wstring& label, bool enabl
 
 float SliderValue(const aj::Row& r) { return r.getF ? std::clamp((r.getF() - r.min) / std::max(r.max - r.min, 0.0001f), 0.f, 1.f) : 0; }
 
-// slider rail (to the right of the row, with space for tip icons/labels)
+// trilho do slider (à direita da linha, com espaço para os ícones/rótulos das pontas)
 D2D1_RECT_F SliderTrack(const aj::Row& r, D2D1_RECT_F row) {
-    // macOS 27 (Settings > Appearance, 2x): 5.75 rail from 213 from the edge of the box to 33.5 from the other, center 15.75 below
-    // from the top of the line
+    // macOS 27 (Ajustes > Aparência, 2x): trilho de 5,75 de 213 da borda da caixa até 33,5 da outra, centro 15,75 abaixo
+    // do topo da linha
     if (r.gg) return D2D1::RectF(row.left + 213, row.top + 15.75f - 2.875f, row.right - 33.5f, row.top + 15.75f + 2.875f);
     float maxW = r.maxGlyph.empty() ? 0 : (r.maxGlyph[0] >= 0xE000 ? 22 : TextWidth(r.maxGlyph, g_tfSmall) + 10);
     float minW = r.minGlyph.empty() ? 0 : (r.minGlyph[0] >= 0xE000 ? 22 : TextWidth(r.minGlyph, g_tfSmall) + 10);
     float right = row.right - 12 - maxW;
     float w = std::min(240.f, (row.right - row.left) * 0.5f);
     float left = right - w;
-    float labelEnd = row.left + 10 + TextWidth(r.label, g_tfBody) + 16;  // the label is never below the slider
+    float labelEnd = row.left + 10 + TextWidth(r.label, g_tfBody) + 16;  // o rótulo nunca fica embaixo do slider
     if (left - minW < labelEnd) left = labelEnd + minW;
-    float cy = r.hasDef ? row.top + ROW_H / 2 : (row.top + row.bottom) / 2;  // with "Standard", the rail is at the top of the line
+    float cy = r.hasDef ? row.top + ROW_H / 2 : (row.top + row.bottom) / 2;  // com "Padrão", o trilho fica no alto da linha
     return D2D1::RectF(left, cy - 2, right, cy + 2);
 }
 
-// default value on rail (0..1)
+// valor padrão no trilho (0..1)
 float SliderDefault(const aj::Row& r) { return std::clamp((r.def - r.min) / std::max(r.max - r.min, 0.0001f), 0.f, 1.f); }
 
-// Is this slider being dragged now?
+// este slider está sendo arrastado agora?
 bool SliderArrastando(const aj::Row& r) {
     if (g_drag.g < 0 || g_drag.g >= (int)g_page.groups.size()) return false;
     auto& rows = g_page.groups[g_drag.g].rows;
@@ -828,7 +828,7 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
     D2D1_RECT_F t = SliderTrack(r, row);
     float v = SliderValue(r);
     if (Leo()) {
-        // Leopard: thin sunken rail (gray with shadow inside) and Aqua's round pearlescent gel button
+        // Leopard: trilho fino afundado (cinza com sombra por dentro) e o botão redondo de gel perolado do Aqua
         float cy = (t.top + t.bottom) / 2;
         D2D1_RECT_F tr = D2D1::RectF(t.left, cy - 2.5f, t.right, cy + 2.5f);
         LeoFill(c.dc, tr, 2.5f, { { 0, D2D1::ColorF(0.55f, 0.55f, 0.55f, 1) }, { 1, D2D1::ColorF(0.80f, 0.80f, 0.80f, 1) } });
@@ -844,8 +844,8 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
         return;
     }
     if (r.gg) {
-        // macOS 27: Rounded rail (light gray/blue), 20×16 white capsule button with shadow, both
-        // dots below the tips and, at the tips, the icons for "transparent" (outline) and "opaque" (full)
+        // macOS 27: trilho arredondado (cinza claro / azul), botão em cápsula branca de 20 × 16 com sombra, os dois
+        // pontinhos embaixo das pontas e, nas pontas, os ícones de "transparente" (contorno) e "opaco" (cheio)
         float cy = (t.top + t.bottom) / 2, rad = (t.bottom - t.top) / 2;
         c.br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.09f));
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(t, rad, rad), c.br);
@@ -855,7 +855,7 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
         c.br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.3f) : D2D1::ColorF(0, 0, 0, 0.25f));
         c.dc->FillEllipse(D2D1::Ellipse({ t.left + 9.5f, cy + 8 }, 1.1f, 1.1f), c.br);
         c.dc->FillEllipse(D2D1::Ellipse({ t.right - 9.5f, cy + 8 }, 1.1f, 1.1f), c.br);
-        // dragging: the button grows (20 × 16 → 25 × 20) and becomes a glass lens with the rail enlarged inside, like
+        // arrastando: o botão cresce (20 × 16 → 25 × 20) e vira uma lente de vidro com o trilho ampliado por dentro, como
         // os sliders da Central de Controle (central.cpp, KN_LENS) e do macOS 27
         const bool lente = SliderArrastando(r);
         const float kg = lente ? 1.25f : 1.f, kw2 = 10 * kg, kh2 = 8 * kg;
@@ -876,7 +876,7 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
                 c.br->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.10f : 0.28f));  // corpo do vidro, quase transparente
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(kb, kh2, kh2), c.br);
                 D2D1_MATRIX_3X2_F old; c.dc->GetTransform(&old);
-                c.dc->SetTransform(D2D1::Matrix3x2F::Scale(1.18f, 1.9f, { kx, cy }) * old);  // refraction: the enlarged rail
+                c.dc->SetTransform(D2D1::Matrix3x2F::Scale(1.18f, 1.9f, { kx, cy }) * old);  // refração: o trilho ampliado
                 c.br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.09f));
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(t, rad, rad), c.br);
                 c.br->SetColor(c.accent);
@@ -914,7 +914,7 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
     float kx = t.left + v * (t.right - t.left);
     c.br->SetColor(c.accent);
     c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(t.left, t.top, kx, t.bottom), 2, 2), c.br);
-    if (r.hasDef) {  // pattern mark: dash under the rail and "Pattern" centered on it, like on Mac
+    if (r.hasDef) {  // marca do padrão: tracinho embaixo do trilho e "Padrão" centralizado nele, como no Mac
         float dx = std::round(t.left + SliderDefault(r) * (t.right - t.left)) + 0.5f;
         c.br->SetColor(c.text3);
         c.dc->DrawLine({ dx, t.bottom + 5 }, { dx, t.bottom + 10 }, c.br, 1);
@@ -922,7 +922,7 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
         aj::Text(c, L"Padrão", D2D1::RectF(dx - 40, t.bottom + 10, dx + 40, t.bottom + 24), g_tfSmall, c.text2);
         g_tfSmall->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
     }
-    // button: white circle with shadow, like on Mac
+    // botão: círculo branco com sombra, como no Mac
     c.br->SetColor(D2D1::ColorF(0, 0, 0, g_dark ? 0.45f : 0.18f));
     c.dc->FillEllipse(D2D1::Ellipse({ kx, cy + 0.6f }, 9.6f, 9.6f), c.br);
     c.br->SetColor(g_dark ? D2D1::ColorF(0.85f, 0.85f, 0.86f, 1) : D2D1::ColorF(1, 1, 1, 1));
@@ -931,7 +931,7 @@ void DrawSlider(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F row) {
         if (s.empty()) return;
         bool glyph = s[0] >= 0xE000;
         float w = glyph ? 22 : TextWidth(s, g_tfSmall) + 10;
-        float top = cy - 19, bottom = cy + 19;  // end labels at rail height
+        float top = cy - 19, bottom = cy + 19;  // rótulos das pontas na altura do trilho
         D2D1_RECT_F rr = left ? D2D1::RectF(t.left - w - 2, top, t.left - 6, bottom) : D2D1::RectF(t.right + 8, top, t.right + w + 2, bottom);
         if (glyph) aj::Text(c, s, rr, g_tfGlyphSmall, c.text2);
         else {
@@ -957,7 +957,7 @@ void DrawRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, int gi, int ri) {
         aj::Tile(c, D2D1::RectF(x, cy - 11, x + 22, cy + 11), r.icon, r.iconColor, SymbolFor(r.label));
         x += 32;
     }
-    // area to the right (control), so the label does not go over
+    // área à direita (controle), para o rótulo não passar por cima
     float right = rr.right - 10;
     float cy = (rr.top + rr.bottom) / 2;
     switch (r.kind) {
@@ -967,7 +967,7 @@ void DrawRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, int gi, int ri) {
         auto it = g_toggleAnim.find(RowKey(gi, ri));
         if (it != g_toggleAnim.end()) {
             float ms = (float)(GetTickCount() - it->second.first);
-            if (g_tahoe) {  // Spring measured on macOS 26 Switch (guide, section 30): response 0.44 s, damping 0.74
+            if (g_tahoe) {  // mola medida no switch do macOS 26 (guia, seção 30): resposta 0,44 s, amortecimento 0,74
                 float s = ms / 1000.f, w0 = 2 * 3.14159265f / 0.44f, z = 0.74f, wd = w0 * std::sqrt(1 - z * z);
                 t = 1 - std::exp(-z * w0 * s) * (std::cos(wd * s) + z * w0 / wd * std::sin(wd * s));
                 if (ms >= 450) { t = 1; g_toggleAnim.erase(it); }
@@ -985,7 +985,7 @@ void DrawRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, int gi, int ri) {
     case aj::Kind::Popup: {
         std::wstring v = r.value ? r.value() : (r.getIdx && r.getIdx() >= 0 && r.getIdx() < (int)r.options.size() ? r.options[r.getIdx()] : L"");
         if (r.gg && !Leo()) {  // (Leopard: o pop-up Aqua, mais abaixo)
-            // macOS 27 (Settings > Appearance, 2x): round button from 19.5 to 13.5 from the edge of the box, the value at 13 from it and the
+            // macOS 27 (Ajustes > Aparência, 2x): botão redondo de 19,5 a 13,5 da borda da caixa, o valor a 13 dele e a
             // bolinha de 16 a 8,5 do texto
             float sx = rr.right - 13.5f - 9.75f;
             c.br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.075f));
@@ -1030,14 +1030,14 @@ void DrawRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, int gi, int ri) {
             right = b.left - 4;
             break;
         }
-        if (g_tahoe) {  // Tahoe: ⌃⌄ in a gray circle
+        if (g_tahoe) {  // Tahoe: ⌃⌄ num círculo cinza
             c.br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.06f));
             c.dc->FillEllipse(D2D1::Ellipse({ right - 4, cy }, 10, 10), c.br);
             DrawUpDown(c, right - 4, cy, text);
         } else DrawUpDown(c, right - 4, cy, text2);
         float w = TextWidth(v, g_tfBody);
         g_tfBody->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
-        float gap = g_tahoe ? 6 : 0;  // the circle is wider than the arrows
+        float gap = g_tahoe ? 6 : 0;  // o círculo é mais largo que as setinhas
         aj::Text(c, v, D2D1::RectF(right - 16 - gap - std::min(w, 260.f) - 2, rr.top, right - 14 - gap, rr.bottom), g_tfBody, text);
         g_tfBody->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         g_hits.push_back({ H_POPUP, D2D1::RectF(right - 30 - w, rr.top, right + 6, rr.bottom), gi, ri });
@@ -1101,7 +1101,7 @@ float SideRowsTop() { return ACCOUNT_Y + ACCOUNT_H + 10; }
 void DrawLights(aj::Ctx& c) {
     static const D2D1_COLOR_F on_c[3] = { D2D1::ColorF(1.0f, 0.373f, 0.341f), D2D1::ColorF(0.996f, 0.737f, 0.18f), D2D1::ColorF(0.157f, 0.784f, 0.251f) }; const D2D1_COLOR_F* on = semaforo::Pick(on_c, semaforo::FILL);
     for (int k = 0; k < 3; k++) {
-        D2D1_POINT_2F p{ 23 + k * 23.f, 25 };  // Design pattern: 14 pt, 23 between centers
+        D2D1_POINT_2F p{ 23 + k * 23.f, 25 };  // padrão do projeto: 14 pt, 23 entre centros
         bool lit = g_winActive || g_hoverLights;
         c.br->SetColor(lit ? on[k] : (g_dark ? D2D1::ColorF(1, 1, 1, 0.18f) : D2D1::ColorF(0, 0, 0, 0.16f)));
         c.dc->FillEllipse(D2D1::Ellipse(p, 7, 7), c.br);
@@ -1109,7 +1109,7 @@ void DrawLights(aj::Ctx& c) {
         c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.14f));
         c.dc->DrawEllipse(D2D1::Ellipse(p, 6.75f, 6.75f), c.br, 0.5f);
         g_hits.push_back({ H_LIGHT, D2D1::RectF(p.x - 9, p.y - 9, p.x + 9, p.y + 9), k });
-        if (!lit) continue;  // active window: the × of the close button is visible without the mouse on top (request: the X in the corner)
+        if (!lit) continue;  // janela ativa: o × do botão de fechar fica à mostra sem o mouse em cima (pedido: o X do canto)
         c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.55f));
         float a = 2.6f;
         if (k == 0) { Line(c.dc, c.br, p.x - a, p.y - a, p.x + a, p.y + a, 1.2f); Line(c.dc, c.br, p.x - a, p.y + a, p.x + a, p.y - a, 1.2f); }
@@ -1121,9 +1121,9 @@ void DrawLights(aj::Ctx& c) {
 void DrawSearch(aj::Ctx& c, const Pal& pal) {
     D2D1_RECT_F sr = Golden() ? D2D1::RectF(10, SEARCH_Y - 1, SIDE_W - 10, SEARCH_Y + SEARCH_H) :
                      g_tahoe ? D2D1::RectF(15, SEARCH_Y - 2, SIDE_W - 9, SEARCH_Y + SEARCH_H + 2) : D2D1::RectF(10, SEARCH_Y, SIDE_W - 10, SEARCH_Y + SEARCH_H);
-    float srR = g_tahoe ? (sr.bottom - sr.top) / 2 : 6;  // Tahoe: capsule search
+    float srR = g_tahoe ? (sr.bottom - sr.top) / 2 : 6;  // Tahoe: busca em cápsula
     if (g_tahoe) {
-        // Tahoe: the search floats over the list (which scrolls beneath it, out of focus): translucent capsule with
+        // Tahoe: a busca flutua sobre a lista (que rola por baixo dela, desfocada): cápsula translúcida com
         // sombra fraca e contorno de luz, como os controles de vidro
         for (int k = 3; k >= 1; k--) {
             c.br->SetColor(D2D1::ColorF(0, 0, 0, g_dark ? 0.05f : 0.025f));
@@ -1157,7 +1157,7 @@ void DrawSearch(aj::Ctx& c, const Pal& pal) {
 }
 
 void DrawSidebar(aj::Ctx& c, const Pal& pal, float H) {
-    // Tahoe: List scrolls below window and search buttons (blurred scroll border)
+    // Tahoe: a lista rola por baixo dos botões da janela e da busca (borda de rolagem desfocada)
     ID2D1DeviceContext* mainDc = c.dc;
     ID2D1DeviceContext* sdc = g_tahoe ? tahoe::SceneBegin(mainDc, 1, ClientDip(), g_dpi) : nullptr;
     D2D1_RECT_F panel = Golden() ? D2D1::RectF(0, 0, SIDE_W - 0.5f, H) : PanelRect(H);
@@ -1167,7 +1167,7 @@ void DrawSidebar(aj::Ctx& c, const Pal& pal, float H) {
     c.dc->PushAxisAlignedClip(D2D1::RectF(0, sdc ? panel.top : SEARCH_Y + SEARCH_H + 6, SIDE_W, H - (g_tahoe && !Golden() ? 9 : 0)), D2D1_ANTIALIAS_MODE_ALIASED);
     float y = ACCOUNT_Y - g_sideScroll;
     auto& items = SidebarItems();
-    // account (at the top as "Sign in with your Apple Account")
+    // conta (no topo, como "Iniciar sessão com sua Conta Apple")
     if (g_search.text.empty()) {
         const sys::Info& inf = sys::About();
         D2D1_RECT_F ar = D2D1::RectF(10, y, SIDE_W - 10, y + ACCOUNT_H);
@@ -1212,7 +1212,7 @@ void DrawSidebar(aj::Ctx& c, const Pal& pal, float H) {
         if (sel) { c.br->SetColor(pal.sideSel); c.dc->FillRoundedRectangle(D2D1::RoundedRect(rr, selR, selR), c.br); }
 
         g_tileBare = true;
-        {   // centered on the line (28 on Sequoia, 32 on Tahoe: the icon was 2 px above the name, issue #259)
+        {   // centrado na linha (28 no Sequoia, 32 no Tahoe: o ícone ficava 2 px acima do nome, issue #259)
             float ty = y + (SIDE_ROW - 20) / 2;
             aj::Tile(c, D2D1::RectF(14, ty, 34, ty + 20), it.glyph, it.color, SymbolFor(it.name));
         }
@@ -1232,7 +1232,7 @@ void DrawSidebar(aj::Ctx& c, const Pal& pal, float H) {
     }
 }
 
-// ================= Sheet
+// ================= Folha (sheet)
 D2D1_RECT_F SheetRect() {
     auto s = ClientDip();
     float w = 300, h = g_sheet.message.empty() ? 150 : 180;
@@ -1284,14 +1284,14 @@ void DrawSheet(aj::Ctx& c, const Pal& pal) {
     g_hits.push_back({ H_SHEET_OK, ok });
 }
 
-// ================= Mac OS X Leopard: 10.5 System Preferences
-// Theme's own design (no Sequoia/Tahoe): gray window 232 without sidebar; "unified" metal bar with
-// the title on the top line and, below, ◀ ▶ segmented, "Show All" and the pill search. "Show All" is the
-// grid of striped panels by category (Personal, Hardware, Internet and Network, System) with 10.5 icons
-// (icones\leopard\pref <id>.png); each panel is a form: label aligned to the right with a colon, the control to the right
-// right of it (Aqua popup, checkbox to the left of the text, pill button) and engraved lines between the groups.
-// The data (pages, lines, what each control does) is the same as always (pages.cpp).
-const int H_SHOWALL = 1000;  // setting the "Show All" button (outside the enum so as not to affect other themes)
+// ================= Mac OS X Leopard: as Preferências do Sistema do 10.5
+// Desenho próprio do tema (nada do Sequoia/Tahoe): janela cinza 232 sem barra lateral; barra "unified" de metal com
+// o título na linha de cima e, embaixo, ◀ ▶ segmentados, "Mostrar Todos" e a busca em pílula. "Mostrar Todos" é a
+// grade de painéis em faixas por categoria (Pessoal, Hardware, Internet e Rede, Sistema) com os ícones do 10.5
+// (icones\leopard\pref <id>.png); cada painel é um formulário: rótulo alinhado à direita com dois-pontos, o controle à
+// direita dele (pop-up Aqua, caixa de seleção à esquerda do texto, botão em pílula) e linhas gravadas entre os grupos.
+// Os dados (páginas, linhas, o que cada controle faz) são os mesmos de sempre (paginas.cpp).
+const int H_SHOWALL = 1000;  // acerto do botão "Mostrar Todos" (fora do enum para não mexer nos outros temas)
 struct LeoCat { const wchar_t* name; std::vector<std::wstring> ids; };
 const std::vector<LeoCat>& LeoCats() {
     static const std::vector<LeoCat> cats = {
@@ -1303,7 +1303,7 @@ const std::vector<LeoCat>& LeoCats() {
     return cats;
 }
 IDWriteTextFormat* LeoFmt(float size, bool bold, DWRITE_TEXT_ALIGNMENT a, bool wrap = false) {
-    // Lucida Grande on Mac; on Windows, Lucida Sans Unicode (the same original design)
+    // Lucida Grande no Mac; no Windows a Lucida Sans Unicode (o mesmo desenho de origem)
     IDWriteTextFormat* f = Format(L"Lucida Sans Unicode", size, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL, a);
     if (f && wrap) { f->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP); f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); }
     return f;
@@ -1322,18 +1322,18 @@ std::wstring LeoIconPath(const std::wstring& id) {
     static std::wstring dir;
     if (dir.empty()) {
         wchar_t exe[MAX_PATH] = {}; GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring p = exe; p = p.substr(0, p.find_last_of(L'\\')); p = p.substr(0, p.find_last_of(L'\\'));  // bin\ -> installation
+        std::wstring p = exe; p = p.substr(0, p.find_last_of(L'\\')); p = p.substr(0, p.find_last_of(L'\\'));  // bin\ -> instalação
         dir = p + L"\\icones\\leopard\\pref ";
     }
     std::wstring f = dir + id + L".png";
     return GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES ? f : dir + L"geral.png";
 }
-// text with white relief 1 px below (texts on metal and gray from 10.5)
+// texto com relevo branco 1 px abaixo (os textos sobre o metal e o cinza do 10.5)
 void LeoText(aj::Ctx& c, const std::wstring& s, D2D1_RECT_F r, IDWriteTextFormat* f, D2D1_COLOR_F col, bool emboss = true) {
     if (emboss) aj::Text(c, s, D2D1::RectF(r.left, r.top + 1, r.right, r.bottom + 1), f, D2D1::ColorF(1, 1, 1, 0.55f));
     aj::Text(c, s, r, f, col);
 }
-// Aqua pill (pearly regular button; blue gel standard/tight)
+// pílula Aqua (botão comum perolado; padrão/apertado em gel azul)
 void LeoPill(aj::Ctx& c, D2D1_RECT_F b, const std::wstring& label, bool enabled, bool blue = false) {
     float rad = (b.bottom - b.top) / 2;
     c.br->SetColor(D2D1::ColorF(1, 1, 1, 0.6f));
@@ -1391,7 +1391,7 @@ void LeoRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, float x0, float colX, 
         c.dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left + 0.5f, b.top + 0.5f, b.right - 0.5f, b.bottom - 0.5f), 3.5f, 3.5f), c.br, 1);
         c.br->SetColor(D2D1::ColorF(0.12f, 0.27f, 0.58f, 0.7f));
         c.dc->DrawLine({ cap.left + 0.5f, b.top + 1 }, { cap.left + 0.5f, b.bottom - 1 }, c.br, 1);
-        float ax = (cap.left + cap.right) / 2;  // the little white arrows ▲▼
+        float ax = (cap.left + cap.right) / 2;  // as setinhas brancas ▲▼
         c.br->SetColor(D2D1::ColorF(1, 1, 1, 1));
         ID2D1Factory* fac = nullptr; c.dc->GetFactory(&fac);
         for (int k = 0; k < 2 && fac; k++) {
@@ -1422,7 +1422,7 @@ void LeoRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, float x0, float colX, 
         g_hits.push_back({ H_BUTTON, b, gi, ri });
         return;
     }
-    case aj::Kind::Link: {  // opens a panel/sheet: "Name…" button
+    case aj::Kind::Link: {  // abre um painel/folha: botão "Nome…"
         std::wstring t = Tr(r.label) + L"…";
         float w = std::max(80.f, TextWidth(t, g_lfT) + 30);
         D2D1_RECT_F b = D2D1::RectF(colX, cy - 10, colX + w, cy + 10);
@@ -1455,7 +1455,7 @@ void LeoRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, float x0, float colX, 
         c.dc->DrawEllipse(D2D1::Ellipse({ kx, cy }, 7.5f, 7.5f), c.br, 1);
         if (!r.minGlyph.empty() && r.minGlyph[0] < 0xE000) aj::Text(c, r.minGlyph, D2D1::RectF(colX - 60, cy + 6, colX + 60, cy + 20), g_lfSC, gray);
         detail(colX);
-        g_hits.push_back({ H_SLIDER, D2D1::RectF(tr.left - 10, cy - 10, tr.right + 10, cy + 10), gi, ri });  // SliderTo takes 10 on each side
+        g_hits.push_back({ H_SLIDER, D2D1::RectF(tr.left - 10, cy - 10, tr.right + 10, cy + 10), gi, ri });  // SliderTo tira 10 de cada lado
         return;
     }
     default:
@@ -1482,7 +1482,7 @@ void LeoShowAll(aj::Ctx& c, D2D1_SIZE_F s, float top) {
         int perRow = std::max(1, (int)((s.width - 24) / PITCH));
         int rows = ((int)idx.size() + perRow - 1) / perRow;
         float h = 24 + rows * ROWH + 6;
-        // alternating bands (light gray /10.5 gray) with the thin line between them
+        // faixas alternadas (cinza claro / cinza do 10.5) com a linha fina entre elas
         c.br->SetColor(band % 2 == 0 ? D2D1::ColorF(0.93f, 0.93f, 0.93f, 1) : D2D1::ColorF(0.87f, 0.87f, 0.87f, 1));
         c.dc->FillRectangle(D2D1::RectF(0, y, s.width, y + h), c.br);
         c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.12f));
@@ -1491,7 +1491,7 @@ void LeoShowAll(aj::Ctx& c, D2D1_SIZE_F s, float top) {
         for (int k = 0; k < (int)idx.size(); k++) {
             int i = idx[k];
             float x = 14 + (k % perRow) * PITCH, iy = y + 24 + (k / perRow) * ROWH;
-            if (ID2D1Bitmap* b = aj::BitmapFromFile(LeoIconPath(items[i].id), 64))  // PNG has a 10% margin: 40 to 32 design
+            if (ID2D1Bitmap* b = aj::BitmapFromFile(LeoIconPath(items[i].id), 64))  // o PNG tem 10 % de margem: 40 para 32 de desenho
                 c.dc->DrawBitmap(b, D2D1::RectF(x + PITCH / 2 - 20, iy, x + PITCH / 2 + 20, iy + 40), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             aj::Text(c, Tr(items[i].name), D2D1::RectF(x + 2, iy + 42, x + PITCH - 2, iy + ROWH), g_lfSC, D2D1::ColorF(0, 0, 0, 0.85f));
             g_hits.push_back({ H_SIDE, D2D1::RectF(x, iy, x + PITCH, iy + ROWH), i });
@@ -1509,7 +1509,7 @@ void LeoPage(aj::Ctx& c, D2D1_SIZE_F s, float top) {
     for (int gi = 0; gi < (int)g_page.groups.size(); gi++) {
         auto& g = g_page.groups[gi];
         if (g.rows.empty() && g.title.empty()) continue;
-        if (gi > 0) {  // the engraved line between the groups (dark and the white thread underneath)
+        if (gi > 0) {  // a linha gravada entre os grupos (escura e o fio branco embaixo)
             y += 8;
             c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.14f));
             c.dc->FillRectangle(D2D1::RectF(x0, y, x1, y + 1), c.br);
@@ -1557,7 +1557,7 @@ void RenderLeopard() {
     if (all) LeoShowAll(c, s, TOOL_H); else LeoPage(c, s, TOOL_H);
     dc->PopAxisAlignedClip();
 
-    // "unified" bar: metal, title, window buttons and the tool row
+    // barra "unified": metal, título, botões da janela e a linha de ferramentas
     leopard::Metal(dc, D2D1::RectF(0, 0, s.width, TOOL_H), g_winActive, false, true);
     std::wstring title = all ? Tr(L"Preferências do Sistema") : Tr(g_page.title);
     LeoText(c, title, D2D1::RectF(80, 0, s.width - 80, 22), g_lfT, D2D1::ColorF(0, 0, 0, g_winActive ? 0.85f : 0.45f));
@@ -1569,14 +1569,14 @@ void RenderLeopard() {
         dc->FillEllipse(D2D1::Ellipse(p, 7, 7), br);
         semaforo::Gloss(dc, p, 7, br);
         g_hits.push_back({ H_LIGHT, D2D1::RectF(p.x - 9, p.y - 9, p.x + 9, p.y + 9), k });
-        if (!(g_winActive || g_hoverLights)) continue;  // active window: the × of the close is shown (order: the X of the corner)
+        if (!(g_winActive || g_hoverLights)) continue;  // janela ativa: o × do fechar fica à mostra (pedido: o X do canto)
         br->SetColor(D2D1::ColorF(0, 0, 0, 0.6f));
         float a = 2.6f;
         if (k == 0) { Line(dc, br, p.x - a, p.y - a, p.x + a, p.y + a, 1.2f); Line(dc, br, p.x - a, p.y + a, p.x + a, p.y - a, 1.2f); }
         else if (k == 1) Line(dc, br, p.x - 3.2f, p.y, p.x + 3.2f, p.y, 1.3f);
         else { Line(dc, br, p.x - 3.2f, p.y, p.x + 3.2f, p.y, 1.3f); Line(dc, br, p.x, p.y - 3.2f, p.x, p.y + 3.2f, 1.3f); }
     }
-    // ◀ ▶ segmented (clear metal frame)
+    // ◀ ▶ segmentados (moldura de metal claro)
     bool canBack = !all || g_histAt > 0, canFwd = g_histAt + 1 < (int)g_hist.size();
     D2D1_RECT_F seg = D2D1::RectF(10, 30, 62, 52);
     br->SetColor(D2D1::ColorF(1, 1, 1, 0.45f));
@@ -1609,7 +1609,7 @@ void RenderLeopard() {
     D2D1_RECT_F sb = D2D1::RectF(70, 30, 70 + std::max(84.f, TextWidth(sa, g_lfT) + 26), 52);
     LeoPill(c, sb, sa, true);
     g_hits.push_back({ (HitKind)H_SHOWALL, sb });
-    // search: white pill sunk with the magnifying glass; with focus, the blue ring
+    // busca: pílula branca afundada com a lupa; com o foco, o anel azul
     D2D1_RECT_F sr = D2D1::RectF(s.width - 180, 31, s.width - 12, 51);
     float srR = (sr.bottom - sr.top) / 2;
     if (g_searchFocus) {
@@ -1640,7 +1640,7 @@ void RenderLeopard() {
 
 // ================= Quadro
 void Render() {
-    if (Leo()) { RenderLeopard(); return; }  // Mac OS X Leopard: 10.5 System Preferences (own design)
+    if (Leo()) { RenderLeopard(); return; }  // Mac OS X Leopard: as Preferências do Sistema do 10.5 (desenho próprio)
     auto* dc = gfx::Begin(g_dpi);
     if (!dc) return;
     if (!g_round) {
@@ -1657,11 +1657,11 @@ void Render() {
     g_hits.clear();
     auto s = ClientDip();
 
-    // background: translucent sidebar (system acrylic) and opaque content
+    // fundo: barra lateral translúcida (acrílico do sistema) e conteúdo opaco
     float winR = g_tahoe ? tahoe::Radius(g_hwnd) : 0;
     bool winClip = g_tahoe && tahoe::PushWindowClip(dc, s, winR);
     if (Golden()) {
-        // Golden Gate: Sidebar is a column of color filled to the brim (without the Tahoe's float glass)
+        // Golden Gate: a barra lateral é uma coluna de cor cheia até a borda (sem o vidro flutuante do Tahoe)
         tahoe::SetPanel(g_hwnd, D2D1::RectF(0, 0, 0, 0), 0);
         br->SetColor(pal.side);
         dc->FillRectangle(D2D1::RectF(0, 0, SIDE_W, s.height), br);
@@ -1684,13 +1684,13 @@ void Render() {
     br->SetColor(pal.divider);
     dc->FillRectangle(D2D1::RectF(SIDE_W - 0.5f, 0, SIDE_W + 0.5f, s.height), br);
     }
-    // Leopard: The top bar is the "unified" metal of 10.5, from edge to edge (the three buttons and the title above)
+    // Leopard: a barra de cima é o metal "unified" do 10.5, de ponta a ponta (os três botões e o título por cima)
     if (!g_tahoe && tahoe::Leopard()) leopard::Metal(dc, D2D1::RectF(0, 0, s.width, TOOL_H), g_winActive, g_dark, true);
 
-    // content
-    // Golden Gate (macOS 27 appearance, 2x): boxes at 21 from the sidebar and 20.5 from the right, the first at 64.5 from the top
+    // conteúdo
+    // Golden Gate (Aparência do macOS 27, 2x): caixas a 21 da barra lateral e 20,5 da direita, a primeira a 64,5 do alto
     float x0 = SIDE_W + (Golden() ? 21.f : PAD), x1 = s.width - (Golden() ? 20.5f : PAD), w = x1 - x0;
-    // Tahoe: Content scrolls below Back/Next and Title (blurred scroll border), no opaque banner
+    // Tahoe: o conteúdo rola por baixo de Voltar/Avançar e do título (borda de rolagem desfocada), sem faixa opaca
     ID2D1DeviceContext* mainDc = dc;
     Marca(-1);
     ID2D1DeviceContext* cdc = g_tahoe ? tahoe::SceneBegin(mainDc, 0, s, g_dpi) : nullptr;
@@ -1701,7 +1701,7 @@ void Render() {
     for (int gi = 0; gi < (int)g_page.groups.size(); gi++) {
         auto& g = g_page.groups[gi];
         if (Golden() && !g.title.empty() && g.subtitle.empty()) {
-            // macOS 27: 57.5 between boxes, with the bold title centered 39.5 from the top box
+            // macOS 27: 57,5 entre as caixas, com o título em negrito centrado a 39,5 da caixa de cima
             if (gi > 0) { aj::Text(c, g.title, D2D1::RectF(x0 + 10, y + 30.5f, x1 - 10, y + 48.5f), g_tfBold, pal.text); y += 57.5f; }
             else { aj::Text(c, g.title, D2D1::RectF(x0 + 10, y, x1 - 10, y + 18), g_tfBold, pal.text); y += 25; }
         } else {
@@ -1727,7 +1727,7 @@ void Render() {
         if (g.box && box.bottom > clipTop - 10 && box.top < s.height + 10) {
             br->SetColor(pal.group);
             dc->FillRoundedRectangle(D2D1::RoundedRect(box, GroupR(), GroupR()), br);
-            if (!g_tahoe) {  // Tahoe: box just for tone, without contour
+            if (!g_tahoe) {  // Tahoe: caixa só pelo tom, sem contorno
                 br->SetColor(pal.groupLine);
                 dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(box.left + 0.5f, box.top + 0.5f, box.right - 0.5f, box.bottom - 0.5f), GroupR(), GroupR()), br, 1);
             }
@@ -1756,7 +1756,7 @@ void Render() {
         tahoe::SceneDraw(dc, 0, D2D1::RectF(SIDE_W + 0.5f, 0, s.width, s.height), TOOL_H + 10, D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.42f));
         Marca(1);
     } else {
-    // toolbar: arrows and title; line below when scrolling
+    // barra de ferramentas: setas e título; linha embaixo quando há rolagem
     br->SetColor(pal.content);
     dc->FillRectangle(D2D1::RectF(SIDE_W + 0.5f, 0, s.width, TOOL_H), br);
     }
@@ -1772,11 +1772,11 @@ void Render() {
         float bgAlpha = g_dark ? 0.20f : 0.12f;
         br->SetColor(D2D1::ColorF(1, 1, 1, bgAlpha));
         dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(btnX, btnY, btnX + btnW, btnY + btnH), rad, rad), br);
-        // fine edge
+        // Borda fina
         btnBr->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.40f : 0.25f));
         dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(btnX + 0.5f, btnY + 0.5f, btnX + btnW - 0.5f, btnY + btnH - 0.5f), rad - 0.5f, rad - 0.5f), btnBr, 0.5f);
         btnBr->Release();
-        // Draw X icon (simple lines)
+        // Desenhar ícone X (linhas simples)
         float lineW = 1.5f * g_scale;
         D2D1_POINT_2F lines[4] = {
             { btnX + 5 * g_scale, btnY + 3 * g_scale }, { btnX + btnW - 5 * g_scale, btnY + btnH - 3 * g_scale },
@@ -1790,9 +1790,9 @@ void Render() {
     if (!cdc && g_scroll > 1) { br->SetColor(g_dark ? D2D1::ColorF(0, 0, 0, 0.5f) : D2D1::ColorF(0, 0, 0, 0.1f)); dc->FillRectangle(D2D1::RectF(SIDE_W, TOOL_H - 1, s.width, TOOL_H), br); }
     bool canBack = g_histAt > 0, canFwd = g_histAt + 1 < (int)g_hist.size();
     if (g_tahoe) {
-        tahoe::Capsule(dc, br, D2D1::RectF(SIDE_W + 10, 8, SIDE_W + 82, 42), -1, g_dark);  // Back/Forward in a glass capsule
+        tahoe::Capsule(dc, br, D2D1::RectF(SIDE_W + 10, 8, SIDE_W + 82, 42), -1, g_dark);  // Voltar/Avançar numa cápsula de vidro
         br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.12f));
-        dc->FillRectangle(D2D1::RectF(SIDE_W + 46 - 0.5f, 17, SIDE_W + 46 + 0.5f, 33), br);  // divider between arrows
+        dc->FillRectangle(D2D1::RectF(SIDE_W + 46 - 0.5f, 17, SIDE_W + 46 + 0.5f, 33), br);  // divisória entre as setas
     }
     auto chev = [&](float cx, bool left, bool on) {
         br->SetColor(on ? pal.text2 : pal.text3);
@@ -1804,15 +1804,15 @@ void Render() {
     chev(SIDE_W + 64, false, canFwd);
     g_hits.push_back({ H_BACK, D2D1::RectF(SIDE_W + 14, 10, SIDE_W + 44, 40) });
     g_hits.push_back({ H_FWD, D2D1::RectF(SIDE_W + 50, 10, SIDE_W + 80, 40) });
-    if (!(Golden() && g_page.title == L"Geral"))  // macOS 27: General has no title in the bar (it has a large card)
+    if (!(Golden() && g_page.title == L"Geral"))  // macOS 27: a Geral não tem título na barra (tem o cartão grande)
         aj::Text(c, g_page.title, D2D1::RectF(SIDE_W + (g_tahoe ? 94 : 88), 0, s.width - 20, 50), g_tfTitle, pal.text);
 
-    if (g_tahoe && !Golden()) tahoe::Panel(dc, br, PanelRect(s.height), PanelR(), g_dark);  // Golden Gate: no floating panel
+    if (g_tahoe && !Golden()) tahoe::Panel(dc, br, PanelRect(s.height), PanelR(), g_dark);  // Golden Gate: sem painel flutuante
     if (float maxS = MaxScroll(); maxS > 0 && (GetTickCount() < g_barraAte || g_barraHover || g_barraPega >= 0) && !g_sheet.open) {
         float top, h, by, bh;
         BarraGeo(maxS, top, h, by, bh);
         bool largo = g_barraHover || g_barraPega >= 0;
-        if (largo) {  // the Mac rail when hovering the pointer
+        if (largo) {  // o trilho do Mac ao passar o ponteiro
             br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.05f));
             dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.width - 13, top, s.width - 2, top + h), 5.5f, 5.5f), br);
         }
@@ -1831,10 +1831,10 @@ void Render() {
 }
 
 const Hit* HitAt(D2D1_POINT_2F p) {
-    for (int i = (int)g_hits.size() - 1; i >= 0; i--) {  // top to bottom (last drawn first)
+    for (int i = (int)g_hits.size() - 1; i >= 0; i--) {  // de cima para baixo (o último desenhado primeiro)
         auto& h = g_hits[i];
         if (h.kind == H_ROW || h.kind == H_TOGGLE || h.kind == H_POPUP || h.kind == H_SLIDER || h.kind == H_LINK || h.kind == H_BUTTON || h.kind == H_CUSTOM)
-            if (p.y < TOOL_H || p.x < SIDE_W) continue;  // rows scrolled down the toolbar
+            if (p.y < TOOL_H || p.x < SIDE_W) continue;  // linhas roladas para baixo da barra de ferramentas
         if (h.kind == H_SIDE && p.y < SEARCH_Y + SEARCH_H + 6) continue;
         if (In(h.r, p)) return &h;
     }
@@ -1852,12 +1852,12 @@ void SliderTo(const Hit& h, float x) {
     aj::Row* r = RowOf(h);
     if (!r || !r->setF) return;
     D2D1_RECT_F t = SliderTrack(*r, h.r);
-    // h.r is the touch area (rail ± 10); recalculates the track from the original line
+    // h.r é a área de toque (trilho ± 10); recalcula o trilho a partir da linha original
     float v = std::clamp((x - (h.r.left + 10)) / std::max(1.f, (h.r.right - 10) - (h.r.left + 10)), 0.f, 1.f);
-    // macOS 27 (gg): the button moves every 10 pts towards the edges (DrawSlider); the same here, otherwise it stays outside the mouse
-    // (h.r is already the trail ± 10; the SliderTrack above expects the LINE, it is not useful here: with it the value would always be 0)
+    // macOS 27 (gg): o botão anda de 10 em 10 pt para dentro das pontas (DrawSlider); o mesmo aqui, senão ele fica fora do mouse
+    // (h.r já é o trilho ± 10; o SliderTrack de cima espera a LINHA, não serve aqui: com ele o valor dava sempre 0)
     if (r->gg) v = std::clamp((x - (h.r.left + 20)) / std::max(1.f, (h.r.right - 20) - (h.r.left + 20)), 0.f, 1.f);
-    // magnet in pattern: close to the mark (up to 6 pt), the button sticks to it
+    // ímã no padrão: perto da marca (até 6 pt), o botão gruda nela
     if (r->hasDef) {
         float d = SliderDefault(*r), w = std::max(1.f, (h.r.right - 10) - (h.r.left + 10));
         if (std::fabs(v - d) * w <= 6) v = d;
@@ -1907,7 +1907,7 @@ LRESULT HitTestNC(HWND h, LPARAM l) {
     }
     D2D1_POINT_2F d = ToDip(p.x, p.y);
     if (g_sheet.open) return HTCLIENT;
-    if (Leo()) {  // Leopard: the entire bar drags, minus the buttons, the search and the three window buttons
+    if (Leo()) {  // Leopard: a barra inteira arrasta, menos os botões, a busca e os três botões da janela
         if (d.y >= TOOL_H) return HTCLIENT;
         for (auto& hh : g_hits) if (d.x >= hh.r.left && d.x < hh.r.right && d.y >= hh.r.top && d.y < hh.r.bottom) return HTCLIENT;
         return HTCAPTION;
@@ -1921,14 +1921,14 @@ LRESULT HitTestNC(HWND h, LPARAM l) {
 void ApplyWindowTheme() {
     SIDE_W = g_tahoe ? (Golden() ? 231.f : 247.f) : 215.f;
     TOOL_H = Leo() ? 56.f : 52.f;
-    if (Leo()) SIDE_W = 0;  // Leopard: System Preferences has no sidebar (Show All) //Tahoe: 8 indent + 239 in panel; Golden Gate: 231 to the brim
+    if (Leo()) SIDE_W = 0;  // Leopard: as Preferências do Sistema não têm barra lateral (Mostrar Todos)  // Tahoe: 8 de recuo + 239 do painel; Golden Gate: 231 até a borda
     SIDE_ROW = g_tahoe ? 32.f : 28.f;
-    ROW_H = g_tahoe ? (Golden() ? 37.5f : 42.f) : 38.f;  // macOS 27: 37.5 lines (those with icon, 49)
+    ROW_H = g_tahoe ? (Golden() ? 37.5f : 42.f) : 38.f;  // macOS 27: linhas de 37,5 (as com ícone, 49)
     SEARCH_Y = Golden() ? 62.f : 52.f;
     ACCOUNT_Y = Golden() ? 96.f : 90.f;
     BOOL dark = g_dark;
-    DwmSetWindowAttribute(g_hwnd, 20 /*Dwmwa use immersive dark mode*/, &dark, sizeof(dark));
-    if (g_tahoe) {  // Tahoe: 26 pt corners with Composite glass (finder/tahoe.cpp)
+    DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
+    if (g_tahoe) {  // Tahoe: cantos de 26 pt com o vidro da Composição (finder/tahoe.cpp)
         tahoe::Frame(g_hwnd, true);
         RECT rc; GetClientRect(g_hwnd, &rc);
         tahoe::Size(g_hwnd, (float)rc.right, (float)rc.bottom, g_dark);
@@ -1939,15 +1939,15 @@ void ApplyWindowTheme() {
     tahoe::Frame(g_hwnd, false);
     shadow::SetRadius(0);
     COLORREF border = g_dark ? RGB(88, 88, 92) : RGB(196, 196, 200);
-    DwmSetWindowAttribute(g_hwnd, 34 /*Dwmwa border color*/, &border, sizeof(border));
-    // issue #235: missing Windows accent color at the top of the sidebar (see the same snippet in Finder)
-    COLORREF semBarra = 0xFFFFFFFE;  // Dwmwa color none
-    if (FAILED(DwmSetWindowAttribute(g_hwnd, 35 /*Dwmwa caption color*/, &semBarra, sizeof(semBarra)))) {
+    DwmSetWindowAttribute(g_hwnd, 34 /*DWMWA_BORDER_COLOR*/, &border, sizeof(border));
+    // issue #235: sem a cor de destaque do Windows no topo da barra lateral (ver o mesmo trecho no Finder)
+    COLORREF semBarra = 0xFFFFFFFE;  // DWMWA_COLOR_NONE
+    if (FAILED(DwmSetWindowAttribute(g_hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &semBarra, sizeof(semBarra)))) {
         COLORREF lateral = g_dark ? RGB(0x2D, 0x2D, 0x2F) : RGB(0xE9, 0xE9, 0xEA);
         DwmSetWindowAttribute(g_hwnd, 35, &lateral, sizeof(lateral));
     }
-    int backdrop = 3;  // DWMSBT_TRANSIENTWINDOW: system acrylic in sidebar
-    DwmSetWindowAttribute(g_hwnd, 38 /*Dwmwa systembackdrop type*/, &backdrop, sizeof(backdrop));
+    int backdrop = 3;  // DWMSBT_TRANSIENTWINDOW: acrílico do sistema na barra lateral
+    DwmSetWindowAttribute(g_hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &backdrop, sizeof(backdrop));
 }
 
 void CloseSheet() { g_sheet.open = false; g_sheet.field.SetText(L"", false); Invalidate(); }
@@ -1957,7 +1957,7 @@ void Click(D2D1_POINT_2F p, bool right) {
     if (!hp) { if (g_searchFocus) { g_searchFocus = false; Invalidate(); } return; }
     Hit h = *hp;
     if (h.kind != H_SEARCH && g_searchFocus) { g_searchFocus = false; }
-    if ((int)h.kind == H_SHOWALL) {  // Leopard: "Show All" (the panel grid)
+    if ((int)h.kind == H_SHOWALL) {  // Leopard: "Mostrar Todos" (a grade de painéis)
         g_leoAll = true; g_search.SetText(L"", false); UpdateSideVisible(); g_scroll = g_scrollTarget = 0; Invalidate(); return;
     }
     if (h.kind == H_BACK && Leo() && !g_leoAll && g_histAt <= 0) { g_leoAll = true; g_scroll = g_scrollTarget = 0; Invalidate(); return; }
@@ -2024,7 +2024,7 @@ void Click(D2D1_POINT_2F p, bool right) {
 }
 
 float MaxScroll() { return std::max(0.f, g_contentH - (ClientDip().height - TOOL_H)); }
-// the scroll indicator: rail (top, h) and chunk (by, bh), in DIP
+// o indicador de rolagem: trilho (top, h) e o pedaço (by, bh), em DIP
 void BarraGeo(float maxS, float& top, float& h, float& by, float& bh) {
     top = TOOL_H + 4; h = ClientDip().height - 6 - top;
     bh = std::max(28.f, h * h / (h + maxS)); by = top + (h - bh) * std::clamp(g_scroll / maxS, 0.f, 1.f);
@@ -2039,8 +2039,8 @@ void RolaPara(float y, bool suave) {
 }
 float SideMaxScroll() { return std::max(0.f, g_sideH - (ClientDip().height - ACCOUNT_Y)); }
 
-// Scrolling at the rhythm of the screen (issue #29: "scrolling stutters, especially in Settings"). The step came from SetTimer, which
-// Windows only delivers every ~15.6 ms: 64 steps per second off-screen (60, 120, 144 Hz), and scrolling
+// Rolagem no ritmo da tela (issue #29: "rolar engasga, principalmente nos Ajustes"). O passo vinha do SetTimer, que
+// o Windows só entrega a cada ~15,6 ms: 64 passos por segundo fora do compasso da tela (60, 120, 144 Hz), e a rolagem
 // dava trancos (medido: 67-74 quadros/s com o desenho em ~5 ms). Agora uma thread espera cada quadro do compositor
 // (DwmFlush) e pede um passo; o passo desenha na hora. Ela para quando a rolagem chega ao destino.
 const UINT WM_QUADRO = WM_APP + 77;
@@ -2057,9 +2057,9 @@ void LigaRelogio(HWND h) {
     }).detach();
 }
 
-bool PedidoRenomear(const std::wstring& id);  // Rename… from Dock and Launchpad (more below)
-// Position and size of the window between one opening and another (issue #236): %APPDATA%\Shell\ajustes-janela.txt com
-// "x y width height" in px. Out of the adjustments.txt on purpose: the Shell rereads everything every time it is written.
+bool PedidoRenomear(const std::wstring& id);  // Renomear… do Dock e do Launchpad (mais abaixo)
+// Posição e tamanho da janela entre uma abertura e outra (issue #236): %APPDATA%\Shell\ajustes-janela.txt com
+// "x y largura altura" em px. Fora do ajustes.txt de propósito: o Shell relê tudo a cada gravação dele.
 static std::wstring JanelaArq() {
     wchar_t ad[MAX_PATH] = {};
     if (!GetEnvironmentVariableW(L"APPDATA", ad, MAX_PATH)) return L"";
@@ -2074,7 +2074,7 @@ static void GuardaJanela(HWND h) {
     fwprintf(fp, L"%ld %ld %ld %ld\n", r.left, r.top, r.right - r.left, r.bottom - r.top);
     fclose(fp);
 }
-// stored, if it still fits on a monitor (the monitor may have come off) and is not smaller than the minimum
+// a guardada, se ainda cabe num monitor (o monitor pode ter saído) e não é menor que o mínimo
 static bool LeJanela(int& x, int& y, int& w, int& hh, float scale) {
     std::wstring f = JanelaArq(); if (f.empty()) return false;
     FILE* fp = nullptr;
@@ -2087,7 +2087,7 @@ static bool LeJanela(int& x, int& y, int& w, int& hh, float scale) {
     HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
     MONITORINFO mi{ sizeof(mi) };
     if (!mon || !GetMonitorInfoW(mon, &mi) || !IntersectRect(&inter, &r, &mi.rcWork)) return false;
-    if (inter.right - inter.left < 200 || inter.bottom - inter.top < 100) return false;  // almost all off screen
+    if (inter.right - inter.left < 200 || inter.bottom - inter.top < 100) return false;  // quase toda fora da tela
     x = a; y = std::max<int>(b, mi.rcWork.top); w = std::min<int>(c, mi.rcWork.right - mi.rcWork.left); hh = std::min<int>(d, mi.rcWork.bottom - mi.rcWork.top);
     return true;
 }
@@ -2096,8 +2096,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_QUADRO) {
         g_quadroPendente = false;
         if (!g_relogio) return 0;
-        WndProc(h, WM_TIMER, T_ANIM, 0);  // the same step as the timer
-        if (GetUpdateRect(h, nullptr, FALSE)) {  // draw now, on this board
+        WndProc(h, WM_TIMER, T_ANIM, 0);  // o mesmo passo do temporizador
+        if (GetUpdateRect(h, nullptr, FALSE)) {  // desenha já, neste quadro
             LARGE_INTEGER a, b; QueryPerformanceCounter(&a);
             Render(); ValidateRect(h, nullptr);
             QueryPerformanceCounter(&b);
@@ -2137,7 +2137,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return HTCLIENT;  // will be handled via WM_LBUTTONDOWN
         return HTCLIENT;
     }
-    case WM_NCLBUTTONDBLCLK:  // double click on the bar: the same animation as the green button
+    case WM_NCLBUTTONDBLCLK:  // duplo clique na barra: a mesma animação do botão verde
         if (w == HTCAPTION) { ampliacao::Alternar(h); return 0; }
         break;
     case WM_GETMINMAXINFO: {
@@ -2216,7 +2216,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             float maxS = MaxScroll(), top, hh, by, bh;
             BarraGeo(maxS, top, hh, by, bh);
             if (p.y >= by && p.y <= by + bh) { g_barraPega = p.y - by; SetCapture(h); Invalidate(); }
-            else RolaPara(g_scrollTarget + (p.y < by ? -1 : 1) * (ClientDip().height - TOOL_H - 40), true);  // the rail: a screen
+            else RolaPara(g_scrollTarget + (p.y < by ? -1 : 1) * (ClientDip().height - TOOL_H - 40), true);  // o trilho: uma tela
             return 0;
         }
         Click(p, false);
@@ -2242,8 +2242,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_TIMER:
         if (w == T_SLIDE) { FlushSlide(); return 0; }
-        if (w == T_BARRA) { KillTimer(h, T_BARRA); Invalidate(); return 0; }  // the scroll indicator disappears
-        if (w == T_FRENTE) {  // already showing (the Shell has finished the opening animation): forward for real
+        if (w == T_BARRA) { KillTimer(h, T_BARRA); Invalidate(); return 0; }  // o indicador de rolagem some
+        if (w == T_FRENTE) {  // já à mostra (o Shell terminou a animação de abrir): para a frente de verdade
             KillTimer(h, T_FRENTE);
             if (GetForegroundWindow() != h) { LiberaFrente(); SetForegroundWindow(h); }
             BringWindowToTop(h);
@@ -2259,7 +2259,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 Invalidate();
             }
         } else if (w == T_ANIM) {
-            // I go through real time (previously 30% per 15 ms tick: SetTimer runs at ~64 Hz and scrolling was jerky)
+            // passo pelo tempo real (antes 30% por tique de 15 ms: o SetTimer anda a ~64 Hz e a rolagem dava trancos)
             LARGE_INTEGER now; QueryPerformanceCounter(&now);
             double dt = g_rol.on ? (now.QuadPart - g_rol.ult.QuadPart) * 1000.0 / Qpf() : 15.0;
             if (g_rol.on) g_rol.ult = now;
@@ -2275,7 +2275,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     g_rol.parte[0] / q, g_rol.parte[1] / q, g_rol.parte[2] / q, g_rol.parte[3] / q, g_rol.parte[4] / q);
                 g_rol.on = false;
             }
-            if (g_scroll == g_scrollTarget) g_relogio = false;  // arrived: the rhythm thread for
+            if (g_scroll == g_scrollTarget) g_relogio = false;  // chegou: a thread do ritmo para
             if (g_scroll == g_scrollTarget && g_toggleAnim.empty()) KillTimer(h, T_ANIM);
             Invalidate();
         } else if (w == T_CARET) {
@@ -2285,8 +2285,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_KEYDOWN: {
         bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
-        if (ctrl && w == 'Q') { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }  // Cmd+Q (Ctrl+Q), as on Mac: exit Settings
-        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H /Cmd+M, como no Mac
+        if (ctrl && w == 'Q') { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac: sai do Ajustes
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
         if (g_sheet.open) {
             if (w == VK_ESCAPE) { CloseSheet(); return 0; }
             if (w == VK_RETURN) { auto f = g_sheet.ok; std::wstring t = g_sheet.field.text; CloseSheet(); if (f) f(t); return 0; }
@@ -2303,13 +2303,13 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (g_search.OnKey((UINT)w, shift, ctrl)) { g_caretAt = GetTickCount(); UpdateSideVisible(); Invalidate(); }
             return 0;
         }
-        if (w == VK_NEXT || w == VK_PRIOR || w == VK_HOME || w == VK_END || w == VK_SPACE) {  // scroll the content
+        if (w == VK_NEXT || w == VK_PRIOR || w == VK_HOME || w == VK_END || w == VK_SPACE) {  // rola o conteúdo
             float tela = ClientDip().height - TOOL_H - 40;
             float y = w == VK_HOME ? 0 : w == VK_END ? MaxScroll() : g_scrollTarget + ((w == VK_PRIOR || (w == VK_SPACE && shift)) ? -tela : tela);
             RolaPara(y, true);
             return 0;
         }
-        if (w == VK_UP || w == VK_DOWN) {  // walk through the sidebar
+        if (w == VK_UP || w == VK_DOWN) {  // anda pela barra lateral
             int cur = g_histAt >= 0 ? g_hist[g_histAt].side : -1;
             auto it = std::find(g_sideVisible.begin(), g_sideVisible.end(), cur);
             int pos = it == g_sideVisible.end() ? 0 : (int)(it - g_sideVisible.begin()) + (w == VK_DOWN ? 1 : -1);
@@ -2330,7 +2330,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Invalidate();
         return 0;
     }
-    case WM_COPYDATA: {  // another instance asked for a page
+    case WM_COPYDATA: {  // outra instância pediu uma página
         auto* cd = (COPYDATASTRUCT*)l;
         if (cd->dwData == 0x414A5354 && cd->cbData) {
             std::wstring id((const wchar_t*)cd->lpData, cd->cbData / sizeof(wchar_t));
@@ -2340,12 +2340,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (id == L"atualizacao") { int g = SidebarIndexFor(L"geral"); if (g >= 0) SelectSide(g); OpenUpdatePage(); }
         }
         if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-        LiberaFrente(); SetForegroundWindow(h);  // already open: forward even behind another app
+        LiberaFrente(); SetForegroundWindow(h);  // já aberta: para a frente mesmo atrás de outro app
         BringWindowToTop(h);
         return TRUE;
     }
     case WM_APP_REBUILD:
-        if (tahoe::Reload()) { g_tahoe = tahoe::On(); g_dark = ReadDark(); ApplyWindowTheme(); shadow::Update(); }  // Theme changed right here
+        if (tahoe::Reload()) { g_tahoe = tahoe::On(); g_dark = ReadDark(); ApplyWindowTheme(); shadow::Update(); }  // Tema trocado aqui mesmo
         if (g_drag.g < 0 && !ctxmenu::IsOpen()) ShowPage();
         Invalidate();
         return 0;
@@ -2369,10 +2369,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
-// Rename an app (Discord request, 11/24/2026): Dock and Launchpad open Settings with
-// --page="rename:<current name>|<key>|<key>..." (the keys of the icon itself: the .exe and the original name). The leaf
-// text is filled in; the new name goes to %APPDATA%\Shell\nomes-apps.txt ("key<TAB>name"), which the Shell rereads
-// alone. Empty = return to original name.
+// Renomear um app (pedido no Discord, 24/11/2026): o Dock e o Launchpad abrem os Ajustes com
+// --pagina="renomear:<nome atual>|<chave>|<chave>..." (as chaves do ícone próprio: o .exe e o nome original). A folha
+// de texto vem preenchida; o nome novo vai para %APPDATA%\Shell\nomes-apps.txt ("chave<TAB>nome"), que o Shell relê
+// sozinho. Vazio = volta ao nome original.
 bool PedidoRenomear(const std::wstring& id) {
     if (id.rfind(L"renomear:", 0) != 0) return false;
     std::vector<std::wstring> p;
@@ -2408,7 +2408,7 @@ bool PedidoRenomear(const std::wstring& id) {
             for (auto& l : linhas) fwprintf(fp, L"%ls\n", l.c_str());
             fclose(fp);
         }
-        if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {  // Dock and Launchpad redesign now
+        if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {  // o Dock e o Launchpad redesenham já
             static UINT m = RegisterWindowMessageW(L"ShellIconeMudou");
             PostMessageW(sh, m, 0, 0);
         }
@@ -2425,7 +2425,7 @@ std::wstring PageArg(int argc, wchar_t** argv) {
     return L"";
 }
 
-}  // Namespace
+}  // namespace
 
 int aj::Menu(D2D1_RECT_F anchor, const std::vector<std::wstring>& opts, int cur) {
     std::vector<ctxmenu::Item> items;
@@ -2447,7 +2447,7 @@ void aj::PopupBadge(Ctx& c, float cx, float cy) {
 
 void aj::ButtonFace(Ctx& c, D2D1_RECT_F b, const std::wstring& label) { DrawButton(c, b, label, true); }
 
-// Password request (Wi-Fi) and similar: sheet above the content, like on Mac.
+// Pedido de senha (Wi-Fi) e parecidos: folha por cima do conteúdo, como no Mac.
 void AskText(const std::wstring& title, const std::wstring& message, const std::wstring& okLabel, bool password,
              std::function<void(const std::wstring&)> ok, const std::wstring& prefill) {
     g_sheet.open = true;
@@ -2467,11 +2467,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     std::wstring page = PageArg(argc, argv);
     LocalFree(argv);
 
-    // a single window: if it is already open, it only takes you to the requested page
+    // uma janela só: se já está aberta, só leva para a página pedida
     if (HWND other = FindWindowW(L"AjustesJanela", nullptr)) {
         COPYDATASTRUCT cd{ 0x414A5354, (DWORD)(page.size() * sizeof(wchar_t)), (void*)page.c_str() };
         AllowSetForegroundWindow(ASFW_ANY);
-        // with timeout: Settings open and locked left this second process stopped forever
+        // com tempo-limite: o Ajustes aberto e travado deixava este segundo processo parado para sempre
         DWORD_PTR r = 0;
         SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &r);
         return 0;
@@ -2498,22 +2498,22 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hi;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));  // .exe icon (Settings.png)
+    wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));  // ícone do .exe (Settings.png)
     if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     wc.lpszClassName = L"AjustesJanela";
     RegisterClassExW(&wc);
 
-    // 715 x 640 pt, centered on the desktop
+    // 715 x 640 pt, centralizada na área de trabalho
     UINT dpi = GetDpiForSystem();
     g_dpi = (float)dpi; g_scale = g_dpi / 96.f;
     RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    const bool th0 = tahoe::On(), gg0 = th0 && tahoe::Golden();  // Tahoe: 801 × 625 (guide, section 43); macOS 27: 740×690 (capture)
+    const bool th0 = tahoe::On(), gg0 = th0 && tahoe::Golden();  // Tahoe: 801 × 625 (guia, seção 43); macOS 27: 740 × 690 (captura)
     int ww = (int)((gg0 ? 740 : th0 ? 801 : 715) * g_scale), wh = (int)(std::min(gg0 ? 690.f : th0 ? 625.f : 640.f, (wa.bottom - wa.top) / g_scale - 60) * g_scale);
     int wx = wa.left + (wa.right - wa.left - ww) / 2, wy = wa.top + (wa.bottom - wa.top - wh) / 2 - (int)(20 * g_scale);
-    if (LeJanela(wx, wy, ww, wh, g_scale)) wa.top = std::min<LONG>(wa.top, wy);  // how it was when closing (issue #236)
+    if (LeJanela(wx, wy, ww, wh, g_scale)) wa.top = std::min<LONG>(wa.top, wy);  // como estava ao fechar (issue #236)
     g_hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, wc.lpszClassName, TrPick(L"Ajustes do Sistema", L"System Settings"), WS_OVERLAPPEDWINDOW,
                              wx, std::max<int>(wy, wa.top), ww, wh, nullptr, nullptr, hi, nullptr);
-    ampliacao::Janela(g_hwnd);  // animated open and close (Shell animates)
+    ampliacao::Janela(g_hwnd);  // abrir e fechar animados (o Shell anima)
     g_dpi = (float)GetDpiForWindow(g_hwnd); g_scale = g_dpi / 96.f;
     MARGINS margins{ -1, -1, -1, -1 };
     DwmExtendFrameIntoClientArea(g_hwnd, &margins);
@@ -2532,22 +2532,22 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     g_hist.push_back({ std::max(start, 0), {} });
     g_histAt = 0;
     ShowPage();
-    g_leoAll = page.empty() && !firstRun;  // Leopard: opens in Show All, except on first use of Settings
+    g_leoAll = page.empty() && !firstRun;  // Leopard: abre no Mostrar Todos, exceto no primeiro uso do Ajustes
     if (page == L"atualizacao") OpenUpdatePage();
     PedidoRenomear(page);
 
-    // hidden (cloak) until the first frame was ready: without this the window would appear with the area of
-    // right still empty and transparent (what was behind appeared through it for a few frames)
+    // escondida (cloak) até o primeiro quadro estar pronto: sem isso a janela aparecia com a área da
+    // direita ainda vazia e transparente (o que estava atrás aparecia através dela por alguns quadros)
     BOOL cloak = TRUE;
-    DwmSetWindowAttribute(g_hwnd, 13 /*Dwmwa cloak*/, &cloak, sizeof(cloak));
+    DwmSetWindowAttribute(g_hwnd, 13 /*DWMWA_CLOAK*/, &cloak, sizeof(cloak));
     ShowWindow(g_hwnd, SW_SHOW);
     SetForegroundWindow(g_hwnd);
     Render();
     DwmFlush();
-    ampliacao::Revelar(g_hwnd);  // open animated (the Shell shows it at the end) or already
+    ampliacao::Revelar(g_hwnd);  // abrir animado (o Shell mostra no fim) ou já
     SetTimer(g_hwnd, T_REFRESH, 2500, nullptr);
-    // opened by the Dock (the Shell is not in front to pass the turn): the SetForegroundWindow up there, with the
-    // window still hidden, it wouldn't start and Settings opened behind the front app
+    // aberta pelo Dock (o Shell não está na frente para passar a vez): o SetForegroundWindow lá em cima, com a
+    // janela ainda escondida, não pegava e os Ajustes abriam atrás do app da frente
     SetTimer(g_hwnd, T_FRENTE, 350, nullptr);
 
     MSG msg;

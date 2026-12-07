@@ -1,5 +1,5 @@
-// What the Settings pages read and change in Windows. Public APIs only, except IPolicyConfig
-// (change the default sound device), which is the same interface used by Windows itself.
+// O que as páginas do Ajustes leem e mudam no Windows. Só APIs públicas, exceto IPolicyConfig
+// (trocar o dispositivo de som padrão), que é a mesma interface usada pelo próprio Windows.
 #include "ajustes.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -58,12 +58,12 @@ std::wstring Trim(std::wstring s) {
     while (!s.empty() && iswspace(s.back())) s.pop_back();
     size_t i = 0; while (i < s.size() && iswspace(s[i])) i++;
     s = s.substr(i);
-    std::wstring r; bool sp = false;  // repeated spaces (processor name)
+    std::wstring r; bool sp = false;  // espaços repetidos (nome do processador)
     for (wchar_t c : s) { if (c == L' ') { if (!sp) r += c; sp = true; } else { r += c; sp = false; } }
     return r;
 }
 
-// ----Like
+// ---- Som
 Com<IMMDeviceEnumerator> Enumerator() {
     Com<IMMDeviceEnumerator> e;
     CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&e));
@@ -96,7 +96,7 @@ MIDL_INTERFACE("f8679f50-850a-41cf-9c72-430f290290c8") IPolicyConfig : public IU
 };
 const CLSID CLSID_PolicyConfigClient = { 0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 } };
 
-// ----And in
+// ---- Wi-Fi
 HANDLE Wlan() {
     static HANDLE h = nullptr;
     if (!h) { DWORD ver = 0; if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) h = nullptr; }
@@ -130,7 +130,7 @@ std::wstring XmlEscape(const std::wstring& s) {
 std::map<std::wstring, DOT11_AUTH_ALGORITHM> g_wifiAuth;
 std::map<std::wstring, std::wstring> g_wifiProfile;
 
-// ----Energy
+// ---- Energia
 const GUID SUB_VIDEO = { 0x7516b95f, 0xf776, 0x4464, { 0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99 } };
 const GUID VIDEO_OFF = { 0x3c0bc021, 0xc8a8, 0x4e07, { 0xa9, 0x73, 0x6b, 0x14, 0xcb, 0xcb, 0x2b, 0x7e } };
 const GUID SUB_SLEEP = { 0x238c9fa8, 0x0aad, 0x41ed, { 0x83, 0xf4, 0x97, 0xbe, 0x24, 0x2c, 0x8f, 0x20 } };
@@ -151,11 +151,11 @@ void WritePower(const GUID& sub, const GUID& set, int minutes) {
     if (PowerGetActiveScheme(nullptr, &scheme) != ERROR_SUCCESS) return;
     PowerWriteACValueIndex(nullptr, scheme, &sub, &set, minutes * 60);
     PowerWriteDCValueIndex(nullptr, scheme, &sub, &set, minutes * 60);
-    PowerSetActiveScheme(nullptr, scheme);  // Apply
+    PowerSetActiveScheme(nullptr, scheme);  // aplica
     LocalFree(scheme);
 }
 
-// ----Brightness (DDC/CI): slow reading and writing, so in the background
+// ---- Brilho (DDC/CI): leitura e escrita lentas, então em segundo plano
 std::atomic<float> g_bright{ -2 };
 std::atomic<float> g_brightWant{ -1 };
 std::atomic<bool> g_brightBusy{ false };
@@ -179,9 +179,9 @@ void BrightWorker() {
     g_brightBusy = false;
 }
 
-}  // Namespace
+}  // namespace
 
-// ================= Which
+// ================= Som
 float sys::Volume() {
     IAudioEndpointVolume* v = EndpointVolume(eRender);
     float f = 0; if (v) { v->GetMasterVolumeLevelScalar(&f); v->Release(); }
@@ -243,7 +243,7 @@ bool sys::SetDefaultAudio(const std::wstring& id) {
     return ok;
 }
 
-// ================= And loyal
+// ================= Wi-Fi
 bool sys::WifiPresent() { GUID g; return WlanIf(g); }
 
 std::wstring sys::WifiCurrent() {
@@ -259,7 +259,7 @@ std::vector<sys::WifiNet> sys::WifiNetworks() {
     std::vector<WifiNet> r;
     GUID g; if (!WlanIf(g)) return r;
     static DWORD lastScan = 0;
-    if (GetTickCount() - lastScan > 8000) { lastScan = GetTickCount(); WlanScan(Wlan(), &g, nullptr, nullptr, nullptr); }  // result arrives in the next reading
+    if (GetTickCount() - lastScan > 8000) { lastScan = GetTickCount(); WlanScan(Wlan(), &g, nullptr, nullptr, nullptr); }  // resultado chega na próxima leitura
     PWLAN_AVAILABLE_NETWORK_LIST list = nullptr;
     if (WlanGetAvailableNetworkList(Wlan(), &g, 0, nullptr, &list) != ERROR_SUCCESS || !list) return r;
     for (DWORD i = 0; i < list->dwNumberOfItems; i++) {
@@ -271,7 +271,7 @@ std::vector<sys::WifiNet> sys::WifiNetworks() {
         bool known = (n.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) != 0;
         if (known) g_wifiProfile[ssid] = n.strProfileName;
         g_wifiAuth[ssid] = n.dot11DefaultAuthAlgorithm;
-        if (it != r.end()) {  // the same network appears with and without a profile: together
+        if (it != r.end()) {  // a mesma rede aparece com e sem perfil: junta
             it->connected |= connected; it->known |= known; it->signal = std::max<int>(it->signal, n.wlanSignalQuality);
             continue;
         }
@@ -329,7 +329,7 @@ std::vector<sys::BtDev> sys::BluetoothDevices() {
     return r;
 }
 
-// ================= Network
+// ================= Rede
 std::vector<sys::NetIf> sys::Interfaces() {
     std::vector<NetIf> r;
     ULONG sz = 32 * 1024;
@@ -362,7 +362,7 @@ std::vector<sys::NetIf> sys::Interfaces() {
     return r;
 }
 
-// ================= Energy
+// ================= Energia
 int sys::PowerMode() {
     using Fn = DWORD(WINAPI*)(GUID*);
     static Fn get = (Fn)GetProcAddress(LoadLibraryW(L"powrprof.dll"), "PowerGetEffectiveOverlayScheme");
@@ -389,7 +389,7 @@ bool sys::HasBattery(int* percent, bool* charging) {
     return true;
 }
 
-// ================= Screens
+// ================= Telas
 float sys::Brightness() {
     if (g_bright == -2) {
         g_bright = -1;
@@ -457,11 +457,11 @@ bool sys::SetRefreshRate(int hz) {
 }
 float sys::ScaleFactor() { return GetDpiForSystem() / 96.f; }
 
-// ================= Background image
+// ================= Imagem de fundo
 std::wstring sys::Wallpaper() {
     Com<IDesktopWallpaper> dw;
     if (FAILED(CoCreateInstance(__uuidof(DesktopWallpaper), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) {
-        // without Explorer (Shell with explorer=0) the interface does not exist: the registry has the same path
+        // sem o Explorador (Shell com explorer=0) a interface não existe: o registro tem o mesmo caminho
         wchar_t buf[1024]; DWORD cb = sizeof(buf);
         return RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper", RRF_RT_REG_SZ, nullptr, buf, &cb) == ERROR_SUCCESS ? std::wstring(buf) : std::wstring();
     }
@@ -478,16 +478,16 @@ bool sys::SetWallpaper(const std::wstring& p) {
         ? SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)p.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE
         : SUCCEEDED(dw->SetWallpaper(nullptr, p.c_str()));
     if (ok) {
-        // Warns after effective change: a crash in Windows should not disable the current video.
+        // Avisa após a alteração efetiva: uma falha no Windows não deve desativar o vídeo atual.
         if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {
-            COPYDATASTRUCT cd{ 0x4C504150 /*'papl'*/, (DWORD)((p.size() + 1) * sizeof(wchar_t)), (void*)p.c_str() };
+            COPYDATASTRUCT cd{ 0x4C504150 /*'PAPL'*/, (DWORD)((p.size() + 1) * sizeof(wchar_t)), (void*)p.c_str() };
             DWORD_PTR r = 0;
             SendMessageTimeoutW(sh, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 300, &r);
         }
     }
     return ok;
 }
-// setting mode: DESKTOP_WALLPAPER_POSITION <-> WallpaperStyle/TileWallpaper do registration (or that or Gravel Explorer)
+// modo de ajuste: DESKTOP_WALLPAPER_POSITION <-> WallpaperStyle/TileWallpaper do registro (o que o Explorador grava)
 int sys::WallpaperFit() {
     Com<IDesktopWallpaper> dw;
     DESKTOP_WALLPAPER_POSITION pos = DWPOS_FILL;
@@ -507,7 +507,7 @@ void sys::SetWallpaperFit(int pos) {
                    case DWPOS_FIT: style = L"6"; break; case DWPOS_SPAN: style = L"22"; break; }
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallpaperStyle", REG_SZ, style, (DWORD)(wcslen(style) + 1) * 2);
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"TileWallpaper", REG_SZ, tile, (DWORD)(wcslen(tile) + 1) * 2);
-    std::wstring cur = sys::Wallpaper();  // reapply to warn (Shell table rereads the record)
+    std::wstring cur = sys::Wallpaper();  // reaplica para avisar (a mesa do Shell relê o registro)
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)cur.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 }
 std::vector<std::wstring> sys::WallpaperChoices() {
@@ -527,7 +527,7 @@ std::vector<std::wstring> sys::WallpaperChoices() {
         } while (FindNextFileW(h, &fd) && r.size() < 120);
         FindClose(h);
     };
-    // only wallpaper folders (not the photos and screenshots in the Pictures folder) and the current background folder
+    // só pastas de papel de parede (não as fotos e capturas de tela da pasta Imagens) e a do fundo atual
     std::wstring cur = Wallpaper();
     if (!cur.empty()) scan(cur.substr(0, cur.find_last_of(L'\\')), 0, scan);
     PWSTR pics = nullptr;
@@ -554,7 +554,7 @@ std::vector<std::wstring> sys::WallpaperChoices() {
     return r;
 }
 
-// ================= About
+// ================= Sobre
 const sys::Info& sys::About() {
     static Info i;
     static bool done = false;
@@ -571,7 +571,7 @@ const sys::Info& sys::About() {
     const wchar_t* cv = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
     std::wstring product = RegStr(HKEY_LOCAL_MACHINE, cv, L"ProductName");
     int build = _wtoi(RegStr(HKEY_LOCAL_MACHINE, cv, L"CurrentBuild").c_str());
-    if (build >= 22000 && product.find(L"Windows 10") == 0) product.replace(0, 10, L"Windows 11");  // the record still says 10
+    if (build >= 22000 && product.find(L"Windows 10") == 0) product.replace(0, 10, L"Windows 11");  // o registro ainda diz 10
     i.windows = product + L" " + RegStr(HKEY_LOCAL_MACHINE, cv, L"DisplayVersion");
     swprintf_s(buf, L"%d.%lu", build, RegDword(HKEY_LOCAL_MACHINE, cv, L"UBR", 0));
     i.build = buf;
@@ -603,7 +603,7 @@ std::vector<sys::Disk> sys::Disks() {
     return r;
 }
 
-// ================= Starting Items
+// ================= Itens de início
 static const wchar_t* RUN = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t* APPROVED = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
@@ -634,7 +634,7 @@ void sys::SetStartupEnabled(const std::wstring& name, bool on) {
     RegCloseKey(k);
 }
 
-// ================= Appearance
+// ================= Aparência
 static const wchar_t* PERSONALIZE = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 int sys::Theme() { return RegDword(HKEY_CURRENT_USER, PERSONALIZE, L"AppsUseLightTheme", 1) ? 0 : 1; }
 void sys::SetTheme(int t) {
@@ -660,18 +660,18 @@ bool sys::ButtonsSwapped() { return GetSystemMetrics(SM_SWAPBUTTON) != 0; }
 void sys::SetButtonsSwapped(bool s) { SystemParametersInfoW(SPI_SETMOUSEBUTTONSWAP, s, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE); }
 int sys::WheelLines() { UINT v = 3; SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &v, 0); return (int)v; }
 void sys::SetWheelLines(int n) { SystemParametersInfoW(SPI_SETWHEELSCROLLLINES, std::clamp(n, 1, 20), nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE); }
-// the saved value (with the Shell running the current one is turned off: the Shell fits it, see src\shell\encaixe.cpp)
+// o valor gravado (com o Shell rodando o do momento fica desligado: quem encaixa é o Shell, ver src\shell\encaixe.cpp)
 bool sys::SnapEnabled() {
     wchar_t v[8] = L"1"; DWORD n = sizeof(v);
     RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WindowArrangementActive", RRF_RT_REG_SZ, nullptr, v, &n);
     return v[0] != L'0';
 }
 void sys::SetSnapEnabled(bool on) {
-    SystemParametersInfoW(0x0083 /*Spi setwinarranging*/, on, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-    if (on && FindWindowW(L"ShellMensagens", nullptr)) SystemParametersInfoW(0x0083, FALSE, nullptr, 0);  // recorded on; in the session the Shell fits
+    SystemParametersInfoW(0x0083 /*SPI_SETWINARRANGING*/, on, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    if (on && FindWindowW(L"ShellMensagens", nullptr)) SystemParametersInfoW(0x0083, FALSE, nullptr, 0);  // gravado ligado; na sessão o Shell encaixa
 }
 
-// ================= Users and printers
+// ================= Usuários e impressoras
 std::vector<std::wstring> sys::LocalUsers() {
     std::vector<std::wstring> r;
     LPBYTE buf = nullptr; DWORD read = 0, total = 0;
