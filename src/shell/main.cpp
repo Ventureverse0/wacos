@@ -96,6 +96,8 @@ static DWORD g_capKey;      // tecla do atalho da Captura de Tela ainda segurada
 static bool g_fullHook = true;  // false: o gancho só existe para a tela de bloqueio (tecla Windows do Launchpad desligada)
 const UINT WM_APP_VOLUME = WM_APP + 42;
 const UINT WM_APP_SIRI = WM_APP + 45;  // Win+S
+const UINT WM_APP_HIDEOTHERS = WM_APP + 46;  // Win+Alt+H: o Cmd+Option+H do Mac (Ocultar Outros)
+const UINT WM_APP_CICLOJANELAS = WM_APP + 47;  // Win+`: o Cmd+` do Mac (próxima janela do mesmo app)
 static bool g_volumeKeys = true;  // ajuste volume_mac: teclas de volume com o aviso do Mac (0 = o Windows trata)
 
 static std::atomic_bool g_swapLeftModifiers, g_macSpaceKeys, g_stopOtherMappings, g_remapBlocked;
@@ -245,6 +247,21 @@ static LRESULT CALLBACK KeyHook(int code, WPARAM w, LPARAM l) {
             if (!win && g_winDown && GetAsyncKeyState(VK_LWIN) >= 0 && GetAsyncKeyState(VK_RWIN) >= 0) {
                 g_winDown = false; g_capKey = 0; g_macKeyVk = 0;
             }
+            if (g_macKeys && down && k->vkCode == VK_OEM_COMMA && GetAsyncKeyState(VK_CONTROL) < 0 &&
+                GetAsyncKeyState(VK_MENU) >= 0 && GetAsyncKeyState(VK_SHIFT) >= 0) {
+                // Ctrl+, nos nossos apps = o Cmd+, do Mac: abre os Ajustes do Sistema. O Finder fica com a tecla dele
+                // (no Mac o Cmd+, abre os ajustes do app da frente, e o Finder tem os dele)
+                HWND rootc = GetAncestor(GetForegroundWindow(), GA_ROOT);
+                HWND ownerc = rootc ? GetAncestor(rootc, GA_ROOTOWNER) : nullptr;
+                if (rootc && !apps::IsShellWindow(rootc) && !apps::IsShellWindow(ownerc)) {
+                    App* ac = apps::OfWindow(ownerc ? ownerc : rootc);
+                    if (!ac) ac = apps::OfWindow(rootc);
+                    if (ac && !apps::OurName(ac->exe).empty() && _wcsicmp(ac->exe.c_str(), L"wacosfinder.exe") != 0) {
+                        PostMessageW(g_msg, WM_APP_SETTINGS, 0, 0);
+                        return 1;
+                    }
+                }
+            }
             if (g_altTab && k->vkCode != VK_LMENU && k->vkCode != VK_RMENU && k->vkCode != VK_MENU && GetAsyncKeyState(VK_MENU) >= 0) {
                 g_altTab = false;
                 PostMessageW(g_msg, WM_APP_SWITCH_END, 0, 0);
@@ -381,10 +398,24 @@ static LRESULT CALLBACK KeyHook(int code, WPARAM w, LPARAM l) {
                 g_macKeyVk = down ? k->vkCode : 0;
                 if (!g_winCombo) g_winCombo = g_winEaten = true;
                 return 1;
+            } else if (g_macKeys && g_winDown && down && k->vkCode == 'H' && GetAsyncKeyState(VK_MENU) < 0 &&
+                       GetAsyncKeyState(VK_CONTROL) >= 0 && GetAsyncKeyState(VK_SHIFT) >= 0) {
+                // Win+Alt+H: o Cmd+Option+H do Mac (Ocultar Outros) — todos os apps somem menos o da frente
+                if (g_macKeyVk != k->vkCode) PostMessageW(g_msg, WM_APP_HIDEOTHERS, 0, 0);
+                g_macKeyVk = k->vkCode;
+                g_winCombo = g_winEaten = true;
+                return 1;
+            } else if (g_macKeys && g_winDown && down && (!g_winCombo || g_winEaten) && k->vkCode == VK_OEM_3 &&
+                       GetAsyncKeyState(VK_CONTROL) >= 0 && GetAsyncKeyState(VK_SHIFT) >= 0 && GetAsyncKeyState(VK_MENU) >= 0) {
+                // Win+`: o Cmd+` do Mac (passa para a próxima janela do mesmo app)
+                if (g_macKeyVk != k->vkCode) PostMessageW(g_msg, WM_APP_CICLOJANELAS, 0, 0);
+                g_macKeyVk = k->vkCode;
+                g_winCombo = g_winEaten = true;
+                return 1;
             } else if (g_macKeyVk && k->vkCode == g_macKeyVk && !down) {
                 g_macKeyVk = 0;
                 return 1;
-            } else if (g_macKeys && g_winDown && down && (!g_winCombo || g_winEaten) && (k->vkCode == 'Q' || (k->vkCode == 'H' && !g_winHVoz) || k->vkCode == 'W') &&
+            } else if (g_macKeys && g_winDown && down && (!g_winCombo || g_winEaten) && (k->vkCode == 'Q' || (k->vkCode == 'H' && !g_winHVoz) || k->vkCode == 'W' || k->vkCode == 'M') &&
                        GetAsyncKeyState(VK_CONTROL) >= 0 && GetAsyncKeyState(VK_SHIFT) >= 0 && GetAsyncKeyState(VK_MENU) >= 0) {
                 // Win+Q encerra o app da frente, Win+H oculta, Win+W fecha a janela (como Cmd no Mac). Segurando o
                 // Win, cada toque vale de novo; a repetição da tecla segurada não conta
@@ -1486,6 +1517,11 @@ static LRESULT CALLBACK MsgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             PostMessageW(root, WM_SYSCOMMAND, SC_CLOSE, 0);
             return 0;
         }
+        if (w == 'M') {  // minimiza só a janela da frente (Cmd+M do Mac; no Mac o app continua por cima no Dock)
+            Log(L"atalho Win+M: minimizando a janela %p", root);
+            PostMessageW(root, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+            return 0;
+        }
         apps::Refresh();
         App* a = apps::OfWindow(GetAncestor(root, GA_ROOTOWNER));
         if (!a) a = apps::OfWindow(root);
@@ -1499,6 +1535,31 @@ static LRESULT CALLBACK MsgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             apps::Hide(*a);
         }
         dock::Update();
+        return 0;
+    }
+    case WM_APP_HIDEOTHERS: {  // Cmd+Option+H: tudo some menos o app da frente
+        HWND fg = GetForegroundWindow();
+        HWND root = fg ? GetAncestor(fg, GA_ROOT) : nullptr;
+        apps::Refresh();
+        App* keep = root ? apps::OfWindow(GetAncestor(root, GA_ROOTOWNER)) : nullptr;
+        if (!keep && root) keep = apps::OfWindow(root);
+        for (auto& a : apps::list) if (&a != keep) apps::Hide(a);
+        dock::Update();
+        return 0;
+    }
+    case WM_APP_CICLOJANELAS: {  // Cmd+`: próxima janela do mesmo app (a lista de janelas do app)
+        HWND fg = GetForegroundWindow();
+        HWND root = fg ? GetAncestor(fg, GA_ROOT) : nullptr;
+        if (!root || apps::IsShellWindow(root)) return 0;
+        apps::Refresh();
+        App* a = apps::OfWindow(root);
+        if (!a || a->wins.size() < 2) return 0;
+        size_t cur = 0;
+        for (size_t i = 0; i < a->wins.size(); i++) if (a->wins[i].hwnd == root) cur = i;
+        HWND next = a->wins[(cur + 1) % a->wins.size()].hwnd;
+        if (IsIconic(next)) shell::Restaurar(next);
+        SetForegroundWindow(next);
+        Log(L"atalho Win+`: %ls, janela %p", a->name.c_str(), next);
         return 0;
     }
     case WM_APP_LOCK:

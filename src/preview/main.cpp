@@ -997,7 +997,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             case 'S': Export(); return 0;
             case 'Z': if (g_markup && !g_anns.empty()) { g_anns.pop_back(); g_dirty = true; InvalidateRect(h, nullptr, FALSE); } return 0;
             case 'A': if (GetKeyState(VK_SHIFT) < 0) { SetMarkup(!g_markup); return 0; } break;
-            case 'W': PostMessageW(h, WM_CLOSE, 0, 0); return 0;
+            case 'W': case 'Q': PostMessageW(h, WM_CLOSE, 0, 0); return 0;  // Cmd+Q (Ctrl+Q), como no Mac
+            case 'H': case 'M': ShowWindow(h, SW_MINIMIZE); return 0;  // Cmd+H / Cmd+M, como no Mac
             case 'P': Action(B_PRINT); return 0;
             case 'R': if (!g_pdf) { g_rot = (g_rot + 1) % 4; ClampScroll(); InvalidateRect(h, nullptr, FALSE); } return 0;
             case 'L': Action(B_ROT); return 0;

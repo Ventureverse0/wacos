@@ -454,6 +454,7 @@ bool TopColor(int barPx, float& r, float& g, float& b, bool baixo = false);
 bool Papel(void*& key, int& w, int& h, RECT& tela, std::vector<BYTE>& px);
 bool Standalone();                      // sem Explorador agora (qualquer thread)
 bool PapelAnimado();                    // papel de parede animado atrás da mesa transparente (qualquer thread)
+bool PapelAnimadoProprio();             // vídeo do papel de parede animado desenhado pela própria mesa (qualquer thread)
 void WallpaperNow(const std::wstring& path);  // o Ajustes escolheu este papel de parede: mostra já
 void DepoisDoJogo();                    // modo jogo acabou: refaz a mesa se a tela mudou durante o jogo
 // App antigo da Loja (UWP: Segurança do Windows...) não abre sem o Explorador (a janela dele vem de uma peça
@@ -545,6 +546,7 @@ std::wstring Path();
 }
 namespace pilhas {  // Pilhas do Dock (pilhas.cpp): Downloads em Leque, Grade ou Lista, como no Mac
 void Show(POINT anchorScreen);  // anchor: centro de cima do ícone
+void ShowFolder(POINT anchorScreen, const std::wstring& pasta);  // pasta do Dock: o painel navegando a pasta
 void ShowApps(POINT anchorScreen);  // Leopard: a pasta Aplicativos da Dock como Pilha em Grade
 void Menu(POINT anchorScreen);  // botão direito: ordenar, ver como, exibir como (pasta/pilha), abrir a pasta
 bool IsOpen();

@@ -79,8 +79,10 @@ int g_vaoE = 0, g_vaoD = 0;      // barra embaixo: o trecho do Dock na linha del
 HWND g_fg;                       // janela do app ativo (fora as nossas)
 std::wstring g_appName = L"Finder";
 std::vector<std::wstring> g_titles;   // menus do app ativo
+std::vector<int> g_hmenuIndices;    // índice real no HMENU para cada título visível
 HMENU g_hmenu;                   // menu Win32 real do app (se tiver)
 bool g_finderActive = true;
+bool g_onDesktop = true;         // mesa/tela inicial ativa (sem janela de app na frente)
 IDWriteTextFormat *g_tf, *g_tfBold, *g_tfIcon, *g_tfBadge;
 
 // Como no Mac, a barra mostra pouca coisa: os ícones de bandeja só aparecem se o usuário fixar
@@ -197,7 +199,6 @@ const KeyCmd g_keyCmds[] = {
     { 1041, L"Avançar", L"Alt+→", { VK_MENU, VK_RIGHT } },
     { 1042, L"Pasta Superior", L"Ctrl+↑", { VK_CONTROL, VK_UP } },
     { 1043, L"Ir para a Pasta…", L"Ctrl+Shift+G", { VK_CONTROL, VK_SHIFT, 'G' } },
-    { 1050, L"Ajuda", L"F1", { VK_F1 } },
     { 1051, L"Ajustes…", L"Ctrl+,", { VK_CONTROL, VK_OEM_COMMA } },
     // menus próprios dos apps sem menu Win32 (AppMenus): os atalhos do Windows de cada um
     { 5001, L"Nova Janela Anônima", L"Ctrl+Shift+N", { VK_CONTROL, VK_SHIFT, 'N' } },
@@ -227,11 +228,9 @@ const KeyCmd g_keyCmds[] = {
     { 5041, L"Selecionar Aba Anterior", L"Ctrl+Shift+Tab", { VK_CONTROL, VK_SHIFT, VK_TAB } },
     { 5050, L"Downloads", L"Ctrl+J", { VK_CONTROL, 'J' } },
     { 5051, L"Gerenciador de Tarefas", L"Shift+Esc", { VK_SHIFT, VK_ESCAPE } },
-    { 5060, L"Central de Ajuda", L"F1", { VK_F1 } },
     { 5070, L"Refazer", L"Ctrl+Shift+Z", { VK_CONTROL, VK_SHIFT, 'Z' } },
     { 5071, L"Recarregar", L"Ctrl+R", { VK_CONTROL, 'R' } },
     { 5072, L"Busca Rápida", L"Ctrl+K", { VK_CONTROL, 'K' } },
-    { 5073, L"Atalhos de Teclado", L"Ctrl+/", { VK_CONTROL, VK_DIVIDE } },
     { 5080, L"Nova Conversa", L"Ctrl+N", { VK_CONTROL, 'N' } },
     { 5081, L"Novo Grupo", L"Ctrl+Shift+N", { VK_CONTROL, VK_SHIFT, 'N' } },
     // Spotify
@@ -1350,7 +1349,7 @@ void BarGlass(HWND bar) {
     const bool leoClear = liquid::Leopard() && shell::Setting(L"barra_translucida", L"1") == L"1";
     if (liquid::Leopard() && !leoClear) { ui::Acrylic(bar, 0xFFE6E6E6u); return; }
     if (!leoClear)
-    if (BarBackground()) { ui::Acrylic(bar, ui::Dark() ? 0x40141414u : 0x55F4F4F4u); return; }  // vidro bem claro: o papel de parede aparece, como no Mac
+    if (BarBackground()) { ui::Acrylic(bar, ui::Dark() ? 0x2612141Cu : 0x34F4F7FCu); return; }  // vidro semitransparente (glassmorphism): o papel de parede aparece suave por baixo
     // sem fundo: o DWM só respeita o alfa do que a barra desenha (nada de desfoque)
     struct ACCENT_POLICY { int state, flags; DWORD gradient; int anim; };
     struct WCA_DATA { int attr; PVOID data; SIZE_T size; };
@@ -1501,11 +1500,37 @@ void Render() {
     if (liquid::On() && !bgOn0) fgc = dark ? D2D1::ColorF(1, 1, 1, 0.96f) : D2D1::ColorF(0, 0, 0, 0.90f);
     ID2D1SolidColorBrush* br = nullptr;
     bool liquid = backdrop::Liquid(), bgOn = BarBackground();
-    D2D1_COLOR_F veil = dark ? D2D1::ColorF(0.06f, 0.06f, 0.07f, 0.18f) : D2D1::ColorF(1, 1, 1, 0.26f);
-    if (liquid) veil.a = backdrop::Current().tinted ? veil.a : veil.a * 0.35f;
-    if (!bgOn || leo) veil.a = 0;  // sem fundo (Tahoe): só o papel de parede atrás; Leopard: o degradê do Render é o fundo todo
+    const bool reduce = backdrop::Current().reduce;
+    D2D1_COLOR_F veil = dark ? D2D1::ColorF(0.06f, 0.06f, 0.08f, 0.14f) : D2D1::ColorF(1, 1, 1, 0.18f);
+    if (liquid) veil.a = backdrop::Current().tinted ? veil.a : veil.a * 0.45f;
+    if (leo) veil.a = 0;  // Leopard: o degradê do Render é o fundo todo
     rt->CreateSolidColorBrush(veil, &br);
-    rt->FillRectangle(D2D1::RectF(0, 0, W, H), br);  // tinta leve por cima do acrílico
+    if (veil.a > 0) rt->FillRectangle(D2D1::RectF(0, 0, W, H), br);  // tinta leve por cima do acrílico/vidro
+    if (!leo && !reduce) {
+        // Glassmorphism semitransparente na barra superior: brilho especular suave em cima e borda translúcida embaixo
+        const float topA = dark ? 0.11f : 0.30f;
+        const float midA = dark ? 0.05f : 0.14f;
+        const float botA = dark ? 0.12f : 0.10f;
+        D2D1_GRADIENT_STOP gst[3] = {
+            { 0.0f, dark ? D2D1::ColorF(1, 1, 1, topA) : D2D1::ColorF(1, 1, 1, topA) },
+            { 0.52f, dark ? D2D1::ColorF(0.10f, 0.11f, 0.16f, midA) : D2D1::ColorF(0.95f, 0.97f, 1.0f, midA) },
+            { 1.0f, dark ? D2D1::ColorF(0.05f, 0.06f, 0.10f, botA) : D2D1::ColorF(0.90f, 0.94f, 1.0f, botA) }
+        };
+        ID2D1GradientStopCollection* gsc = nullptr;
+        ID2D1LinearGradientBrush* glb = nullptr;
+        if (SUCCEEDED(rt->CreateGradientStopCollection(gst, 3, &gsc)) &&
+            SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { 0, H }), gsc, &glb)))
+            rt->FillRectangle(D2D1::RectF(0, 0, W, H), glb);
+        if (glb) glb->Release();
+        if (gsc) gsc->Release();
+        float px = 1 / sc;
+        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.18f : 0.46f));
+        rt->FillRectangle(D2D1::RectF(0, 0, W, px), br);
+        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.12f : 0.36f));
+        rt->FillRectangle(D2D1::RectF(0, H - 2 * px, W, H - px), br);
+        br->SetColor(D2D1::ColorF(0, 0, 0, dark ? 0.24f : 0.08f));
+        rt->FillRectangle(D2D1::RectF(0, H - px, W, H), br);
+    }
     if (leo) {
         // Leopard: a barra de menus translúcida do 10.5 — branco leitoso que deixa o papel de parede passar um pouco,
         // um tom mais cinza embaixo, o fio de luz no alto e a linha escura embaixo (a "sombra" da barra)
@@ -1527,11 +1552,6 @@ void Render() {
         br->SetColor(D2D1::ColorF(0, 0, 0, 0.62f));
         rt->FillRectangle(D2D1::RectF(0, H - px, W, H), br);
     }
-    if (liquid && bgOn) {  // Liquid Glass: sem degradê branco; só um fio fraco embaixo, como no Tahoe
-        float px = 1 / sc;
-        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.08f : 0.18f));
-        rt->FillRectangle(D2D1::RectF(0, H - px, W, H), br);
-    }
     g_hits.clear();
     // Embaixo, o meio da linha é do Dock: o que é da esquerda acaba em limE e o da direita começa em limD
     float limE = W, limD = 0;
@@ -1549,16 +1569,12 @@ void Render() {
             if (gs) gs->Release();
             return;
         }
-        if (liquid::On()) {  // Tahoe (vídeo do macOS 26): o item aberto ganha uma cápsula de vidro clara
-            br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.24f) : D2D1::ColorF(1, 1, 1, 0.55f));
-            float rad = (H - 4) / 2;
-            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 1, 2, r.right - 1, H - 2), rad, rad), br);
-            br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.18f : 0.45f));  // o fio de luz da borda
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 1.5f, 2.5f, r.right - 1.5f, H - 2.5f), rad - 0.5f, rad - 0.5f), br, 0.8f);
-            return;
-        }
-        br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.20f) : D2D1::ColorF(0, 0, 0, 0.10f));
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, 2, r.right, H - 2), 4, 4), br);
+        // Cápsula de vidro semitransparente para o item ativo (glassmorphism)
+        br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.22f) : D2D1::ColorF(1, 1, 1, 0.50f));
+        float rad = (H - 4) / 2;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 1, 2, r.right - 1, H - 2), rad, rad), br);
+        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.22f : 0.48f));  // o fio de luz da borda
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 1.5f, 2.5f, r.right - 1.5f, H - 2.5f), rad - 0.5f, rad - 0.5f), br, 0.8f);
     };
     auto add = [&](D2D1_RECT_F r, Kind k, int i) {
         litNow = false;
@@ -1903,27 +1919,23 @@ const std::vector<MenuDef>* AppMenus(App* app) {
         { L"Favoritos", { 5030, 0, 5031, 5032 } },
         { L"Aba", { 5040, 5041 } },
         { L"Janela", { 5050, 5051 } },
-        { L"Ajuda", { 5060 } },
     };
     static const std::vector<MenuDef> discord = {
         { L"Editar", { 1010, 5070, 0, 1012, 1013, 1014, 1015 } },
         { L"Visualizar", { 5071, 5072, 0, 5015, 5016, 5017 } },
         { L"Janela", {} },
-        { L"Ajuda", { 5073 } },
     };
     static const std::vector<MenuDef> whatsapp = {
         { L"Arquivo", { 5080, 5081, 0, 1003 } },
         { L"Editar", { 1010, 1011, 0, 1012, 1013, 1014, 1015, 0, 1016 } },
         { L"Visualizar", { 5015, 5016, 5017 } },
         { L"Janela", {} },
-        { L"Ajuda", {} },
     };
     static const std::vector<MenuDef> electron = {  // Claude e afins: editar e zoom (o padrão do Electron)
         { L"Arquivo", { 1001, 0, 1003 } },
         { L"Editar", { 1010, 5070, 0, 1012, 1013, 1014, 1015 } },
         { L"Visualizar", { 5071, 0, 5015, 5016, 5017 } },
         { L"Janela", {} },
-        { L"Ajuda", {} },
     };
     // o programa da janela ativa (o App do Chrome casa pelo AUMID e pode vir sem o .exe)
     static HWND s_fg; static std::wstring s_path;  // a barra pergunta a cada atualização: lido uma vez por janela
@@ -1951,7 +1963,6 @@ const std::vector<MenuDef>* AppMenus(App* app) {
         { L"Visualizar", { 5015, 5016, 5017 } },
         { L"Reprodução", { 5101, 5102, 5103, 0, 5104, 5105, 0, 5106, 5107 } },
         { L"Janela", {} },
-        { L"Ajuda", {} },
     };
     static const std::vector<MenuDef> vscode = {
         { L"Arquivo", { 5120, 5121, 0, 1002, 0, 1004, 5122, 0, 5123 } },
@@ -1961,7 +1972,6 @@ const std::vector<MenuDef>* AppMenus(App* app) {
         { L"Ir", { 5130, 5131 } },
         { L"Executar", { 5132, 5133 } },
         { L"Janela", {} },
-        { L"Ajuda", {} },
     };
     if (n == L"spotify.exe") return &spotify;
     if (n == L"code.exe" || n == L"cursor.exe" || n == L"code - insiders.exe") return &vscode;
@@ -1969,14 +1979,15 @@ const std::vector<MenuDef>* AppMenus(App* app) {
 }
 
 std::vector<std::wstring> GenericTitles(App* app) {
+    if (g_onDesktop) return {};  // Na mesa/tela inicial, os menus só aparecem quando um app está aberto
     if (!g_finderActive)
         if (auto* defs = AppMenus(app)) {
             std::vector<std::wstring> t;
             for (auto& d : *defs) t.push_back(Tr(d.title));
             return t;
         }
-    if (g_finderActive) return { Tr(L"Arquivo"), Tr(L"Editar"), Tr(L"Visualizar"), Tr(L"Ir"), Tr(L"Janela"), Tr(L"Ajuda") };
-    return { Tr(L"Arquivo"), Tr(L"Editar"), Tr(L"Janela"), Tr(L"Ajuda") };
+    if (g_finderActive) return { Tr(L"Arquivo"), Tr(L"Editar"), Tr(L"Visualizar"), Tr(L"Ir"), Tr(L"Janela") };
+    return { Tr(L"Arquivo"), Tr(L"Editar"), Tr(L"Janela") };
 }
 
 std::vector<ctxmenu::Item> GenericMenu(const std::wstring& title, App* app) {
@@ -2013,7 +2024,6 @@ std::vector<ctxmenu::Item> GenericMenu(const std::wstring& title, App* app) {
         }
         return v;
     }
-    if (title == Tr(L"Ajuda")) return { K(1050) };
     return {};
 }
 
@@ -2052,7 +2062,11 @@ std::vector<ctxmenu::Item> LogoMenu() {
 
 std::vector<ctxmenu::Item> AppMenu(App* a) {
     std::wstring n = a ? a->name : g_appName;
-    return { I(Tr(L"Sobre ") + n, 200), Sep(), K(1051), Sep(), I(Tr(L"Ocultar ") + n, 201), I(Tr(L"Ocultar Outros"), 202), I(Tr(L"Mostrar Tudo"), 203), Sep(), I(Tr(L"Encerrar ") + n, 204) };
+    // os atalhos que já funcionam (Ctrl+Q/Ctrl+H nos apps, Win+Alt+H no Shell): o menu mostra, como no Mac
+    ctxmenu::Item ocultar = I(Tr(L"Ocultar ") + n, 201); ocultar.shortcut = L"Ctrl+H";
+    ctxmenu::Item outros = I(Tr(L"Ocultar Outros"), 202); outros.shortcut = L"Win+Alt+H";
+    ctxmenu::Item encerrar = I(Tr(L"Encerrar ") + n, 204); encerrar.shortcut = L"Ctrl+Q";
+    return { I(Tr(L"Sobre ") + n, 200), Sep(), K(1051), Sep(), ocultar, outros, I(Tr(L"Mostrar Tudo"), 203), Sep(), encerrar };
 }
 
 
@@ -2178,10 +2192,11 @@ void Click(D2D1_POINT_2F p, bool right) {
     case K_APP: ShowAt(hit, AppMenu(app), [&](int id) { Run(id, app); }); break;
     case K_MENU:
         if (g_hmenu && IsMenu(g_hmenu)) {
-            HMENU sub = GetSubMenu(g_hmenu, h.index);
+            int idx = (h.index >= 0 && h.index < (int)g_hmenuIndices.size()) ? g_hmenuIndices[h.index] : h.index;
+            HMENU sub = GetSubMenu(g_hmenu, idx);
             if (!sub) break;
             if (g_lendoMenu.exchange(true)) break;  // já lendo outro menu (issue #115)
-            HWND target = g_fg, bar = Cur(); HMENU top = g_hmenu; int idx = h.index;
+            HWND target = g_fg, bar = Cur(); HMENU top = g_hmenu;
             std::thread([bar, hit, target, top, sub, idx] {
                 SendMessageTimeoutW(target, WM_INITMENU, (WPARAM)top, 0, SMTO_ABORTIFHUNG, 200, nullptr);
                 SendMessageTimeoutW(target, WM_INITMENUPOPUP, (WPARAM)sub, idx, SMTO_ABORTIFHUNG, 200, nullptr);
@@ -2423,7 +2438,7 @@ std::map<HWND, HWND> g_vidro;  // barra -> janela de vidro atrás dela
 // lista de janelas e remontar o fundo inteiro; o Set igual ainda redesenhava a peça)
 struct VidroUlt { RECT r{}; bool white = false, ok = false; };
 std::map<HWND, VidroUlt> g_vidroUlt;
-bool GlassBarOn() { return backdrop::Liquid() && !liquid::Leopard() && shell::Setting(L"barra_vidro", L"0") == L"1"; }
+bool GlassBarOn() { return backdrop::Liquid() && !liquid::Leopard() && shell::Setting(L"barra_vidro", L"1") != L"0"; }
 LRESULT CALLBACK VidroProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_NCHITTEST) return HTTRANSPARENT;
@@ -2463,7 +2478,7 @@ void SyncVidro(HWND bar) {
     // logo atrás da barra (o vidro não passa por cima de nada além dela); só se mudou ou se algo entrou entre os dois
     if (!same || GetWindow(bar, GW_HWNDNEXT) != v) SetWindowPos(v, bar, r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (same) return;
-    D2D1_COLOR_F tint = white ? D2D1::ColorF(0.12f, 0.12f, 0.13f, 0.26f) : D2D1::ColorF(0.98f, 0.98f, 0.99f, 0.34f);
+    D2D1_COLOR_F tint = white ? D2D1::ColorF(0.08f, 0.09f, 0.14f, 0.22f) : D2D1::ColorF(0.95f, 0.96f, 1.0f, 0.28f);
     backdrop::Set(v, (float)w, (float)h, 0.f, tint);
     u.r = r; u.white = white; u.ok = true;
 }
@@ -2906,18 +2921,33 @@ bool menubar::Create(HINSTANCE hi) {
 }
 
 void menubar::Update() {
+    auto isVisibleReal = [](HWND h) {
+        if (!h || !IsWindow(h) || !IsWindowVisible(h) || IsIconic(h)) return false;
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+        return true;
+    };
     HWND fg = GetForegroundWindow();
-    if (fg && !apps::IsShellWindow(fg)) {
+    if (!fg) {
+        g_onDesktop = true; g_finderActive = true; g_fg = nullptr;
+    } else if (!apps::IsShellWindow(fg)) {
         HWND root = GetAncestor(fg, GA_ROOTOWNER);
         if (root) fg = root;
         wchar_t cls[64] = {}; GetClassNameW(fg, cls, 64);
-        bool desktop = mesa::IsDeskClass(cls) || !wcscmp(cls, L"Shell_TrayWnd");
-        if (desktop) { g_finderActive = true; g_fg = nullptr; }
-        else if (fg != g_fg) {
-            g_fg = fg;
-            App* a = apps::OfWindow(fg);
-            g_finderActive = a && a->finder;
+        bool desktop = mesa::IsDeskClass(cls) || !wcscmp(cls, L"Shell_TrayWnd") ||
+                       !wcscmp(cls, L"Shell_SecondaryTrayWnd") || !wcscmp(cls, L"SequoiaMesaControle");
+        if (desktop || !isVisibleReal(fg)) {
+            g_onDesktop = true; g_finderActive = true; g_fg = nullptr;
+        } else {
+            g_onDesktop = false;
+            if (fg != g_fg) {
+                g_fg = fg;
+                App* a = apps::OfWindow(fg);
+                g_finderActive = a && a->finder;
+            }
         }
+    } else if (!isVisibleReal(g_fg)) {
+        g_onDesktop = true; g_finderActive = true; g_fg = nullptr;
     }
     App* a = ActiveApp();
     g_appName = a ? (a->finder ? a->name : apps::NomeVisivel(a->name, a->exe.empty() ? a->id : a->exe)) : L"Finder";
@@ -2925,13 +2955,20 @@ void menubar::Update() {
     g_hmenu = (g_fg && !g_finderActive) ? GetMenu(g_fg) : nullptr;
     if (!g_hmenu && g_fg && !g_finderActive) g_hmenu = (HMENU)GetPropW(g_fg, L"MacJanelaMenu");  // tirada da janela pela MacJanela.dll
     g_titles.clear();
+    g_hmenuIndices.clear();
     if (g_hmenu && IsMenu(g_hmenu)) {
         int n = GetMenuItemCount(g_hmenu);
+        std::wstring helpLocal = Tr(L"Ajuda");
+        auto eqNoCase = [](const std::wstring& s1, const std::wstring& s2) {
+            return s1.size() == s2.size() && _wcsicmp(s1.c_str(), s2.c_str()) == 0;
+        };
         for (int k = 0; k < n; k++) {
             wchar_t buf[128] = {};
             GetMenuStringW(g_hmenu, k, buf, 127, MF_BYPOSITION);
-            if (buf[0]) g_titles.push_back(Clean(buf));
-            else g_titles.push_back(L"?");
+            std::wstring title = buf[0] ? Clean(buf) : L"?";
+            if (eqNoCase(title, L"Help") || eqNoCase(title, L"Ajuda") || eqNoCase(title, helpLocal)) continue;
+            g_titles.push_back(title);
+            g_hmenuIndices.push_back(k);
         }
     } else {
         g_hmenu = nullptr;

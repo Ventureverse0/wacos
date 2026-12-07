@@ -1984,6 +1984,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (w == '3') SetMode(M_PROG);
             else if (w == 'R' && g_mode != M_PROG) { g_rpn = !g_rpn; g_stack.clear(); g_entering = false; g_toks.clear(); g_done = false; BuildKeys(); SaveSettings(); }
             else if (w == 'W' || w == 'Q') PostMessageW(h, WM_CLOSE, 0, 0);
+            else if (w == 'H' || w == 'M') ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
             else if (w == 'S') ToggleSidebar();
             Invalidate();
             return 0;

@@ -1,4 +1,5 @@
-# On every commit to main: checks that WacOS builds (build.cmd plus the 32/64-bit title bar DLLs).
+# On every commit to main: checks that WacOS builds every target (shell + apps, the 32/64-bit title-bar
+# DLLs, the dialog DLL and the tray prototype) and that every expected binary was produced.
 # Releases are published from the author's PC with tools\publicar.ps1: the full package carries the SF fonts,
 # macOS sounds and cursor, which are not in this repository.
 name: build
@@ -14,8 +15,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build
+      - name: Build shell and apps
         shell: cmd
-        run: |
-          call build.cmd || exit /b 1
-          call build.cmd janelas || exit /b 1
+        run: call build.cmd || exit /b 1
+
+      - name: Build title-bar DLLs (32/64-bit)
+        shell: cmd
+        run: call build.cmd janelas || exit /b 1
+
+      - name: Build dialog DLL
+        shell: cmd
+        run: call build.cmd dialogo || exit /b 1
+
+      - name: Build tray prototype
+        shell: cmd
+        run: call build.cmd bandeja || exit /b 1
+
+      - name: Verify every artifact was produced
+        shell: powershell
+        run: ./tools/verificar-binarios.ps1

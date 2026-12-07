@@ -1,4 +1,4 @@
-﻿// Tema macOS Tahoe (Liquid Glass) nos apps fora do Shell: Finder e Ajustes do Sistema.
+// Tema macOS Tahoe (Liquid Glass) nos apps fora do Shell: Finder e Ajustes do Sistema.
 // Ligado em Ajustes do Sistema > Aparência > Tema (liquid_glass=1 em %APPDATA%\Shell\ajustes.txt);
 // desligado, nada daqui é usado e as janelas ficam como no Sequoia.
 //
@@ -291,6 +291,15 @@ void tahoe::Size(HWND h, float wpx, float hpx, bool dark) {
         // 35 % de branco (0,29 × fundo + 0,675: 71 % de 0,95). Reduzir transparência: quase opaco.
         float a = g_reduce ? 0.97f : dark ? 0.74f : 0.71f;
         it->second.tint.Color(Col(dark ? D2D1::ColorF(0.176f, 0.176f, 0.185f, a) : D2D1::ColorF(0.95f, 0.95f, 0.955f, a)));
+    } catch (...) {}
+}
+
+void tahoe::SetTint(HWND h, D2D1_COLOR_F c) {
+    auto it = g_wins.find(h);
+    if (it == g_wins.end()) return;
+    try {
+        if (g_reduce) c.a = std::max(c.a, 0.94f);
+        it->second.tint.Color(Col(c));
     } catch (...) {}
 }
 

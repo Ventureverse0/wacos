@@ -580,7 +580,7 @@ bool g_pollSoPapel = false; // a montagem pedida agora é só pelo papel de pare
 // Notificações rolando por cima dela): depois de uma montagem lenta o vidro esperava até 1 s e ficava para trás. Agora
 // só vale com um papel de parede animado de verdade (a mesa transparente, ou quadros da mesa do Explorador).
 std::atomic<bool> st_deskExplorer{ false };  // o último quadro "só papel de parede" veio da Progman/WorkerW
-bool PapelVivo() { return mesa::PapelAnimado() || st_deskExplorer.load(); }
+bool PapelVivo() { return mesa::PapelAnimado() || mesa::PapelAnimadoProprio() || st_deskExplorer.load(); }
 double PapelGap() { return PapelVivo() ? g_papelGap : 33.0; }
 std::mutex st_mx;
 void Dump();

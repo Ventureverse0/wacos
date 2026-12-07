@@ -1556,7 +1556,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         if (ctrl && w == 'F') { g_searchFocus = true; SetTimer(h, 2, 530, nullptr); Invalidate(); return 0; }
-        if (ctrl && w == 'W') { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
+        if (ctrl && (w == 'W' || w == 'Q')) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
         if (ctrl && w == 'I') { OpenSheet(SH_INFO); return 0; }
         if (ctrl && w >= '1' && w <= '6') { SetTab((int)(w - '1')); return 0; }
         if (g_searchFocus) {

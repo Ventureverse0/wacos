@@ -1792,7 +1792,7 @@ ui::GpuSurface s;
 bool glass, open;
 std::wstring cat, query;  // categoria escolhida ("" = todos) e o texto da busca
 float scroll, contentH;
-struct GHit { int kind; int v; D2D1_RECT_F r; };  // kind 0 categoria (v: índice, -1 todos), 1 controle (v: índice em CTLS), 2 OK
+struct GHit { int kind; int v; D2D1_RECT_F r; };  // kind 0 categoria (v: índice, -1 todos), 1 controle (v: índice em CTLS)
 std::vector<GHit> hits;
 std::vector<std::wstring> cats;
 IDWriteTextFormat *tfLabel, *tfSide, *tfHead, *tfFoot, *tfBtn;
@@ -1886,11 +1886,6 @@ void Paint() {
     br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.08f));
     dc->FillRectangle(D2D1::RectF(SW + 8, GH - FOOT, GW - 8, GH - FOOT + 1), br);
     Text(dc, br, Tr(L"Clique ou arraste um controle para a Central de Controle."), D2D1::RectF(SW + 22, GH - FOOT, GW - 90, GH - 4), tfFoot, text2);
-    D2D1_RECT_F ok = D2D1::RectF(GW - 78, GH - FOOT + 10, GW - 18, GH - 12);
-    br->SetColor(D2D1::ColorF(0.04f, 0.52f, 1, 1));
-    dc->FillRoundedRectangle(D2D1::RoundedRect(ok, 13, 13), br);
-    Text(dc, br, Tr(L"OK"), ok, tfBtn, D2D1::ColorF(1, 1, 1, 1));
-    hits.push_back({ 2, 0, ok });
     liquid::Rim(dc, D2D1::RectF(0, 0, GW, GH), 24, dark);
     br->Release();
     ui::GpuEnd(s);
@@ -1935,7 +1930,6 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (hh.kind == 1 && pt.y >= GH - FOOT) continue;  // por baixo do rodapé
             if (hh.kind == 0) { cat = hh.v < 0 ? L"" : cats[hh.v]; scroll = 0; Paint(); }
             else if (hh.kind == 1) { pressItem = hh.v; pressPt = pt; dragging = false; SetCapture(h); }  // clique ou arrastar
-            else EndEdit();
             return 0;
         }
         return 0;

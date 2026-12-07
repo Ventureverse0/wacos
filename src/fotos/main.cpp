@@ -797,7 +797,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int cols = 1; if (g_cells.size() > 1) { float top = g_cells[0].r.top; for (size_t i = 1; i < g_cells.size() && g_cells[i].r.top == top; i++) cols++; }
         if (ctrl && (w == VK_OEM_PLUS || w == VK_ADD)) Zoom(1.2f);
         else if (ctrl && (w == VK_OEM_MINUS || w == VK_SUBTRACT)) Zoom(1 / 1.2f);
-        else if (ctrl && w == 'W') DestroyWindow(h);
+        else if (ctrl && (w == 'W' || w == 'Q')) DestroyWindow(h);  // Cmd+Q (Ctrl+Q), como no Mac
+        else if (ctrl && (w == 'H' || w == 'M')) ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
         else if (w == VK_RETURN || w == VK_SPACE) OpenSel();
         else if (w == VK_OEM_PERIOD) ToggleFav();
         else if (w == VK_DELETE) Trash();

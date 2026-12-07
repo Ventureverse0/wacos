@@ -735,6 +735,7 @@ bool SpecialKey(WPARAM vk) {
         if (vk == 'N') { NewWindow(g_isCmd); return true; }
         if (vk == 'W') { PostMessageW(g_hwnd, WM_CLOSE, 0, 0); return true; }
     }
+    if (ctrl && vk == 'Q') { PostMessageW(g_hwnd, WM_CLOSE, 0, 0); return true; }  // Cmd+Q (Ctrl+Q), como no Mac: sai do Terminal
     if (ctrl && !shift && vk == 'V') { Paste(); return true; }  // Ctrl+V cola (como Cmd+V)
     if (ctrl && !shift && vk == 'C' && g_hasSel) { CopySelection(); g_hasSel = false; Invalidate(); return true; }  // com seleção: copia
     if (ctrl && vk == 'K' && !shift) { g_scr.history.clear(); g_view = 0; Send("\x0c"); return true; }  // Cmd+K: limpa a rolagem

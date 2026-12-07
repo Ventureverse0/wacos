@@ -461,7 +461,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if ((ctrl && w == 'F') || (w == 'F' && l == 1)) SetFull(!g_full);
         else if (w == VK_ESCAPE && g_full) SetFull(false);
         else if (ctrl && w == 'O') OpenDialog();
-        else if (ctrl && w == 'W') DestroyWindow(h);
+        else if (ctrl && (w == 'W' || w == 'Q')) DestroyWindow(h);  // Cmd+Q (Ctrl+Q), como no Mac
+        else if (ctrl && (w == 'H' || w == 'M')) ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
         else if (w == VK_HOME) Seek(0);
         Poke();
         return 0;

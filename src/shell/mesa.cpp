@@ -34,7 +34,10 @@
 #include <mutex>
 #include <thread>
 #include <cmath>
+#include <wtsapi32.h>
+#include <powerbase.h>  // PowerRegisterSuspendResumeNotification (suspender/retomar)
 #include "../comum/idioma.h"
+#include "papel_animado.h"
 
 void BeginEditAt(int idx);  // renomear no lugar (F2), mais abaixo
 
@@ -80,6 +83,16 @@ DWORD g_uwpIdleSince;        // desde quando não há app da Loja aberto
 // atrás da nossa). Os apps antigos da Loja (Segurança do Windows...) só abrem com ele, e sem as idas e vindas
 // do Explorador (que travaram o Shell em 09/11/2026).
 std::atomic<bool> g_fundo;
+
+// Papel de parede animado próprio: pausa quando a tela apaga, o PC suspende, a sessão trava ou um app fica em tela
+// cheia. Os avisos chegam na janela de controle (WM_POWERBROADCAST/WM_WTSSESSION_CHANGE) e o estado da tela cheia é
+// conferido no tique (Tick).
+const GUID GUID_TELA_APAGADA = { 0x6FE69556, 0x704A, 0x47A0, { 0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47 } };
+HPOWERNOTIFY g_telaNotif;
+HPOWERNOTIFY g_suspNotif;
+bool g_telaLigada = true;
+bool g_sessaoTravada;
+bool g_telaCheia;
 
 // A janela da mesa do Explorador mais de cima (Progman ou WorkerW): a nossa fica logo acima dela
 HWND TopExplorerDesk() {
@@ -924,7 +937,7 @@ void RefreshLiveLabels();  // abaixo, depois do LabelBox
 // de parede atrás do nome: se for claro, o nome sai escuro. No papel de parede animado o papel de parede não está na
 // mesa: vale a medida da tela (acima).
 bool LabelOnLight(const D2D1_RECT_F& lb) {
-    if (g_live) { auto it = g_liveLight.find(LabelKey(lb)); return it != g_liveLight.end() && it->second; }
+    if (g_live || papelanim::Ativo()) { auto it = g_liveLight.find(LabelKey(lb)); return it != g_liveLight.end() && it->second; }
     Mon* p = Primary();
     if (!p || !p->wallDC || !p->wall) return false;
     static HDC dc = nullptr; static HBITMAP bmp = nullptr; static BYTE* bits = nullptr;
@@ -1045,6 +1058,7 @@ void SetLive(bool on) {
         return;
     }
     g_live = on;
+    papelanim::DefinirPausa(papelanim::PausaOutroPapel, on);  // com papel de parede de terceiros, o nosso para
     if (on) { if (HideExplorerIcons()) Log(L"mesa: ícones da mesa do Explorador escondidos (papel de parede animado)"); }
     else if (RestoreExplorerIcons()) Log(L"mesa: ícones da mesa do Explorador de volta");
     for (auto& m : g_mons) {
@@ -1064,6 +1078,8 @@ void Paint(Mon& m) {
     if (m.bufDC && m.wallDC) {
         RECT u = ps.rcPaint;
         BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
+        // o vídeo do papel de parede animado vai no mesmo DIB, embaixo dos ícones (o resto do desenho não muda)
+        if (papelanim::Ativo()) papelanim::Desenhar(m.bufDC, W, H, &u);
         if (m.primary && m.rt) {
             // o desenho só no pedaço que mudou: ligado à tela inteira, o EndDraw copiava a tela toda a cada movimento
             // do mouse (o retângulo de seleção travava em telas grandes; Reddit, 21/11/2026)
@@ -1721,6 +1737,7 @@ bool DeskExists() { return !g_mons.empty(); }
 
 void DestroyDesk() {
     if (!DeskExists()) return;
+    papelanim::Parar();  // solta a thread, o Media Foundation e os quadros antes de fechar as janelas
     if (g_edit) EndEdit(false);
     StopWatch();
     g_iconGen++;
@@ -1795,6 +1812,7 @@ void CreateDesk() {
     LoadPositions();
     Reload();
     StartWatch();
+    papelanim::Iniciar(g_ctl);  // papel de parede animado próprio (se ligado nos Ajustes)
     Log(L"mesa: janelas da mesa criadas (%zu monitor(es), %zu ícones)", g_mons.size(), g_items.size());
 }
 
@@ -1843,10 +1861,36 @@ bool AnyUwpWindow() {
 // acima), lê o que ela já mediu e redesenha se alguma cor mudou. Nada de cópia da tela aqui (thread da interface).
 void RefreshLiveLabels() {
     Mon* p = Primary();
-    if (!g_live || !p) {
+    bool video = !g_live && papelanim::Ativo();
+    if ((!g_live && !video) || !p) {
         g_lsRodando = false;
         g_liveLight.clear();
         std::lock_guard<std::mutex> l(g_lsMx); g_lsPedido.clear();
+        return;
+    }
+    if (video) {
+        // papel de parede animado nosso: o brilho vem do quadro do vídeo (a mesa não está em camadas); mede no
+        // máximo a cada ~500 ms para o nome dos ícones acompanhar cenas claras e escuras
+        static DWORD ultimo;
+        DWORD agora = GetTickCount();
+        if (ultimo && agora - ultimo < 500) return;
+        ultimo = agora;
+        std::map<std::pair<int, int>, bool> novo;
+        bool mudou = false;
+        for (auto& it : g_items) {
+            if (it.col < 0 && it.row < 0) continue;
+            D2D1_RECT_F lb = LabelBox(it);
+            float brilho = 0;
+            if (!papelanim::BrilhoRegiao((int)lb.left, (int)lb.top, (int)(lb.right - lb.left), (int)(lb.bottom - lb.top), brilho)) continue;
+            auto a = g_liveLight.find(LabelKey(lb));
+            bool antes = a != g_liveLight.end() && a->second;
+            bool claro = antes ? brilho > 0.62f : brilho > 0.72f;
+            novo[LabelKey(lb)] = claro;
+            if (claro != antes) mudou = true;
+        }
+        if (novo.size() != g_liveLight.size()) mudou = true;
+        g_liveLight.swap(novo);
+        if (mudou) Redraw();
         return;
     }
     std::vector<LiveLabel> pedido;
@@ -1913,6 +1957,19 @@ void Tick() {
     {   // papel de parede animado entrou ou saiu (a cada ~2 s); com ele, a cor dos nomes acompanha o papel de parede
         static int n;
         if (++n % 4 == 0 && !g_mons.empty()) { SetLive(LiveWallpaperNow()); RefreshLiveLabels(); }
+    }
+    {   // vídeo: pausa com um app em tela cheia na frente e quando nenhuma mesa está à vista (a cada ~1 s)
+        static int n;
+        if (++n % 2 == 0 && papelanim::Ativo()) {
+            QUERY_USER_NOTIFICATION_STATE q = QUNS_ACCEPTS_NOTIFICATIONS;
+            if (SUCCEEDED(SHQueryUserNotificationState(&q))) {
+                bool cheia = q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_BUSY || q == QUNS_PRESENTATION_MODE;
+                if (cheia != g_telaCheia) { g_telaCheia = cheia; papelanim::DefinirPausa(papelanim::PausaTelaCheia, cheia); }
+            }
+            bool visivel = false;
+            for (auto& m : g_mons) if (IsWindowVisible(m.h)) { visivel = true; break; }
+            papelanim::DefinirPausa(papelanim::PausaInvisivel, !visivel);
+        }
     }
     // explorer=0 / explorer=1 / explorer=fundo mandam. Sem o ajuste e com o Shell como shell do Windows: fundo.
     // Sem nenhum Explorador na sessão o Windows não liga o desfoque (transparência): o vidro do Dock, da barra e
@@ -2067,6 +2124,37 @@ LRESULT CALLBACK CtlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_MS_ICONS: TakeIcons(); return 0;
     case WM_MS_WALLNOW: if (DeskExists()) { Log(L"mesa: papel de parede escolhido no Ajustes; mostrando já"); LoadWallpapers(); } return 0;
+    case papelanim::WM_QUADRO: {  // a thread do vídeo tem um quadro novo: pinta as mesas e remede a cor dos nomes
+        if (!papelanim::QuadroVisto((UINT_PTR)w)) return 0;
+        for (auto& mm : g_mons) Invalidate(mm);
+        RefreshLiveLabels();
+        return 0;
+    }
+    case papelanim::WM_PAROU: {  // parou sem quadro (desligado, arquivo inválido ou erro): volta o papel de parede
+        if (!papelanim::NotificacaoAtual((UINT_PTR)w)) return 0;
+        if (l && papelanim::RestaurarUltimoBom((UINT_PTR)w)) return 0;
+        for (auto& mm : g_mons) Invalidate(mm);
+        RefreshLiveLabels();
+        return 0;
+    }
+    case WM_POWERBROADCAST:
+        if (w == PBT_POWERSETTINGCHANGE && l) {
+            auto* ps = (POWERBROADCAST_SETTING*)l;
+            if (ps->DataLength >= sizeof(DWORD) && IsEqualGUID(ps->PowerSetting, GUID_TELA_APAGADA)) {
+                DWORD estado = *(DWORD*)ps->Data;  // 0 = desligada, 1 = ligada, 2 = esmaecendo
+                g_telaLigada = estado != 0;
+                papelanim::DefinirPausa(papelanim::PausaTelaApagada, !g_telaLigada);
+            }
+        } else if (w == PBT_APMSUSPEND) {
+            papelanim::DefinirPausa(papelanim::PausaSuspenso, true);
+        } else if (w == PBT_APMRESUMEAUTOMATIC || w == PBT_APMRESUMESUSPEND) {
+            papelanim::DefinirPausa(papelanim::PausaSuspenso, false);
+        }
+        return TRUE;
+    case WM_WTSSESSION_CHANGE:
+        if (w == WTS_SESSION_LOCK) { g_sessaoTravada = true; papelanim::DefinirPausa(papelanim::PausaSessaoTravada, true); }
+        else if (w == WTS_SESSION_UNLOCK) { g_sessaoTravada = false; papelanim::DefinirPausa(papelanim::PausaSessaoTravada, false); }
+        return 0;
     case WM_MS_REBUILD:
         // Cada aviso de tela (WM_DISPLAYCHANGE/DPI) refazia a mesa na hora e decodificava o papel de parede de novo: um
         // jogo entrando e saindo da tela cheia dava isso a cada segundo (Fortnite, 20/11/2026: 101 linhas da mesa no
@@ -2147,6 +2235,7 @@ bool mesa::IsDeskWindow(HWND h) {
 }
 bool mesa::Standalone() { return g_standalone.load(); }
 bool mesa::PapelAnimado() { return g_live; }
+bool mesa::PapelAnimadoProprio() { return papelanim::Ativo(); }
 
 // a faixa do papel de parede atrás da barra de menus, como a mesa a desenhou (o mesmo corte e estilo da tela):
 // a barra do Tahoe é transparente e a cor do texto segue o que está atrás dela
@@ -2225,6 +2314,22 @@ bool mesa::Papel(void*& key, int& w, int& h, RECT& tela, std::vector<BYTE>& px) 
 
 bool mesa::TopColor(int barPx, float& r, float& g, float& b, bool baixo) {
     Mon* p = Primary();
+    // papel de parede animado nosso: a cor da barra vem do quadro do vídeo (relê no máximo a cada ~500 ms)
+    if (papelanim::Ativo() && !g_live) {
+        static DWORD ultimo; static int ultimoPx; static bool ultimoBaixo; static float vr, vg, vb;
+        DWORD agora = GetTickCount();
+        if (ultimo && barPx == ultimoPx && baixo == ultimoBaixo && agora - ultimo < 500) { r = vr; g = vg; b = vb; return true; }
+        int H = p ? p->r.bottom - p->r.top : 0;
+        if (H > 0) {
+            float tr = 0, tg = 0, tb = 0;
+            if (papelanim::CorFaixa(baixo ? H - barPx : 0, baixo ? H : barPx, tr, tg, tb)) {
+                ultimo = agora; ultimoPx = barPx; ultimoBaixo = baixo;
+                vr = r = tr; vg = g = tg; vb = b = tb;
+                return true;
+            }
+        }
+        // sem quadro ainda: cai no papel de parede estático
+    }
     if (!p || !p->wall || !p->wallDC) return false;
     static HBITMAP lastBmp; static int lastPx; static bool lastBaixo; static float cr, cg, cb;  // só relê quando o papel de parede muda
     if (p->wall == lastBmp && barPx == lastPx && baixo == lastBaixo) { r = cr; g = cg; b = cb; return true; }
@@ -2254,6 +2359,8 @@ void mesa::Pulse() {
 }
 
 void mesa::WallpaperNow(const std::wstring& path) {
+    papelanim::PapelEstaticoEscolhido();
+    papelanim::RegistrarHistorico(path, false);
     { std::lock_guard<std::mutex> lk(g_wallMx); g_wallNow = path; }
     if (g_ctl) PostMessageW(g_ctl, WM_MS_WALLNOW, 0, 0);
 }
@@ -2267,6 +2374,26 @@ bool mesa::IconAt(POINT screen) {
     wchar_t c[32] = {}; GetClassNameW(GetAncestor(w, GA_ROOT), c, 32);
     if (wcscmp(c, L"SequoiaMesa")) return false;
     return HitScreen(screen) >= 0;
+}
+
+// avisos de energia/sessão para o papel de parede animado: a janela de controle recebe WM_POWERBROADCAST e
+// WM_WTSSESSION_CHANGE e pausa a decodificação quando a tela apaga, o PC suspende ou a sessão trava
+// A janela de controle é só de mensagens (HWND_MESSAGE): não recebe aviso de broadcast (PBT_APMSUSPEND), então o
+// suspender/retomar pede o aviso direto por PowerRegisterSuspendResumeNotification.
+void RegistrarAvisos() {
+    if (!g_ctl) return;
+    if (!g_telaNotif) g_telaNotif = RegisterPowerSettingNotification(g_ctl, &GUID_TELA_APAGADA, DEVICE_NOTIFY_WINDOW_HANDLE);
+    if (!g_suspNotif) {
+        HPOWERNOTIFY n = nullptr;
+        if (PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_WINDOW_HANDLE, (HANDLE)g_ctl, &n) == ERROR_SUCCESS) g_suspNotif = n;
+        else Log(L"mesa: aviso de suspender/retomar não registrado (%lu)", GetLastError());
+    }
+    if (!WTSRegisterSessionNotification(g_ctl, NOTIFY_FOR_THIS_SESSION)) Log(L"mesa: aviso de sessão não registrado (%lu)", GetLastError());
+}
+void SoltarAvisos() {
+    if (g_telaNotif) { UnregisterPowerSettingNotification(g_telaNotif); g_telaNotif = nullptr; }
+    if (g_suspNotif) { PowerUnregisterSuspendResumeNotification(g_suspNotif); g_suspNotif = nullptr; }
+    if (g_ctl) WTSUnRegisterSessionNotification(g_ctl);
 }
 
 void mesa::Start(HINSTANCE hi, HWND msgWnd) {
@@ -2284,6 +2411,7 @@ void mesa::Start(HINSTANCE hi, HWND msgWnd) {
     if (!g_ctl) Log(L"mesa: ERRO criando a janela de controle (%lu)", GetLastError());
     SetTimer(g_ctl, 1, 500, nullptr);
     SetTimer(g_ctl, 3, 1500, nullptr);
+    RegistrarAvisos();
     Log(L"mesa: ajuste explorer=%ls, Shell registrado como shell do Windows: %ls", shell::Setting(L"explorer", L"(vazio)").c_str(), WinlogonIsOurs() ? L"sim" : L"não");
     if (!shell::nativo) StartWatchdog();  // sempre: Ctrl+Alt+Shift+F11 e Shell travado devolvem o Explorador; Shell caído também
     Tick();
@@ -2309,6 +2437,7 @@ void mesa::SettingsChanged() {
         for (auto& it : g_items) it.col = it.row = -1;
         Reload();
     }
+    papelanim::AjustesMudaram();  // vídeo do papel de parede animado escolhido/ligado/desligado nos Ajustes
 }
 
 static bool g_noExplorerOnExit;
@@ -2318,6 +2447,8 @@ void mesa::Stop(bool restartExplorer) {
     bool was = g_standalone || (DeskExists() && !ExplorerProgman());
     if (g_ctl) KillTimer(g_ctl, 1);
     if (!restartExplorer) {  // caiu / fim da sessão: só o que é seguro aqui; o vigia abre o Explorador
+        papelanim::Parar();  // solta a decodificação (a sessão está acabando)
+        SoltarAvisos();
         if (g_minChanged) { SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(g_origMin), &g_origMin, 0); g_minChanged = false; }
         if (g_live) RestoreExplorerIcons();
         return;
@@ -2325,6 +2456,7 @@ void mesa::Stop(bool restartExplorer) {
     if (g_endEvent) SetEvent(g_endEvent);  // saída normal: o vigia não faz nada
     LeaveShell();
     DestroyDesk();  // a janela de shell some com ela: o Explorador volta como mesa, não como janela de pasta
+    SoltarAvisos();
     // reiniciando: o Shell novo já vem; abrir o Explorador só para o Shell novo dispensar em seguida deixava
     // o Explorador travado no meio do caminho (e ele segurava o Shell novo)
     if (was && !g_noExplorerOnExit && !GetSystemMetrics(SM_SHUTTINGDOWN)) StartExplorer(L"Shell saindo");

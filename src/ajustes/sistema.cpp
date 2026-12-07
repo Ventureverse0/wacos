@@ -473,16 +473,19 @@ std::wstring sys::Wallpaper() {
     return r;
 }
 bool sys::SetWallpaper(const std::wstring& p) {
-    // avisa o Shell primeiro: a área de trabalho dele mostra o novo na hora (o Explorador demora para gravar)
-    if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {
-        COPYDATASTRUCT cd{ 0x4C504150 /*'PAPL'*/, (DWORD)((p.size() + 1) * sizeof(wchar_t)), (void*)p.c_str() };
-        DWORD_PTR r = 0;
-        SendMessageTimeoutW(sh, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 300, &r);
-    }
     Com<IDesktopWallpaper> dw;
-    if (FAILED(CoCreateInstance(__uuidof(DesktopWallpaper), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw))))  // sem o Explorador: o jeito clássico
-        return SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)p.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
-    return SUCCEEDED(dw->SetWallpaper(nullptr, p.c_str()));
+    bool ok = FAILED(CoCreateInstance(__uuidof(DesktopWallpaper), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))
+        ? SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)p.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE
+        : SUCCEEDED(dw->SetWallpaper(nullptr, p.c_str()));
+    if (ok) {
+        // Avisa após a alteração efetiva: uma falha no Windows não deve desativar o vídeo atual.
+        if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {
+            COPYDATASTRUCT cd{ 0x4C504150 /*'PAPL'*/, (DWORD)((p.size() + 1) * sizeof(wchar_t)), (void*)p.c_str() };
+            DWORD_PTR r = 0;
+            SendMessageTimeoutW(sh, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 300, &r);
+        }
+    }
+    return ok;
 }
 // modo de ajuste: DESKTOP_WALLPAPER_POSITION <-> WallpaperStyle/TileWallpaper do registro (o que o Explorador grava)
 int sys::WallpaperFit() {

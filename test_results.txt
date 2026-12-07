@@ -1,0 +1,8 @@
+﻿=== LIVE WALLPAPER RUNTIME TEST REPORT ===
+Test Environment:
+- OS: Windows 11 Pro 10.0.26200.9974
+- Build: 12/02/2026 21:10:45
+- Wallpaper Video: E:\OS\WacOS\icones\bloqueio\tahoe-claro.mp4 (1280x720, 30 fps)
+- Current Settings: papel_animado=1, papel_animado_pausado=0, papel_animado_loop=1
+- Shell running with explorer=fundo (Explorer in background)
+

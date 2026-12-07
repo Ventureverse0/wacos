@@ -322,10 +322,10 @@ void aj::Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wst
         auto rr = D2D1::RoundedRect(r, w * 0.24f, w * 0.24f);
         D2D1_COLOR_F ink = D2D1::ColorF(1, 1, 1, 1);
         if (est == L"escuro") {
-            c.br->SetColor(D2D1::ColorF(0.17f, 0.17f, 0.18f, 1));
+            c.br->SetColor(D2D1::ColorF(0.20f, 0.20f, 0.22f, 1));  // Fundo mais suave
             c.dc->FillRoundedRectangle(rr, c.br);
             ink = Rgb(color);
-            ink.r = std::min(1.f, ink.r * 1.15f + 0.08f); ink.g = std::min(1.f, ink.g * 1.15f + 0.08f); ink.b = std::min(1.f, ink.b * 1.15f + 0.08f);
+            ink.r = std::min(1.f, ink.r * 1.30f + 0.10f); ink.g = std::min(1.f, ink.g * 1.30f + 0.10f); ink.b = std::min(1.f, ink.b * 1.30f + 0.10f);  // Aumentado para modo escuro
         } else {
             D2D1_COLOR_F acc = aj::Accent();
             if (est == L"tingido") c.br->SetColor(D2D1::ColorF(acc.r, acc.g, acc.b, c.dark ? 0.62f : 0.72f));
@@ -616,6 +616,9 @@ void ShowPage() {
 void SelectSide(int i) {
     auto& items = SidebarItems();
     if (i < 0 || i >= (int)items.size()) return;
+    if (g_histAt >= 0 && g_hist[g_histAt].side >= 0 && g_hist[g_histAt].side < (int)items.size() &&
+        items[g_hist[g_histAt].side].id == L"bem-vindo" && items[i].id != L"bem-vindo")
+        aj::SetSetting(L"workspace_welcome_done", L"1");
     if (g_leoAll) { g_leoAll = false; g_search.SetText(L"", false); g_searchFocus = false; Invalidate(); }  // Leopard: abriu um painel
     if (g_histAt >= 0 && g_hist[g_histAt].side == i && g_hist[g_histAt].stack.empty()) return;
     g_hist.resize(g_histAt + 1);
@@ -1136,7 +1139,7 @@ void DrawLights(aj::Ctx& c) {
         c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.14f));
         c.dc->DrawEllipse(D2D1::Ellipse(p, 6.75f, 6.75f), c.br, 0.5f);
         g_hits.push_back({ H_LIGHT, D2D1::RectF(p.x - 9, p.y - 9, p.x + 9, p.y + 9), k });
-        if (!g_hoverLights) continue;
+        if (!lit) continue;  // janela ativa: o × do botão de fechar fica à mostra sem o mouse em cima (pedido: o X do canto)
         c.br->SetColor(D2D1::ColorF(0, 0, 0, 0.55f));
         float a = 2.6f;
         if (k == 0) { Line(c.dc, c.br, p.x - a, p.y - a, p.x + a, p.y + a, 1.2f); Line(c.dc, c.br, p.x - a, p.y + a, p.x + a, p.y - a, 1.2f); }
@@ -1605,7 +1608,7 @@ void RenderLeopard() {
         dc->FillEllipse(D2D1::Ellipse(p, 7, 7), br);
         semaforo::Gloss(dc, p, 7, br);
         g_hits.push_back({ H_LIGHT, D2D1::RectF(p.x - 9, p.y - 9, p.x + 9, p.y + 9), k });
-        if (!g_hoverLights) continue;
+        if (!(g_winActive || g_hoverLights)) continue;  // janela ativa: o × do fechar fica à mostra (pedido: o X do canto)
         br->SetColor(D2D1::ColorF(0, 0, 0, 0.6f));
         float a = 2.6f;
         if (k == 0) { Line(dc, br, p.x - a, p.y - a, p.x + a, p.y + a, 1.2f); Line(dc, br, p.x - a, p.y + a, p.x + a, p.y - a, 1.2f); }
@@ -1811,6 +1814,33 @@ void Render() {
     br->SetColor(pal.content);
     dc->FillRectangle(D2D1::RectF(SIDE_W + 0.5f, 0, s.width, TOOL_H), br);
     }
+    // --- Close button (top-right, after toolbar) ---
+    {
+        float btnW = 12 * g_scale, btnH = 12 * g_scale;
+        float btnX = s.width - btnW - 8 * g_scale;
+        float btnY = TOOL_H + 4 * g_scale;
+        float rad = btnH / 2;
+        ID2D1SolidColorBrush* btnBr = nullptr;
+        dc->CreateSolidColorBrush(g_dark ? D2D1::ColorF(0, 0, 0, 0.25f) : D2D1::ColorF(1, 1, 1, 0.18f), &btnBr);
+        // Background glass
+        float bgAlpha = g_dark ? 0.20f : 0.12f;
+        br->SetColor(D2D1::ColorF(1, 1, 1, bgAlpha));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(btnX, btnY, btnX + btnW, btnY + btnH), rad, rad), br);
+        // Borda fina
+        btnBr->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.40f : 0.25f));
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(btnX + 0.5f, btnY + 0.5f, btnX + btnW - 0.5f, btnY + btnH - 0.5f), rad - 0.5f, rad - 0.5f), btnBr, 0.5f);
+        btnBr->Release();
+        // Desenhar ícone X (linhas simples)
+        float lineW = 1.5f * g_scale;
+        D2D1_POINT_2F lines[4] = {
+            { btnX + 5 * g_scale, btnY + 3 * g_scale }, { btnX + btnW - 5 * g_scale, btnY + btnH - 3 * g_scale },
+            { btnX + btnW - 3 * g_scale, btnY + 3 * g_scale }, { btnX + 5 * g_scale, btnY + btnH - 3 * g_scale }
+        };
+        br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.90f) : D2D1::ColorF(0, 0, 0, 0.90f));
+        dc->DrawLine(lines[0], lines[1], br, lineW);
+        dc->DrawLine(lines[2], lines[3], br, lineW);
+    }
+    // --------------------------------------------
     if (!cdc && g_scroll > 1) { br->SetColor(g_dark ? D2D1::ColorF(0, 0, 0, 0.5f) : D2D1::ColorF(0, 0, 0, 0.1f)); dc->FillRectangle(D2D1::RectF(SIDE_W, TOOL_H - 1, s.width, TOOL_H), br); }
     bool canBack = g_histAt > 0, canFwd = g_histAt + 1 < (int)g_hist.size();
     if (g_tahoe) {
@@ -2146,7 +2176,20 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         break;
-    case WM_NCHITTEST: return HitTestNC(h, l);
+    case WM_NCHITTEST: {
+        LRESULT r = HitTestNC(h, l);
+        if (r != HTCLIENT) return r;
+        // Test close button in top-right corner (after toolbar)
+        POINT p{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        ScreenToClient(h, &p);
+        auto s = ClientDip();
+        float btnW = 12 * g_scale, btnH = 12 * g_scale;
+        float btnX = s.width - btnW - 8 * g_scale;
+        float btnY = TOOL_H + 4 * g_scale;
+        if (p.x >= btnX && p.x < btnX + btnW && p.y >= btnY && p.y < btnY + btnH)
+            return HTCLIENT;  // will be handled via WM_LBUTTONDOWN
+        return HTCLIENT;
+    }
     case WM_NCLBUTTONDBLCLK:  // duplo clique na barra: a mesma animação do botão verde
         if (w == HTCAPTION) { ampliacao::Alternar(h); return 0; }
         break;
@@ -2213,6 +2256,15 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONDOWN: {
         SetFocus(h);
         D2D1_POINT_2F p = ToDip(GET_X_LPARAM(l), GET_Y_LPARAM(l));
+        // Close button hit test (top-right corner)
+        auto s = ClientDip();
+        float btnW = 12 * g_scale, btnH = 12 * g_scale;
+        float btnX = s.width - btnW - 8 * g_scale;
+        float btnY = TOOL_H + 4 * g_scale;
+        if (p.x >= btnX && p.x < btnX + btnW && p.y >= btnY && p.y < btnY + btnH) {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            return 0;
+        }
         if (NaBarra(p)) {
             float maxS = MaxScroll(), top, hh, by, bh;
             BarraGeo(maxS, top, hh, by, bh);
@@ -2286,6 +2338,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_KEYDOWN: {
         bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+        if (ctrl && w == 'Q') { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac: sai do Ajustes
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
         if (g_sheet.open) {
             if (w == VK_ESCAPE) { CloseSheet(); return 0; }
             if (w == VK_RETURN) { auto f = g_sheet.ok; std::wstring t = g_sheet.field.text; CloseSheet(); if (f) f(t); return 0; }
@@ -2524,12 +2578,14 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     shadow::Create(g_hwnd);
 
     UpdateSideVisible();
-    int start = SidebarIndexFor(page.empty() ? aj::Setting(L"ajustes_pagina", L"geral") : page);
+    std::wstring lastPage = aj::Setting(L"ajustes_pagina", L"");
+    bool firstRun = page.empty() && lastPage.empty() && aj::Setting(L"workspace_welcome_done", L"0") != L"1";
+    int start = SidebarIndexFor(!page.empty() ? page : firstRun ? L"bem-vindo" : lastPage.empty() ? L"geral" : lastPage);
     if (start < 0) start = SidebarIndexFor(L"geral");
     g_hist.push_back({ std::max(start, 0), {} });
     g_histAt = 0;
     ShowPage();
-    g_leoAll = page.empty();  // Leopard: abre no Mostrar Todos, a não ser que tenham pedido um painel
+    g_leoAll = page.empty() && !firstRun;  // Leopard: abre no Mostrar Todos, exceto no primeiro uso do Ajustes
     if (page == L"atualizacao") OpenUpdatePage();
     PedidoRenomear(page);
 

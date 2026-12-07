@@ -2,6 +2,7 @@
 // Pastas fora do índice caem numa varredura simples pelo nome.
 #include "finder.h"
 #include "../comum/nuvem.h"
+#include "../comum/navegador.h"  // varredura de pastas compartilhada com o Dock
 #include <shlwapi.h>
 #include <shlobj.h>
 #import "C:\\Program Files\\Common Files\\System\\ado\\msado15.dll" no_namespace rename("EOF", "AdoEOF")
@@ -130,28 +131,16 @@ int Index(const std::wstring& q, const std::wstring& folder, int max, const std:
     return n;
 }
 
-// Varredura pelo nome (subpastas incluídas), para pastas que o índice não cobre.
+// Varredura pelo nome (subpastas incluídas), para pastas que o índice não cobre. É a do navegador compartilhado:
+// mesma regra de ocultos, mesmas junções ignoradas e mesmo critério de nome do Finder e do Dock.
 int Walk(const std::wstring& q, const std::wstring& folder, int max, const std::function<bool(const std::wstring&)>& onPath) {
     int n = 0;
     bool stop = false;
-    std::vector<std::wstring> stack{ folder };
-    while (!stack.empty() && !stop) {
-        std::wstring dir = stack.back();
-        stack.pop_back();
-        WIN32_FIND_DATAW fd;
-        std::wstring pat = dir + (dir.back() == L'\\' ? L"*" : L"\\*");
-        HANDLE f = FindFirstFileExW(pat.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (f == INVALID_HANDLE_VALUE) continue;
-        do {
-            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
-            if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
-            if (fd.cFileName[0] == L'.') continue;
-            std::wstring p = dir + (dir.back() == L'\\' ? L"" : L"\\") + fd.cFileName;
-            if (StrStrIW(fd.cFileName, q.c_str())) { n++; if (!onPath(p) || n >= max) { stop = true; break; } }
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !nuvem::ReparseDeDesvio(fd)) stack.push_back(p);
-        } while (FindNextFileW(f, &fd));
-        FindClose(f);
-    }
+    nav::Buscar(folder, q, max > 0 ? (size_t)max : 0, [&](const nav::Entrada& e) {
+        n++;
+        if (!onPath(e.caminho) || (max > 0 && n >= max)) { stop = true; return false; }
+        return true;
+    }, [&] { return stop; });
     return n;
 }
 

@@ -594,7 +594,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
             case 'S': if (shift) SaveAs(); else Save(); break;
             case 'O': OpenDialog(); break;
             case 'N': { wchar_t me[MAX_PATH]; GetModuleFileNameW(nullptr, me, MAX_PATH); ShellExecuteW(nullptr, L"open", me, nullptr, nullptr, SW_SHOWNORMAL); break; }
-            case 'W': PostMessageW(wnd, WM_CLOSE, 0, 0); break;
+            case 'W': case 'Q': PostMessageW(wnd, WM_CLOSE, 0, 0); break;  // Cmd+Q (Ctrl+Q), como no Mac
+            case 'H': case 'M': ShowWindow(wnd, SW_MINIMIZE); break;  // Cmd+H / Cmd+M, como no Mac
             case 'B': if (!g_plain) Toggle(CFM_BOLD, CFE_BOLD); break;
             case 'I': if (!g_plain) Toggle(CFM_ITALIC, CFE_ITALIC); break;
             case 'U': if (!g_plain) Toggle(CFM_UNDERLINE, CFE_UNDERLINE); break;

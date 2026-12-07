@@ -243,7 +243,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_KEYDOWN: if (GetKeyState(VK_CONTROL) < 0 && w == 'W') DestroyWindow(h); return 0;
+    case WM_KEYDOWN:
+        if (GetKeyState(VK_CONTROL) < 0 && (w == 'W' || w == 'Q')) { DestroyWindow(h); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac
+        if (GetKeyState(VK_CONTROL) < 0 && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
+        return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);

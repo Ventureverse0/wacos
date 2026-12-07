@@ -107,6 +107,7 @@ D2D1_COLOR_F Accent(bool dark);        // a cor de destaque escolhida no Ajustes
 bool Reload();                 // relê o ajustes.txt se mudou; true quando On() mudou
 void Frame(HWND h, bool on);   // janela de cantos grandes com o vidro da Composição (ou de volta ao DWM)
 void Size(HWND h, float wpx, float hpx, bool dark);  // acompanha o tamanho (WM_SIZE) e o tema
+void SetTint(HWND h, D2D1_COLOR_F c);               // ajusta a cor/opacidade do vidro de fundo
 bool IsDarkTheme();
 void SetPanel(HWND h, D2D1_RECT_F dip, float radiusDip);  // onde o vidro aparece (a barra lateral flutuante)
 float Radius(HWND h);          // raio atual da janela em DIPs (0 maximizada)

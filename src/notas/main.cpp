@@ -2031,7 +2031,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ctrl && !shift && w == 'N') { NewNoteCmd(); return 0; }
         if (ctrl && shift && w == 'N') { NewFolderCmd(); return 0; }
         if (ctrl && w == 'F') { OpenSearch(); return 0; }
-        if (ctrl && w == 'W') { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }
+        if (ctrl && (w == 'W' || w == 'Q')) { PostMessageW(h, WM_CLOSE, 0, 0); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
         if (g_quick && (ctrl && (w == '1' || w == '2' || w == 'S'))) return 0;
         if (ctrl && alt && w == 'S') { ToggleSidebar(); return 0; }
         if (ctrl && !shift && w == '1') { SetGallery(false); return 0; }

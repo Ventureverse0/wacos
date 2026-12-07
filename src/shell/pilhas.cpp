@@ -4,17 +4,21 @@
 // (pilha_ordem / pilha_ver no ajustes.txt). Clicar num arquivo abre o arquivo; Esc ou clique fora fecha.
 #include "shell.h"
 #include "../comum/leopard.h"  // Leopard: as pastas azuis e os documentos do 10.5 nas Pilhas
+#include "../comum/navegador.h"  // a navegação compartilhada com o Finder (enumerar, ordenar, migalhas, histórico)
 #include "../menu/context_menu.h"
 #include <dwmapi.h>
 #include <shlobj.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <thread>
 
 namespace {
 
 const UINT WM_PL_ICON = WM_APP + 81, WM_PL_FRAME = WM_APP + 82, WM_PL_REFOCO = WM_APP + 83;
+const UINT WM_PL_LISTA = WM_APP + 84;  // a enumeração da pasta acabou (lParam: nav::Resultado*)
+const UINT WM_PL_MUDOU = WM_APP + 85;  // a pasta aberta mudou no disco (aviso do vigia; nada de sondagem)
 const int COLS = 6;
 int MAXN = 18;      // Downloads: 18; a pilha Aplicativos do Leopard mostra mais (g_apps)
 bool g_apps;        // Leopard: a pasta Aplicativos da Dock como Pilha em Grade (os atalhos do Menu Iniciar)
@@ -30,11 +34,40 @@ bool g_glass, g_open;
 double g_openAt;
 POINT g_anchor;  // tela (px): centro de cima do ícone de Downloads
 int g_hover = -2;  // -1 = botão do rodapé
-struct File { std::wstring path, name; std::vector<BYTE> px; UINT w = 0, h = 0; ID2D1Bitmap* bmp = nullptr; bool asked = false; };
+struct File { std::wstring path, name; std::vector<BYTE> px; UINT w = 0, h = 0; ID2D1Bitmap* bmp = nullptr; bool asked = false; bool pasta = false; };
 std::vector<File> g_files;
 std::mutex g_mx;
 int g_gen;
-IDWriteTextFormat *g_tfTitle, *g_tfName, *g_tfBtn;
+// ---- pasta aberta no painel (pastas do Dock e "Abrir" de uma pasta): a Pilha do Downloads continua sendo o caso
+// sem pasta. A enumeração vem do navegador compartilhado (src/comum/navegador.cpp), numa thread: uma pasta grande
+// não trava o Dock, e abrir outra pasta no meio descarta a leitura antiga (a geração do pedido muda).
+const int POR_PAGINA = COLS * 3;  // 18 por página: o painel não muda de tamanho enquanto a lista chega
+std::wstring g_pasta;         // "" = Pilha do Downloads / Aplicativos
+nav::Historico g_hist;        // voltar/avançar dentro do painel
+nav::Pedido g_pedido;         // enumeração assíncrona com cancelamento por geração
+std::vector<nav::Entrada> g_tudo;  // tudo o que veio da pasta (a página é uma janela disto)
+int g_pagina, g_sel = -1;     // página e item selecionado (clique simples seleciona; dois cliques abrem)
+DWORD g_selAt;
+bool g_carregando;
+std::wstring g_erro;          // a pasta não abriu: o motivo aparece no painel
+bool g_completo = true;       // false: a leitura parou no teto de 4000 (o rodapé põe um "+")
+int g_paginaAlvo;             // página a mostrar quando a lista chegar (reler não pula de página)
+std::wstring g_selAlvo;       // item escolhido antes de reler: volta a ficar escolhido
+bool g_mudouPendente;         // a pasta mudou durante uma leitura: relê assim que ela terminar
+bool Navegando() { return !g_pasta.empty(); }
+IDWriteTextFormat *g_tfTitle, *g_tfName, *g_tfBtn, *g_tfFoot;  // g_tfFoot: rodapé (página e item), alinhado à esquerda
+
+// ---- vigia da pasta aberta: o sistema avisa quando algo é criado, apagado, renomeado ou gravado na pasta. Reler de
+// tempo em tempo gastaria CPU à toa; esta notificação não custa nada parada (uma thread esperando, sem relógio) e é
+// mais certeira que a do shell para "apareceu um arquivo". Uma thread para o processo inteiro, criada uma vez só.
+HANDLE g_evAlvo;              // "olhe outra pasta" (manual-reset)
+std::mutex g_watchMx;
+std::wstring g_watchAlvo;     // "" = nenhuma pasta vigiada
+std::once_flag g_watchUma;
+void LigarVigia(const std::wstring& pasta);
+void DesligarVigia();
+void Recarregar();            // relê a pasta aberta mantendo a página e o item escolhido
+void CarregarPasta(const std::wstring& pasta, bool empilhar, bool manter = false);
 
 float Sc() { return ui::Scale(g_wnd); }
 int Rows() { return std::max(1, (int)((g_files.size() + COLS - 1) / COLS)); }
@@ -69,6 +102,7 @@ void Free() {
 
 void Hide(bool restore = false) {
     if (!g_open || g_closing) return;
+    DesligarVigia();  // fechando: o aviso de mudança da pasta não serve mais (o handle é liberado)
     if (restore && g_prevFg && IsWindow(g_prevFg)) SetForegroundWindow(g_prevFg);
     g_closing = true;  // some na mola de volta para o ícone; o relógio de quadros esconde no fim
     g_closeAt = anim::Now();
@@ -178,7 +212,7 @@ void PaintLeopard() {
 void Paint() {
     if (!g_open) return;
     if (g_fan) { PaintFan(); return; }
-    if (liquid::Leopard()) { PaintLeopard(); return; }
+    if (liquid::Leopard() && !Navegando()) { PaintLeopard(); return; }  // o Leopard desenha a Pilha; pasta aberta usa o painel comum (com voltar)
     float sc = Sc();
     int wpx = (int)std::lround(PW() * sc), hpx = (int)std::lround(PH() * sc);
     bool dark = ui::Dark();
@@ -216,19 +250,30 @@ void Paint() {
         if (fac) fac->Release();
     }
     D2D1_COLOR_F text = dark ? D2D1::ColorF(1, 1, 1, 0.92f) : D2D1::ColorF(0, 0, 0, 0.85f);
+    // título: o nome da pasta aberta (com a seta de voltar) ou "Downloads" na Pilha
+    std::wstring titulo = Navegando() ? nav::Nome(g_pasta) : std::wstring(L"Downloads");
     br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.55f) : D2D1::ColorF(0, 0, 0, 0.5f));  // título pequeno, cinza, no meio
-    dc->DrawTextW(L"Downloads", 9, g_tfTitle, D2D1::RectF(0, 7, PW(), HEAD), br);
+    dc->DrawTextW(titulo.c_str(), (UINT32)titulo.size(), g_tfTitle, D2D1::RectF(Navegando() ? 26.f : 0.f, 7, PW(), HEAD), br);
+    if (Navegando()) {  // "‹" voltar (mais apagada quando não há histórico nem pasta acima)
+        bool on = g_hist.TemVoltar() || !nav::MesmoCaminho(nav::Pai(g_pasta), g_pasta);
+        br->SetColor(on ? (dark ? D2D1::ColorF(1, 1, 1, 0.85f) : D2D1::ColorF(0, 0, 0, 0.75f))
+                        : (dark ? D2D1::ColorF(1, 1, 1, 0.20f) : D2D1::ColorF(0, 0, 0, 0.18f)));
+        dc->DrawLine({ 15, 9 }, { 9, 15 }, br, 1.8f);
+        dc->DrawLine({ 9, 15 }, { 15, 21 }, br, 1.8f);
+    }
     {
         std::lock_guard<std::mutex> l(g_mx);
-        if (g_files.empty()) {
+        if (g_files.empty()) {  // vazio, carregando ou sem permissão: o painel diz o que está acontecendo
+            std::wstring msg = g_carregando ? std::wstring(Tr(L"Carregando…")) : !g_erro.empty() ? g_erro : std::wstring(Tr(L"Nenhum item"));
             br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.5f) : D2D1::ColorF(0, 0, 0, 0.45f));
-            dc->DrawTextW(Tr(L"Nenhum item"), (UINT32)wcslen(Tr(L"Nenhum item")), g_tfName, D2D1::RectF(0, HEAD + 30, PW(), HEAD + 60), br);
+            dc->DrawTextW(msg.c_str(), (UINT32)msg.size(), g_tfName, D2D1::RectF(PAD, HEAD + 26, PW() - PAD, HEAD + 58), br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         for (int i = 0; i < (int)g_files.size(); i++) {
             auto& f = g_files[i];
             D2D1_RECT_F c = CellRect(i);
-            if (i == g_hover) {
-                br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.12f) : D2D1::ColorF(0, 0, 0, 0.08f));
+            if (i == g_hover || i == g_sel) {  // ponteiro ou selecionado (clique simples)
+                br->SetColor(i == g_sel ? (dark ? D2D1::ColorF(0.25f, 0.56f, 1.f, 0.38f) : D2D1::ColorF(0.04f, 0.48f, 1.f, 0.28f))
+                                          : (dark ? D2D1::ColorF(1, 1, 1, 0.12f) : D2D1::ColorF(0, 0, 0, 0.08f)));
                 dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(c.left + 4, c.top + 2, c.right - 4, c.bottom - 2), 10, 10), br);
             }
             float cx = (c.left + c.right) / 2;
@@ -243,6 +288,28 @@ void Paint() {
             br->SetColor(text);
             dc->DrawTextW(f.name.c_str(), (UINT32)f.name.size(), g_tfName, D2D1::RectF(c.left + 4, ir.bottom + 4, c.right - 4, c.bottom - 2), br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
+    }
+    if (Navegando() && !g_tudo.empty()) {  // rodapé, à esquerda: em que página está e o item escolhido (tamanho, data)
+        int paginas = (int)((g_tudo.size() + POR_PAGINA - 1) / POR_PAGINA);
+        wchar_t buf[32];
+        swprintf_s(buf, L"%d / %d%s", g_pagina + 1, paginas, g_completo ? L"" : L"+");
+        std::wstring info = buf;
+        size_t idx = (size_t)g_pagina * (size_t)POR_PAGINA + (size_t)std::max(0, g_sel);  // g_sel é o índice na página
+        if (g_sel >= 0 && idx < g_tudo.size()) {  // já lido na enumeração: nada de perguntar ao disco para desenhar
+            const nav::Entrada& e = g_tudo[idx];
+            if (!e.pasta) info += L"  \u00b7  " + nav::Tamanho(e.tamanho);
+            FILETIME ft{}, local{};
+            ft.dwLowDateTime = (DWORD)e.modificado;
+            ft.dwHighDateTime = (DWORD)(e.modificado >> 32);
+            SYSTEMTIME st{};
+            wchar_t d[64] = L"";
+            if (FileTimeToLocalFileTime(&ft, &local) && FileTimeToSystemTime(&local, &st) &&
+                GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, d, 64, nullptr) > 0 && d[0])
+                info += L"  \u00b7  " + std::wstring(d);
+        }
+        br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.45f) : D2D1::ColorF(0, 0, 0, 0.45f));
+        D2D1_RECT_F fr{ PAD, HEAD + Rows() * CELL_H + 2, BtnRect().left - 10, HEAD + Rows() * CELL_H + 26 };
+        dc->DrawTextW(info.c_str(), (UINT32)info.size(), g_tfFoot, fr, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     D2D1_RECT_F b = BtnRect();  // rodapé: "Abrir no Finder", um link discreto como no Mac (azul com o mouse em cima)
     br->SetColor(g_hover == -1 ? D2D1::ColorF(0.25f, 0.56f, 1.f, 1.f) : (dark ? D2D1::ColorF(1, 1, 1, 0.62f) : D2D1::ColorF(0, 0, 0, 0.55f)));
@@ -338,6 +405,7 @@ int HitAt(LPARAM l) {
         }
         return -2;
     }
+    if (Navegando() && x >= 4 && x < 28 && y >= 2 && y < HEAD) return -3;  // seta de voltar
     D2D1_RECT_F b = BtnRect();
     if (x >= b.left && x < b.right && y >= b.top && y < b.bottom) return -1;
     std::lock_guard<std::mutex> lk(g_mx);
@@ -345,7 +413,194 @@ int HitAt(LPARAM l) {
     return -2;
 }
 
+// Miniaturas da página numa thread (o que já vier aparece enquanto o painel abre). Pastas não geram miniatura: usam o
+// glifo da pasta do tema, como o Finder.
+void PedirMiniaturas() {
+    float sc = Sc();
+    int px = (int)std::lround(ICON * sc);
+    struct P { std::wstring path; bool pasta; };
+    std::vector<P> paths;
+    { std::lock_guard<std::mutex> lk(g_mx); for (auto& f : g_files) paths.push_back({ f.path, f.pasta }); }
+    int gen = ++g_gen;
+    const bool appsIcons = g_apps && !Navegando();
+    HWND w = g_wnd;
+    std::thread([paths, px, gen, appsIcons, w] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        for (size_t i = 0; i < paths.size(); i++) {
+            UINT cw = 0, ch = 0;
+            std::vector<BYTE> bgra;
+            bool got = false;
+            if (paths[i].pasta) {  // pasta: o glifo do tema (as conhecidas têm o seu, como no Finder)
+                std::wstring png = ui::PackIcon(nav::IconePasta(paths[i].path));
+                got = !png.empty() && ui::LoadPng(png, cw, ch, bgra);
+            } else if (appsIcons) {  // Aplicativos: o ícone do tema (Leopard/aquificado) quando o pacote conhece o app
+                std::wstring nm = paths[i].path.substr(paths[i].path.find_last_of(L'\\') + 1);
+                if (nm.size() > 4) nm.resize(nm.size() - 4);
+                std::wstring png = apps::PackIconByName(nm, L"");
+                got = !png.empty() && ui::LoadPng(png, cw, ch, bgra);
+            } else if (liquid::Leopard()) {  // Leopard: documento do Aqua (fotos e vídeos: miniatura de verdade)
+                std::wstring nm = leopard::DocIcon(paths[i].path);
+                std::wstring png = nm.empty() ? L"" : ui::PackIcon(nm);
+                got = !png.empty() && ui::LoadPng(png, cw, ch, bgra);
+            }
+            if (!got && !paths[i].pasta) got = ui::FileImage(paths[i].path, px, cw, ch, bgra);
+            {
+                std::lock_guard<std::mutex> lk(g_mx);
+                if (gen != g_gen || i >= g_files.size()) break;  // outra página/pasta: esta leitura não vale mais
+                g_files[i].px = std::move(bgra);
+                g_files[i].w = cw;
+                g_files[i].h = ch;
+            }
+            if (w) PostMessageW(w, WM_PL_ICON, gen, 0);
+        }
+        CoUninitialize();
+    }).detach();
+}
+
+// Enche a página visível (POR_PAGINA itens) e pede as miniaturas dela.
+void MontarPagina() {
+    {
+        std::lock_guard<std::mutex> lk(g_mx);
+        for (auto& f : g_files) if (f.bmp) f.bmp->Release();
+        g_files.clear();
+        const size_t ini = (size_t)g_pagina * (size_t)POR_PAGINA;
+        for (size_t i = ini; i < g_tudo.size() && i < ini + (size_t)POR_PAGINA; i++) {
+            File f;
+            f.path = g_tudo[i].caminho;
+            f.name = g_tudo[i].rotulo;
+            f.pasta = g_tudo[i].pasta;
+            g_files.push_back(std::move(f));
+        }
+        g_sel = -1;
+    }
+    PedirMiniaturas();
+}
+
+// A thread do vigia: espera a notificação (parada, sem relógio) e avisa a janela; o painel relê na thread do
+// navegador, como faz ao abrir a pasta. Pasta que o sistema não vigia (unidade de rede fora do ar, por exemplo) fica
+// sem aviso e nada quebra. O handle de notificação só existe enquanto há pasta aberta.
+void ThreadVigia() {
+    for (;;) {
+        ResetEvent(g_evAlvo);
+        std::wstring alvo;
+        { std::lock_guard<std::mutex> l(g_watchMx); alvo = g_watchAlvo; }
+        HANDLE h = alvo.empty() ? INVALID_HANDLE_VALUE
+                  : FindFirstChangeNotificationW(alvo.c_str(), FALSE,
+                        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+                        FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        bool vigiando = h != INVALID_HANDLE_VALUE && h != nullptr;
+        for (;;) {
+            if (!vigiando) { WaitForSingleObject(g_evAlvo, INFINITE); break; }  // fechado: dorme até outra pasta abrir
+            HANDLE espere[2] = { h, g_evAlvo };
+            if (WaitForMultipleObjects(2, espere, FALSE, INFINITE) != WAIT_OBJECT_0) break;  // outra pasta: troca o handle
+            if (g_wnd) PostMessageW(g_wnd, WM_PL_MUDOU, 0, 0);
+            Sleep(200);  // um programa gravando vários arquivos vira um aviso só (e uma leitura, não uma por arquivo)
+            if (!FindNextChangeNotification(h)) break;  // handle perdido (pasta apagada): recomeça do zero
+        }
+        if (vigiando) FindCloseChangeNotification(h);
+    }
+}
+
+void LigarVigia(const std::wstring& pasta) {
+    if (pasta.empty()) { DesligarVigia(); return; }
+    std::call_once(g_watchUma, [] {
+        g_evAlvo = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!g_evAlvo) return;  // sem evento o painel só relê pelo menu (como antes)
+        std::thread(ThreadVigia).detach();
+    });
+    if (!g_evAlvo) return;
+    {
+        std::lock_guard<std::mutex> l(g_watchMx);
+        if (nav::MesmoCaminho(g_watchAlvo, pasta)) return;  // já vigia esta: reler não troca o handle
+        g_watchAlvo = pasta;
+    }
+    SetEvent(g_evAlvo);
+}
+
+void DesligarVigia() {
+    if (!g_evAlvo) return;
+    {
+        std::lock_guard<std::mutex> l(g_watchMx);
+        if (g_watchAlvo.empty()) return;
+        g_watchAlvo.clear();
+    }
+    SetEvent(g_evAlvo);
+}
+
+// A pasta mudou no disco: relê a mesma pasta (mesma página, mesmo item escolhido).
+void Recarregar() { if (Navegando()) CarregarPasta(g_pasta, false, true); }
+
+// Abre (ou volta para) uma pasta no painel: a leitura fica numa thread do navegador; a entrega chega por WM_PL_LISTA.
+// `manter` = é uma releitura da mesma pasta: fica na página e o item escolhido continua escolhido.
+void CarregarPasta(const std::wstring& pasta, bool empilhar, bool manter) {
+    if (pasta.empty()) return;
+    if (empilhar) g_hist.Ir(pasta);
+    g_paginaAlvo = manter ? g_pagina : 0;
+    g_selAlvo.clear();
+    if (manter) { std::lock_guard<std::mutex> lk(g_mx); if (g_sel >= 0 && g_sel < (int)g_files.size()) g_selAlvo = g_files[g_sel].path; }
+    g_pasta = pasta;
+    LigarVigia(pasta);  // a pasta mudou no disco: o painel relê sozinho
+    g_carregando = true;
+    g_pagina = g_paginaAlvo;
+    if (!manter) {  // relendo, a grade atual fica na tela até a lista nova chegar (nada de piscar)
+        g_erro.clear();
+        g_tudo.clear();
+        std::lock_guard<std::mutex> lk(g_mx);
+        for (auto& f : g_files) if (f.bmp) f.bmp->Release();
+        g_files.clear();
+    }
+    nav::Opcoes o;
+    o.limite = 4000;  // pasta gigante não vira uma lista sem fim na memória (o rodapé avisa que há mais)
+    o.ocultos = shell::Setting(L"painel_ocultos", L"0") == L"1";  // o menu do botão direito do painel liga e desliga
+    std::wstring ord = shell::Setting(L"pilha_ordem", L"nome");
+    if (ord == L"modificacao") o.ordem = nav::Ordem::Modificado;
+    else if (ord == L"criacao") o.ordem = nav::Ordem::Criado;
+    else if (ord == L"adicao") { o.ordem = nav::Ordem::Criado; o.decrescente = true; }
+    else if (ord == L"tipo") o.ordem = nav::Ordem::Tipo;
+    HWND w = g_wnd;
+    g_pedido.Pedir(pasta, o, [w](size_t g, nav::Resultado&& r) {
+        auto* p = new nav::Resultado(std::move(r));
+        if (!w || !PostMessageW(w, WM_PL_LISTA, (WPARAM)g, (LPARAM)p)) delete p;
+    });
+}
+
+// Abrir pasta no Finder (o mesmo jeito que o Dock já abria o Downloads).
+// `alvo` pode ser a pasta ou um arquivo dela: o Finder recebe o arquivo e abre a pasta com ele selecionado.
+void AbrirFinderPasta(const std::wstring& alvo) {
+    std::wstring finder = shell::dir + L"\\" EXE_FINDER;
+    if (GetFileAttributesW(finder.c_str()) == INVALID_FILE_ATTRIBUTES) {  // sem o Finder: abre a pasta, não o arquivo
+        std::wstring pasta = nav::EPasta(alvo) ? alvo : nav::Pai(alvo);
+        if (!pasta.empty()) shell::Abrir(L"open", pasta.c_str());
+        return;
+    }
+    shell::Abrir(L"open", finder.c_str(), alvo.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// Um clique duplo (ou Enter) num item: pasta entra, arquivo abre pelo programa padrão do Windows.
+void AbrirEntrada(int i) {
+    std::wstring p;
+    bool pasta = false;
+    { std::lock_guard<std::mutex> lk(g_mx); if (i >= 0 && i < (int)g_files.size()) { p = g_files[i].path; pasta = g_files[i].pasta; } }
+    if (p.empty()) return;
+    if (pasta) { CarregarPasta(p, true); Paint(); return; }
+    Hide();
+    if (!AbrirNoAppMac(p)) shell::Abrir(L"open", p.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// Seta de voltar (e Backspace): o histórico do painel; sem histórico, sobe um nível.
+void VoltarPasta() {
+    std::wstring p;
+    if (!g_hist.Voltar(p)) {
+        std::wstring up = nav::Pai(g_pasta);
+        if (up.empty() || nav::MesmoCaminho(up, g_pasta)) return;
+        p = up;
+    }
+    CarregarPasta(p, false);
+    Paint();
+}
+
 void OpenDownloadsInFinder() {
+    if (Navegando()) { AbrirFinderPasta(g_pasta); return; }
     std::wstring finder = shell::dir + L"\\" EXE_FINDER;
     shell::Abrir(L"open", finder.c_str(), g_apps ? L"shell:Programs" : L"shell:Downloads", nullptr, SW_SHOWNORMAL);
 }
@@ -354,6 +609,38 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); Paint(); return 0; }
     case WM_PL_ICON: if (w == (WPARAM)g_gen) Paint(); return 0;
+    case WM_PL_LISTA: {  // a pasta terminou de ser lida (thread do navegador)
+        std::unique_ptr<nav::Resultado> r((nav::Resultado*)l);
+        if (!r || (size_t)w != g_pedido.Geracao() || !Navegando()) return 0;  // pedido velho: outra pasta já abriu
+        g_carregando = false;
+        if (!r->ok()) {
+            std::wstring chave = nav::TextoErro(r->erro);
+            g_erro = Tr(chave.c_str());
+            g_tudo.clear();
+            g_completo = true;
+            Log(L"pilha: não abriu '%ls' (erro %d, código %lu)", g_pasta.c_str(), (int)r->erro, (unsigned long)r->codigo);
+        } else {
+            g_tudo = std::move(r->itens);  // já ordenado, sem os ocultos
+            g_completo = r->completo;
+        }
+        int paginas = (int)std::max<size_t>(1, (g_tudo.size() + POR_PAGINA - 1) / POR_PAGINA);
+        g_pagina = std::clamp(g_paginaAlvo, 0, paginas - 1);
+        MontarPagina();
+        if (!g_selAlvo.empty()) {  // releitura: o item que estava escolhido continua escolhido
+            std::lock_guard<std::mutex> lk(g_mx);
+            for (int i = 0; i < (int)g_files.size(); i++) if (nav::MesmoCaminho(g_files[i].path, g_selAlvo)) { g_sel = i; break; }
+            g_selAlvo.clear();
+        }
+        Paint();
+        if (g_mudouPendente) { g_mudouPendente = false; Recarregar(); }  // mudou durante a leitura: relê agora
+        return 0;
+    }
+    case WM_PL_MUDOU: {  // a pasta aberta mudou no disco: relê na thread do navegador, sem travar o painel
+        if (!Navegando() || !g_open) return 0;
+        if (g_carregando) { g_mudouPendente = true; return 0; }  // uma leitura por vez, a atual termina antes
+        Recarregar();
+        return 0;
+    }
     case WM_INITMENUPOPUP: case WM_DRAWITEM: case WM_MEASUREITEM: case WM_MENUCHAR: {
         LRESULT r = 0;
         if (ctxmenu::ForwardOwnerMsg(m, w, l, &r)) return r;
@@ -371,9 +658,26 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         TRACKMOUSEEVENT t{ sizeof(t), TME_LEAVE, h, 0 }; TrackMouseEvent(&t);
         return 0;
     }
+    case WM_MOUSEWHEEL: {  // pasta com mais de uma página: a roda vira a página (sem rolar linha a linha: o painel é curto)
+        if (!Navegando() || g_tudo.size() <= (size_t)POR_PAGINA) break;
+        int paginas = (int)((g_tudo.size() + POR_PAGINA - 1) / POR_PAGINA);
+        int nova = std::clamp(g_pagina + (GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1), 0, paginas - 1);
+        if (nova != g_pagina) { g_pagina = nova; MontarPagina(); Paint(); }
+        return 0;
+    }
     case WM_MOUSELEAVE: if (g_hover != -2) { g_hover = -2; Paint(); } return 0;
     case WM_LBUTTONUP: {
         int hv = HitAt(l);
+        if (Navegando()) {  // pasta aberta: um clique seleciona, dois abrem (como no Finder)
+            if (hv == -3) { VoltarPasta(); return 0; }
+            if (hv == -1) { Hide(); OpenDownloadsInFinder(); return 0; }
+            if (hv == -2) { Hide(true); return 0; }
+            if (hv >= 0) {
+                if (hv == g_sel && GetTickCount() - g_selAt < 600) { AbrirEntrada(hv); return 0; }
+                g_sel = hv; g_selAt = GetTickCount(); Paint();
+            }
+            return 0;
+        }
         if (hv == -1) { Hide(); OpenDownloadsInFinder(); return 0; }
         if (hv == -2) { Hide(true); return 0; }  // clique no vazio do painel: fecha e volta para a janela de antes
         if (hv >= 0) {
@@ -384,6 +688,49 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
+    case WM_RBUTTONUP: {  // menu do item, como no Finder (abrir, mostrar onde está, recarregar)
+        if (!Navegando()) break;
+        int hv = HitAt(l);
+        std::wstring p;
+        bool pasta = false;
+        { std::lock_guard<std::mutex> lk(g_mx); if (hv >= 0 && hv < (int)g_files.size()) { p = g_files[hv].path; pasta = g_files[hv].pasta; } }
+        POINT pt; GetCursorPos(&pt);
+        auto item = [](const wchar_t* t, int id) { ctxmenu::Item i; i.label = Tr(t); i.id = id; return i; };
+        auto check = [](const wchar_t* t, int id, bool on) { ctxmenu::Item i; i.label = Tr(t); i.id = id; i.checked = on; return i; };
+        std::vector<ctxmenu::Item> m;
+        if (!p.empty()) {
+            m.push_back(item(pasta ? L"Abrir Pasta" : L"Abrir", 1));
+            m.push_back(item(L"Mostrar no Finder", 2));
+            ctxmenu::Item sep; sep.separator = true; m.push_back(sep);
+        }
+        m.push_back(item(L"Abrir no Finder", 4));
+        m.push_back(item(L"Recarregar", 5));
+        // ordem e ocultos aqui mesmo (antes só pelo botão direito do ícone no Dock); as chaves são as mesmas do Dock,
+        // então o painel e a Pilha mostram a mesma ordem
+        std::wstring ordAtual = shell::Setting(L"pilha_ordem", L"nome");
+        const wchar_t* ordK[] = { L"nome", L"modificacao", L"criacao", L"adicao", L"tipo" };
+        const wchar_t* ordN[] = { L"Nome", L"Data de Modificação", L"Data de Criação", L"Data de Adição", L"Tipo" };
+        ctxmenu::Item ordem; ordem.label = Tr(L"Ordenar por"); ordem.id = 0;
+        for (int k = 0; k < 5; k++) ordem.sub.push_back(check(ordN[k], 10 + k, ordAtual == ordK[k]));
+        m.push_back(ordem);
+        m.push_back(check(L"Mostrar Arquivos Ocultos", 20, shell::Setting(L"painel_ocultos", L"0") == L"1"));
+        SetForegroundWindow(h);
+        int id = ctxmenu::ShowItems(h, pt, m);
+        if (id == 1 && !p.empty()) AbrirEntrada(hv);
+        else if (id == 2 && !p.empty()) { Hide(); AbrirFinderPasta(p); }  // arquivo: o Finder abre a pasta com ele escolhido
+        else if (id == 4) { Hide(); OpenDownloadsInFinder(); }
+        else if (id == 5) { CarregarPasta(g_pasta, false); Paint(); }
+        else if (id >= 10 && id < 15) {  // ordenar: só grava a chave e relê (mesma pasta, mesma página)
+            shell::SetSetting(L"pilha_ordem", ordK[id - 10]);
+            CarregarPasta(g_pasta, false, true);
+            Paint();
+        } else if (id == 20) {
+            shell::SetSetting(L"painel_ocultos", shell::Setting(L"painel_ocultos", L"0") == L"1" ? L"0" : L"1");
+            CarregarPasta(g_pasta, false, true);
+            Paint();
+        }
+        return 0;
+    }
     case WM_KEYDOWN:
         if (w == VK_ESCAPE) Hide(true);
         if (w == VK_SPACE && g_hover >= 0) {  // Quick Look do arquivo sob o mouse, como no Mac
@@ -391,6 +738,19 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             { std::lock_guard<std::mutex> l(g_mx); if (g_hover < (int)g_files.size()) p = g_files[g_hover].path; }
             Hide();
             quicklook::Toggle(p);
+        }
+        if (Navegando()) {  // setas andam pela grade, Enter abre, Backspace volta
+            if (w == VK_RETURN && g_sel >= 0) { AbrirEntrada(g_sel); return 0; }
+            if (w == VK_BACK) { VoltarPasta(); return 0; }
+            if (w == VK_LEFT || w == VK_RIGHT || w == VK_UP || w == VK_DOWN) {
+                int n = (int)g_files.size();
+                if (!n) return 0;
+                int passo = (w == VK_LEFT) ? -1 : (w == VK_RIGHT) ? 1 : (w == VK_UP) ? -COLS : COLS;
+                g_sel = std::clamp((g_sel < 0 ? 0 : g_sel) + passo, 0, n - 1);
+                g_selAt = 0;
+                Paint();
+                return 0;
+            }
         }
         return 0;
     case WM_ACTIVATE:
@@ -441,7 +801,13 @@ bool Ready() {
     g_tfTitle = ui::Format(11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, DWRITE_TEXT_ALIGNMENT_CENTER);
     g_tfName = ui::Format(10, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_CENTER);
     g_tfBtn = ui::Format(11.5f, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+    g_tfFoot = ui::Format(10, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_LEADING);  // rodapé: página e item
     if (g_tfBtn) g_tfBtn->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    if (g_tfFoot) {  // o rodapé é uma linha só: corta no fim em vez de quebrar
+        g_tfFoot->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TRIMMING tf{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        g_tfFoot->SetTrimming(&tf, nullptr);
+    }
     if (g_tfName) { g_tfName->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP); DWRITE_TRIMMING t{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 }; g_tfName->SetTrimming(&t, nullptr); }
     return true;
 }
@@ -463,16 +829,10 @@ std::vector<std::wstring> ListApps(int max) {
         std::wstring root = p; CoTaskMemFree(p);
         std::vector<std::wstring> dirs{ root };
         for (size_t k = 0; k < dirs.size() && k < 200; k++) {
-            WIN32_FIND_DATAW fd;
-            HANDLE h = FindFirstFileW((dirs[k] + L"\\*").c_str(), &fd);
-            if (h == INVALID_HANDLE_VALUE) continue;
-            do {
-                if (fd.cFileName[0] == L'.') continue;
-                std::wstring full = dirs[k] + L"\\" + fd.cFileName;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (k == 0) dirs.push_back(full); continue; }  // um nível de pastas
-                const wchar_t* x = wcsrchr(fd.cFileName, L'.');
-                if (!x || _wcsicmp(x, L".lnk")) continue;
-                std::wstring name(fd.cFileName, x - fd.cFileName), low = name;
+            for (auto& it : nav::LerPasta(dirs[k]).itens) {  // leitura do navegador compartilhado
+                if (it.pasta) { if (k == 0) dirs.push_back(it.caminho); continue; }  // um nível de pastas
+                if (!it.atalho) continue;
+                std::wstring name = it.rotulo, low = name;
                 for (auto& c : low) c = towlower(c);
                 bool skip = false;
                 for (const wchar_t* w : { L"uninstall", L"desinstal", L"readme", L"leia-me", L"help", L"ajuda", L"manual", L"website", L"license" })
@@ -480,9 +840,8 @@ std::vector<std::wstring> ListApps(int max) {
                 if (skip) continue;
                 bool dup = false;
                 for (auto& e : v) if (!_wcsicmp(e.first.c_str(), name.c_str())) dup = true;
-                if (!dup) v.push_back({ name, full });
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
+                if (!dup) v.push_back({ name, it.caminho });
+            }
         }
     }
     std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return _wcsicmp(a.first.c_str(), b.first.c_str()) < 0; });
@@ -491,33 +850,23 @@ std::vector<std::wstring> ListApps(int max) {
     return out;
 }
 
-// os arquivos de Downloads na ordem do botão direito (Data de Adição: o mais novo primeiro, como no Mac)
+// os arquivos de Downloads na ordem do botão direito (Data de Adição: o mais novo primeiro, como no Mac). A leitura é
+// a do navegador compartilhado (a mesma do Finder e do painel de pastas); aqui só se escolhe a ordem e o teto.
 std::vector<std::wstring> List(int max) {
     if (g_apps) return ListApps(max);
     std::wstring d = DownloadsDir(), order = shell::Setting(L"pilha_ordem", L"adicao");
-    struct E { std::wstring path, name, ext; ULONGLONG made, mod; };
-    std::vector<E> v;
-    WIN32_FIND_DATAW fd;
-    HANDLE h = d.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW((d + L"\\*").c_str(), &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (fd.cFileName[0] == L'.' || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
-            E e; e.name = fd.cFileName; e.path = d + L"\\" + fd.cFileName;
-            const wchar_t* x = wcsrchr(fd.cFileName, L'.'); e.ext = x && !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? x : L"";
-            for (auto& c : e.ext) c = towlower(c);
-            e.made = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime;
-            e.mod = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-            v.push_back(e);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    auto ci = [](const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; };
-    if (order == L"nome") std::sort(v.begin(), v.end(), [&](const E& a, const E& b) { return ci(a.name, b.name); });
-    else if (order == L"modificacao") std::sort(v.begin(), v.end(), [](const E& a, const E& b) { return a.mod > b.mod; });
-    else if (order == L"tipo") std::sort(v.begin(), v.end(), [&](const E& a, const E& b) { return a.ext != b.ext ? a.ext < b.ext : ci(a.name, b.name); });
-    else std::sort(v.begin(), v.end(), [](const E& a, const E& b) { return a.made > b.made; });  // adição / criação
+    nav::Opcoes o;
+    o.pastasPrimeiro = false;
+    if (order == L"nome") o.ordem = nav::Ordem::Nome;
+    else if (order == L"modificacao") { o.ordem = nav::Ordem::Modificado; o.decrescente = true; }
+    else if (order == L"tipo") o.ordem = nav::Ordem::Tipo;
+    else { o.ordem = nav::Ordem::Criado; o.decrescente = true; }  // adição / criação: o mais novo primeiro
     std::vector<std::wstring> out;
-    for (size_t i = 0; i < v.size() && (int)i < max; i++) out.push_back(v[i].path);
+    if (d.empty()) return out;
+    for (auto& e : nav::LerPasta(d, o).itens) {
+        out.push_back(e.caminho);
+        if ((int)out.size() >= max) break;
+    }
     return out;
 }
 
@@ -542,6 +891,49 @@ void ShowList(POINT anchor) {
     int id = ctxmenu::ShowItems(g_wnd, pt, m);
     if (id == 30) OpenDownloadsInFinder();
     else if (id >= 5000 && id - 5000 < (int)files.size() && !AbrirNoAppMac(files[id - 5000])) shell::Abrir(L"open", files[id - 5000].c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// Abre o painel no lugar certo (embaixo do ícone, ou ao lado com o Dock dos lados) e anima a entrada. Usado pela
+// Pilha e pelas pastas do Dock.
+void MostrarJanela(POINT anchor) {
+    float sc = Sc();
+    g_anchor = anchor;
+    int wpx = (int)std::lround((g_fan ? FAN_W : PW()) * sc), hpx = (int)std::lround((g_fan ? FanH() : PH()) * sc);
+    MONITORINFO mi{ sizeof(mi) };
+    GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTOPRIMARY), &mi);
+    int x, y;
+    g_side = 0;
+    if (g_fan) {  // o arco sai do ícone: o ícone fica embaixo, perto da borda direita da janela
+        x = anchor.x - (int)std::lround((FAN_W - 70) * sc);
+        y = anchor.y - hpx;
+        g_arrowX = FAN_W - 70;
+    } else if (dock::Posicao() != 0) {
+        // Dock à esquerda ou à direita: a Grade abre ao lado do ícone, na altura dele (sem a setinha de baixo)
+        int pos = dock::Posicao();
+        x = pos == 1 ? anchor.x + (int)std::lround(4 * sc) : anchor.x - wpx - (int)std::lround(4 * sc);
+        y = std::clamp((int)anchor.y - hpx / 2, (int)mi.rcWork.top + 8, std::max((int)mi.rcWork.top + 8, (int)mi.rcWork.bottom - hpx - 8));
+        g_arrowX = 0; g_side = pos;
+    } else {
+        x = std::clamp((int)anchor.x - wpx / 2, (int)mi.rcWork.left + 8, (int)mi.rcWork.right - wpx - 8);
+        y = anchor.y - hpx - (int)std::lround(2 * sc);
+        g_arrowX = (anchor.x - x) / sc;
+    }
+    SetWindowPos(g_wnd, HWND_TOPMOST, x, y, wpx, hpx, SWP_NOACTIVATE);
+    SetWindowPos(g_back, g_wnd, x, y, wpx, hpx, SWP_NOACTIVATE);
+    g_open = true; g_hover = -2;
+    g_openAt = anim::Now();
+    if (g_glass) backdrop::Fade(g_back, 0, 0.96f, GrowX(wpx, sc), GrowY(hpx));  // a última abertura deixou em 100%: piscava
+    ui::GpuMotion(g_s, g_fan ? 1.f : 0.96f, GrowX(wpx, sc), GrowY(hpx), g_fan ? 1.f : 0.f);  // o Leque se anima item a item
+    Paint();  // vidro e conteúdo prontos (e invisíveis: a mola começa em 0) antes de mostrar
+    if (!g_fan) ShowWindow(g_back, SW_SHOWNOACTIVATE);
+    else ShowWindow(g_back, SW_HIDE);
+    ShowWindow(g_wnd, SW_SHOW);
+    HWND fg = GetForegroundWindow();
+    DWORD ft = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, me = GetCurrentThreadId();
+    bool att = ft && ft != me && AttachThreadInput(me, ft, TRUE);
+    SetForegroundWindow(g_wnd); SetFocus(g_wnd);
+    if (att) AttachThreadInput(me, ft, FALSE);
+    ui::FrameClock(g_wnd, WM_PL_FRAME, true);
 }
 
 }  // namespace
@@ -580,6 +972,26 @@ void ShowStack(POINT anchor, bool apps);
 void pilhas::Show(POINT anchor) { ShowStack(anchor, false); }
 void pilhas::ShowApps(POINT anchor) { ShowStack(anchor, true); }
 
+// Pasta do Dock: o mesmo painel da Pilha, navegando uma pasta (grade, com voltar e "Abrir no Finder").
+void pilhas::ShowFolder(POINT anchor, const std::wstring& pasta) {
+    if (pasta.empty()) return;
+    if (g_open && !g_closing) HideNow();  // a Pilha aberta dá lugar à pasta pedida
+    if (g_closing) HideNow();
+    if (!Ready()) return;
+    g_apps = false;
+    g_fan = false;  // o Leque é da Pilha do Downloads; pasta abre na Grade
+    MAXN = POR_PAGINA;
+    {   // quem estava na frente (não o Shell): volta para ela ao fechar sem abrir nada
+        HWND fg = GetForegroundWindow(); DWORD pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        g_prevFg = fg && pid != GetCurrentProcessId() ? fg : nullptr;
+    }
+    g_hist.Limpar();
+    CarregarPasta(pasta, true);  // já entra no histórico (a primeira pasta não volta para outra)
+    MontarPagina();              // zerada: "Carregando…" até a thread entregar
+    MostrarJanela(anchor);
+}
+
 bool pilhas::IsOpen() { return g_open && !g_closing; }
 
 void ShowStack(POINT anchor, bool apps) {
@@ -588,6 +1000,12 @@ void ShowStack(POINT anchor, bool apps) {
     if (g_closing) HideNow();
     if (!Ready()) return;
     g_apps = apps;
+    g_pasta.clear();  // a Pilha não é uma pasta aberta: sem seta de voltar, sem histórico
+    DesligarVigia();  // a Pilha mostra só os mais novos: nada para vigiar
+    g_tudo.clear();
+    g_pagina = 0;
+    g_carregando = false;
+    g_erro.clear();
     MAXN = apps ? 42 : 18;
     std::wstring ver = apps ? std::wstring(L"grade") : shell::Setting(L"pilha_ver", L"auto");  // Aplicativos: sempre a Grade
     if (ver == L"lista") { ShowList(anchor); return; }
@@ -643,41 +1061,5 @@ void ShowStack(POINT anchor, bool apps) {
         }
         CoUninitialize();
     }).detach();
-    g_anchor = anchor;
-    int wpx = (int)std::lround((g_fan ? FAN_W : PW()) * sc), hpx = (int)std::lround((g_fan ? FanH() : PH()) * sc);
-    MONITORINFO mi{ sizeof(mi) };
-    GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTOPRIMARY), &mi);
-    int x, y;
-    g_side = 0;
-    if (g_fan) {  // o arco sai do ícone: o ícone fica embaixo, perto da borda direita da janela
-        x = anchor.x - (int)std::lround((FAN_W - 70) * sc);
-        y = anchor.y - hpx;
-        g_arrowX = FAN_W - 70;
-    } else if (dock::Posicao() != 0) {
-        // Dock à esquerda ou à direita: a Grade abre ao lado do ícone, na altura dele (sem a setinha de baixo)
-        int pos = dock::Posicao();
-        x = pos == 1 ? anchor.x + (int)std::lround(4 * sc) : anchor.x - wpx - (int)std::lround(4 * sc);
-        y = std::clamp((int)anchor.y - hpx / 2, (int)mi.rcWork.top + 8, std::max((int)mi.rcWork.top + 8, (int)mi.rcWork.bottom - hpx - 8));
-        g_arrowX = 0; g_side = pos;
-    } else {
-        x = std::clamp((int)anchor.x - wpx / 2, (int)mi.rcWork.left + 8, (int)mi.rcWork.right - wpx - 8);
-        y = anchor.y - hpx - (int)std::lround(2 * sc);
-        g_arrowX = (anchor.x - x) / sc;
-    }
-    SetWindowPos(g_wnd, HWND_TOPMOST, x, y, wpx, hpx, SWP_NOACTIVATE);
-    SetWindowPos(g_back, g_wnd, x, y, wpx, hpx, SWP_NOACTIVATE);
-    g_open = true; g_hover = -2;
-    g_openAt = anim::Now();
-    if (g_glass) backdrop::Fade(g_back, 0, 0.96f, GrowX(wpx, sc), GrowY(hpx));  // a última abertura deixou em 100%: piscava
-    ui::GpuMotion(g_s, g_fan ? 1.f : 0.96f, GrowX(wpx, sc), GrowY(hpx), g_fan ? 1.f : 0.f);  // o Leque se anima item a item
-    Paint();  // vidro e conteúdo prontos (e invisíveis: a mola começa em 0) antes de mostrar
-    if (!g_fan) ShowWindow(g_back, SW_SHOWNOACTIVATE);
-    else ShowWindow(g_back, SW_HIDE);
-    ShowWindow(g_wnd, SW_SHOW);
-    HWND fg = GetForegroundWindow();
-    DWORD ft = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, me = GetCurrentThreadId();
-    bool att = ft && ft != me && AttachThreadInput(me, ft, TRUE);
-    SetForegroundWindow(g_wnd); SetFocus(g_wnd);
-    if (att) AttachThreadInput(me, ft, FALSE);
-    ui::FrameClock(g_wnd, WM_PL_FRAME, true);
+    MostrarJanela(anchor);
 }

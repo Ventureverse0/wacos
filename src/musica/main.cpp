@@ -617,7 +617,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (ctrl && w == VK_LEFT) Next(-1);
         else if (ctrl && w == VK_UP) { g_volume = std::min(1.f, g_volume + 0.1f); try { g_player.Volume(g_volume); } catch (...) {} }
         else if (ctrl && w == VK_DOWN) { g_volume = std::max(0.f, g_volume - 0.1f); try { g_player.Volume(g_volume); } catch (...) {} }
-        else if (ctrl && w == 'W') DestroyWindow(h);
+        else if (ctrl && (w == 'W' || w == 'Q')) DestroyWindow(h);  // Cmd+Q (Ctrl+Q), como no Mac
+        else if (ctrl && (w == 'H' || w == 'M')) ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
         else if (w == VK_RETURN && g_selRow >= 0) PlayFrom(g_rows, g_selRow);
         else if ((w == VK_UP || w == VK_DOWN) && !g_rows.empty()) { g_selRow = std::clamp(g_selRow + (w == VK_UP ? -1 : 1), 0, (int)g_rows.size() - 1); }
         InvalidateRect(h, nullptr, FALSE);

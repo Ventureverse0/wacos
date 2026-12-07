@@ -648,7 +648,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_KEYDOWN:
-        if (GetKeyState(VK_CONTROL) < 0 && w == 'W') DestroyWindow(h);
+        if (GetKeyState(VK_CONTROL) < 0 && (w == 'W' || w == 'Q')) DestroyWindow(h);  // Cmd+Q (Ctrl+Q), como no Mac
+        if (GetKeyState(VK_CONTROL) < 0 && (w == 'H' || w == 'M')) ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
         if (GetKeyState(VK_CONTROL) < 0 && w == 'R') for (int i = 0; i < (int)g_places.size(); i++) Fetch(i);
         if (w == VK_UP && g_sel > 0) { g_sel--; InvalidateRect(h, nullptr, FALSE); }
         if (w == VK_DOWN && g_sel + 1 < (int)g_places.size()) { g_sel++; InvalidateRect(h, nullptr, FALSE); }

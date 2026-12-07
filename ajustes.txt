@@ -1,0 +1,4 @@
+﻿papel_animado=1
+papel_animado_arquivo=
+papel_animado_pausado=0
+papel_animado_loop=1

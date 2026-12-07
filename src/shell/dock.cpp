@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include "../menu/context_menu.h"
 #include "../comum/ajustes_arquivo.h"  // ajarq::GravarTexto (dock-pastas.txt)
+#include "../comum/navegador.h"  // leitura de pastas e da pasta de um disco (compartilhado com o Finder)
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -370,24 +371,9 @@ std::wstring FolderName(const std::wstring& p) {
     return n.empty() ? p : n;
 }
 
-// o desenho do pacote para a pasta: as conhecidas têm glifo próprio (como no Mac); as demais, a pasta azul comum
-std::wstring FolderIcon(const std::wstring& path) {
-    std::wstring a = path;
-    while (!a.empty() && a.back() == L'\\') a.pop_back();
-    auto eq = [&](const KNOWNFOLDERID& id) {
-        PWSTR p = nullptr; std::wstring k;
-        if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) { k = p; CoTaskMemFree(p); }
-        while (!k.empty() && k.back() == L'\\') k.pop_back();
-        return !k.empty() && _wcsicmp(a.c_str(), k.c_str()) == 0;
-    };
-    if (eq(FOLDERID_Desktop)) return L"folder desktop";
-    if (eq(FOLDERID_Documents)) return L"folder docs";
-    if (eq(FOLDERID_Downloads)) return L"folder downloads";
-    if (eq(FOLDERID_Music)) return L"folder music";
-    if (eq(FOLDERID_Pictures)) return L"folder pictures";
-    if (eq(FOLDERID_Videos)) return L"folder videos";
-    return L"folder default";
-}
+// o desenho do pacote para a pasta: as conhecidas têm glifo próprio (como no Mac); as demais, a pasta azul comum.
+// A escolha do glifo é do navegador compartilhado (o painel de pastas usa a mesma).
+std::wstring FolderIcon(const std::wstring& path) { return nav::IconePasta(path); }
 
 void BuildViewItems() {
     View().items.clear();
@@ -1654,24 +1640,22 @@ int ShowMenu(int itemIndex, const std::vector<ctxmenu::Item>& items) {
     return id;
 }
 
+// Os mais novos de Downloads (Data de Adição), para o menu do ícone quando a Pilha está desligada. A leitura é a do
+// navegador compartilhado, a mesma do painel e do Finder.
 std::vector<std::wstring> LatestDownloads(int n) {
-    PWSTR p = nullptr;
-    std::vector<std::pair<ULONGLONG, std::wstring>> v;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &p))) {
-        std::wstring d = p; CoTaskMemFree(p);
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &fd);
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                if (fd.cFileName[0] == L'.' || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
-                v.push_back({ ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime, d + L"\\" + fd.cFileName });
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
-        }
-    }
-    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first > b.first; });
     std::vector<std::wstring> out;
-    for (size_t k = 0; k < v.size() && (int)k < n; k++) out.push_back(v[k].second);
+    std::wstring d;
+    PWSTR p = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &p))) { d = p; CoTaskMemFree(p); }
+    if (d.empty()) return out;
+    nav::Opcoes o;
+    o.ordem = nav::Ordem::Criado;
+    o.decrescente = true;
+    o.pastasPrimeiro = false;
+    for (auto& e : nav::LerPasta(d, o).itens) {
+        out.push_back(e.caminho);
+        if ((int)out.size() >= n) break;
+    }
     return out;
 }
 
@@ -1717,11 +1701,12 @@ void ContextMenu(int i) {
         else if (id == 4) { shell::SetSetting(L"dock_launchpad", L"0"); dock::ReloadSettings(); }
         return;
     }
-    if (it.kind == I_FOLDER) {  // pasta do usuário: abrir, tirar do Dock (issue #108)
+    if (it.kind == I_FOLDER) {  // pasta do usuário: abrir no painel, abrir no Finder, tirar do Dock (issue #108)
         if (it.folder < 0 || it.folder >= (int)g_folders.size()) return;
-        int id = ShowMenu(i, { MI(Tr(L"Abrir no Finder"), 1), MSep(), MI(Tr(L"Remover do Dock"), 2) });
-        if (id == 1) OpenFinder(g_folders[it.folder]);
-        else if (id == 2) { g_folders.erase(g_folders.begin() + it.folder); SaveFolders(); BuildItems(); Paint(); }
+        int id = ShowMenu(i, { MI(Tr(L"Abrir"), 1), MI(Tr(L"Abrir no Finder"), 2), MSep(), MI(Tr(L"Remover do Dock"), 3) });
+        if (id == 1) pilhas::ShowFolder(ToScreen(it.cx, View().bg.top - 4), g_folders[it.folder]);
+        else if (id == 2) OpenFinder(g_folders[it.folder]);
+        else if (id == 3) { g_folders.erase(g_folders.begin() + it.folder); SaveFolders(); BuildItems(); Paint(); }
         return;
     }
     if (it.kind == I_TRASH) {
@@ -1822,6 +1807,36 @@ void ContextMenu(int i) {
     }
 }
 
+// Adicionar uma pasta ao Dock pelo menu de contexto do fundo (até aqui só dava para editar dock-pastas.txt)
+void AddFolderToDock() {
+    IFileOpenDialog* d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
+    DWORD opts = 0;
+    d->GetOptions(&opts);
+    d->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    d->SetTitle(Tr(L"Adicionar Pasta ao Dock"));
+    if (SUCCEEDED(d->Show(g_owner))) {
+        IShellItem* it = nullptr;
+        if (SUCCEEDED(d->GetResult(&it))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+                std::wstring s = p;
+                CoTaskMemFree(p);
+                bool ja = std::any_of(g_folders.begin(), g_folders.end(), [&](const std::wstring& f) { return _wcsicmp(f.c_str(), s.c_str()) == 0; });
+                if (!s.empty() && !ja) {
+                    g_folders.push_back(s);
+                    SaveFolders();
+                    BuildItems();
+                    Paint();
+                    Log(L"dock: pasta adicionada ao Dock: %ls", s.c_str());
+                }
+            }
+            it->Release();
+        }
+    }
+    d->Release();
+}
+
 void BackgroundMenu() {
     POINT c; GetCursorPos(&c);
     ShowWindow(g_owner, SW_SHOWNA);  // escondida fora do menu: visível, recebia o foco ao minimizar a janela da frente (#199)
@@ -1832,6 +1847,7 @@ void BackgroundMenu() {
                                                MI(Tr(L"Ativar Ampliação"), 2, g_magnify), MSep(),
                                                MI(Tr(L"Aparência Automática"), 4, tema != L"claro" && tema != L"escuro"),
                                                MI(Tr(L"Aparência Clara"), 5, tema == L"claro"), MI(Tr(L"Aparência Escura"), 6, tema == L"escuro"), MSep(),
+                                               MI(Tr(L"Adicionar Pasta ao Dock…"), 8), MSep(),
                                                MI(Tr(L"Ajustes do Dock…"), 3) });
     ShowWindow(g_owner, SW_HIDE);
     if (id >= 4 && id <= 6) {
@@ -1848,6 +1864,7 @@ void BackgroundMenu() {
     }
     if (id == 2) g_magnify = !g_magnify;
     if (id == 3) shell::OpenSettings(L"dock");
+    if (id == 8) AddFolderToDock();
     Paint();
 }
 
@@ -1905,7 +1922,8 @@ void LeftClick(int i) {
         apps::Activate(a); ui::FrameClock(View().icons, WM_DOCKFRAME, true); return;
     }
     if (it.kind == I_TRASH) { OpenFinder(L"shell:RecycleBinFolder"); return; }  // a Lixeira no Finder, não no Explorador
-    if (it.kind == I_FOLDER) { if (it.folder >= 0 && it.folder < (int)g_folders.size()) OpenFinder(g_folders[it.folder]); return; }  // a pasta no Finder
+    // a pasta abre no painel navegável (grade, com voltar); o Finder fica no botão direito e no menu do painel
+    if (it.kind == I_FOLDER) { if (it.folder >= 0 && it.folder < (int)g_folders.size()) pilhas::ShowFolder(ToScreen(it.cx, View().bg.top - 4), g_folders[it.folder]); return; }
     if (it.kind == I_LAUNCHPAD && LEO_DOCK) { dock::OpenAppsStack(); return; }  // Leopard: a pasta Aplicativos como Pilha em Grade (10.5)
     if (it.kind == I_LAUNCHPAD) { launchpad::Toggle(); return; }
     if (it.kind == I_DOWNLOADS && shell::Setting(L"pilhas", L"1") == L"1") {  // Pilha em grade, como no Mac

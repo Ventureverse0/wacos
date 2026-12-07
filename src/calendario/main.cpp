@@ -831,7 +831,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (ctrl && w >= '1' && w <= '4') { g_view = (View)(w - '1'); InvalidateRect(h, nullptr, FALSE); return 0; }
         if (ctrl && w == 'I') { ImportIcs(); return 0; }
         if (ctrl && w == 'N') { NewEvent(g_selDay, g_selDay + 9 * 60, g_view == V_MONTH); return 0; }
-        if (ctrl && w == 'W') { DestroyWindow(h); return 0; }
+        if (ctrl && (w == 'W' || w == 'Q')) { DestroyWindow(h); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
         if (ctrl && w == 'T') { Nav(0); return 0; }
         if (w == VK_LEFT) Nav(-1);
         else if (w == VK_RIGHT) Nav(1);

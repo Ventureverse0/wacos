@@ -401,7 +401,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_KEYDOWN: {
         bool ctrl = GetKeyState(VK_CONTROL) < 0;
-        if (ctrl && w == 'W') { DestroyWindow(h); return 0; }
+        if (ctrl && (w == 'W' || w == 'Q')) { DestroyWindow(h); return 0; }  // Cmd+Q (Ctrl+Q), como no Mac
+        if (ctrl && (w == 'H' || w == 'M')) { ShowWindow(h, SW_MINIMIZE); return 0; }  // Cmd+H / Cmd+M, como no Mac
         if (g_sheet) {
             if (w == VK_ESCAPE) g_sheet = 0;
             else if (w == VK_RETURN) { if (g_sheet == 1) Kill(); else g_sheet = 0; }

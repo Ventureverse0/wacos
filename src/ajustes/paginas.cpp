@@ -1904,7 +1904,7 @@ Page PersonalizarDock() {
     Row ind = Popup(L"Indicador de app aberto", { L"Ponto", L"Traço" }, [] { return Setting(L"dock_indicador", L"ponto") == L"traco" ? 1 : 0; },
                     [](int i) { SetSetting(L"dock_indicador", i == 1 ? L"traco" : L"ponto"); });
     // issue #40: ícones do Launchpad menores (a grade continua a mesma)
-    Row lpIcones = Popup(L"Tamanho dos ícones do Launchpad", { L"Grande", L"Médio", L"Pequeno" },
+    Row lpIcones = Popup(L"Tamanho dos ícones do Launchpad", { L"Large", L"Médio", L"Small" },
                          [] { double v = _wtof(Setting(L"launchpad_icones", L"1").c_str()); return v < 0.78 ? 2 : v < 0.93 ? 1 : 0; },
                          [](int i) { SetSetting(L"launchpad_icones", i == 2 ? L"0.7" : i == 1 ? L"0.85" : L"1"); });
     p.groups.push_back(G({ Flag(L"Mostrar o Finder", L"dock_finder", L"1", L"Desligado, o Finder só aparece no Dock com uma janela aberta."),
@@ -1921,7 +1921,7 @@ Page PersonalizarDock() {
                                SHCreateDirectoryExW(nullptr, d.c_str(), nullptr);
                                ShellExecuteW(nullptr, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                            }, L"Ponha um PNG com o nome do .exe (chrome.png, discord.png) ou do app (Google Chrome.png) nesta pasta para trocar o ícone dele no Dock. Imagens de 512 × 512 com a margem do Mac ficam melhores.") }, L"Ícones"));
-    p.groups.push_back(Plain(Buttons({ { L"Restaurar o Padrão", [] {
+    p.groups.push_back(Plain(Buttons({ { L"Restore Defaults", [] {
         for (auto k : { L"dock_espaco", L"dock_margem", L"dock_folga", L"dock_raio", L"dock_opacidade" }) SetSetting(k, L"");
         SetSetting(L"dock_cor", L"auto"); SetSetting(L"dock_indicador", L"ponto");
         for (auto k : { L"dock_launchpad", L"dock_separador", L"dock_separar_abertos", L"dock_rotulos" }) SetSetting(k, L"1");
@@ -1932,23 +1932,57 @@ Page PersonalizarDock() {
 
 Page PersonalizarMesa() {
     Page p;
-    Row tam = Slider(L"Tamanho dos ícones", 16, 128, [] { return NumSetting(L"mesa_icone_tamanho", 64); }, SetNum(L"mesa_icone_tamanho"), L"Pequeno", L"Grande");
+    Row tam = Slider(L"Icon size", 16, 128, [] { return NumSetting(L"mesa_icone_tamanho", 64); }, SetNum(L"mesa_icone_tamanho"), L"Small", L"Large");
     tam.hasDef = true; tam.def = 64;
-    Row esp = Slider(L"Espaço da grade", -20, 80, [] { return NumSetting(L"mesa_espaco", 0); }, SetNum(L"mesa_espaco"), L"Junto", L"Separado");
+    Row esp = Slider(L"Grid spacing", -20, 80, [] { return NumSetting(L"mesa_espaco", 0); }, SetNum(L"mesa_espaco"), L"Compact", L"Spacious");
     esp.hasDef = true; esp.def = 0;
-    Row txt = Slider(L"Tamanho do texto", 10, 16, [] { return NumSetting(L"mesa_texto", 12); }, SetNum(L"mesa_texto"), L"10", L"16");
+    Row txt = Slider(L"Text size", 10, 16, [] { return NumSetting(L"mesa_texto", 12); }, SetNum(L"mesa_texto"), L"10", L"16");
     txt.hasDef = true; txt.def = 12;
-    p.groups.push_back(G({ Flag(L"Mostrar ícones na mesa", L"mesa_icones", L"1"), tam, esp, txt,
-                           Toggle(L"Alinhar à grade", [] { return Setting(L"mesa_grade", L"0") == L"1"; }, [](bool on) { SetSetting(L"mesa_grade", on ? L"1" : L"0"); }),
-                           Toggle(L"Usar Pilhas", [] { return Setting(L"mesa_pilhas", L"0") == L"1"; }, [](bool on) { SetSetting(L"mesa_pilhas", on ? L"1" : L"0"); },
-                                  L"Agrupa os arquivos da mesa por tipo.") }, L"Ícones da Mesa"));
+    p.groups.push_back(G({ Flag(L"Show desktop icons", L"mesa_icones", L"1"), tam, esp, txt,
+                           Toggle(L"Align to grid", [] { return Setting(L"mesa_grade", L"0") == L"1"; }, [](bool on) { SetSetting(L"mesa_grade", on ? L"1" : L"0"); }),
+                           Toggle(L"Use Stacks", [] { return Setting(L"mesa_pilhas", L"0") == L"1"; }, [](bool on) { SetSetting(L"mesa_pilhas", on ? L"1" : L"0"); },
+                                  L"Groups desktop files by type.") }, L"Desktop Icons"));
     p.groups.push_back(G({ Flag(L"Tempo", L"widget.tempo.on", L"1"), Flag(L"Relógio", L"widget.relogio.on", L"1"), Flag(L"Calendário", L"widget.calendario.on", L"1"),
-                           Flag(L"Relógio Mundial", L"widget.mundial.on", L"1"), Flag(L"Nascer do Sol", L"widget.sol.on", L"1") }, L"Widgets na Mesa"));
-    p.groups.push_back(Plain(Buttons({ { L"Restaurar o Padrão", [] {
+                           Flag(L"Relógio Mundial", L"widget.mundial.on", L"1"), Flag(L"Nascer do Sol", L"widget.sol.on", L"1") }, L"Desktop Widgets"));
+    p.groups.push_back(Plain(Buttons({ { L"Restore Defaults", [] {
         for (auto k : { L"mesa_icone_tamanho", L"mesa_espaco", L"mesa_texto" }) SetSetting(k, L"");
         Rebuild();
     } } })));
     return p;
+}
+
+static const wchar_t* kWorkspaceProfileSettings[] = {
+    L"aparencia_auto", L"liquid_glass", L"golden_gate", L"leopard", L"liquid_estilo", L"destaque",
+    L"dock_posicao", L"dock_monitor", L"dock_cor", L"dock_opacidade", L"dock_indicador", L"dock_rotulos",
+    L"dock_espaco", L"dock_margem", L"dock_folga", L"dock_raio",
+    L"mesa_icones", L"mesa_grade", L"mesa_pilhas", L"mesa_icone_tamanho", L"mesa_espaco", L"mesa_texto",
+    L"widget.tempo.on", L"widget.relogio.on", L"widget.calendario.on", L"widget.mundial.on", L"widget.sol.on",
+    L"papel_animado_arquivo", L"papel_animado_pausado", L"papel_animado_loop", L"papel_animado"
+};
+
+static std::wstring WorkspaceProfileKey(const std::wstring& id, const wchar_t* key) {
+    return L"workspace_" + id + L"_" + key;
+}
+
+static void SaveWorkspaceProfile(const std::wstring& id) {
+    for (const wchar_t* key : kWorkspaceProfileSettings)
+        SetSetting(WorkspaceProfileKey(id, key).c_str(), Setting(key, L""));
+    SetSetting(WorkspaceProfileKey(id, L"wallpaper").c_str(), sys::Wallpaper());
+    SetSetting(WorkspaceProfileKey(id, L"saved").c_str(), L"1");
+    Rebuild();
+}
+
+static void ApplyWorkspaceProfile(const std::wstring& id) {
+    if (Setting(WorkspaceProfileKey(id, L"saved").c_str(), L"0") != L"1") return;
+    std::wstring wallpaper = Setting(WorkspaceProfileKey(id, L"wallpaper").c_str(), L"");
+    bool wallpaperFailed = false;
+    if (!wallpaper.empty() && !sys::SetWallpaper(wallpaper)) wallpaperFailed = true;
+    for (const wchar_t* key : kWorkspaceProfileSettings)
+        SetSetting(key, Setting(WorkspaceProfileKey(id, key).c_str(), L""));
+    if (wallpaperFailed)
+        MessageBoxW(Window(), L"The saved wallpaper could not be restored. Other profile settings were applied.",
+                    L"WacOS Workspace", MB_OK | MB_ICONWARNING);
+    Rebuild();
 }
 
 // ================= Mesa e Dock
@@ -1957,10 +1991,10 @@ Page MesaDock() {
     auto num = [](const wchar_t* k, const wchar_t* d) { return (float)_wtof(Setting(k, d).c_str()); };
     auto flag = [](const wchar_t* k, const wchar_t* d) { std::wstring kk = k, dd = d; return std::function<bool()>([kk, dd] { return Setting(kk.c_str(), dd.c_str()) == L"1"; }); };
     auto setFlag = [](const wchar_t* k) { std::wstring kk = k; return std::function<void(bool)>([kk](bool on) { SetSetting(kk.c_str(), on ? L"1" : L"0"); }); };
-    Row size = Slider(L"Tamanho", 16, 128, [num] { return num(L"tamanho", L"48"); }, [](float v) { SetSetting(L"tamanho", std::to_wstring((int)std::lround(v))); }, L"Pequeno", L"Grande");
+    Row size = Slider(L"Tamanho", 16, 128, [num] { return num(L"tamanho", L"48"); }, [](float v) { SetSetting(L"tamanho", std::to_wstring((int)std::lround(v))); }, L"Small", L"Large");
     Row mag = Toggle(L"Ampliação", flag(L"ampliacao", L"0"), setFlag(L"ampliacao"));
     Row magSize = Slider(L"Tamanho da ampliação", 16, 256, [num] { return num(L"ampliacao_tamanho", L"128"); },
-                         [](float v) { SetSetting(L"ampliacao_tamanho", std::to_wstring((int)std::lround(v))); }, L"Pequeno", L"Grande");
+                         [](float v) { SetSetting(L"ampliacao_tamanho", std::to_wstring((int)std::lround(v))); }, L"Small", L"Large");
     magSize.enabled = Setting(L"ampliacao", L"0") == L"1";
     size.hasDef = true; size.def = 48;
     magSize.hasDef = true; magSize.def = 128;
@@ -2025,6 +2059,21 @@ Page MesaDock() {
                            Toggle(L"Mostrar o Finder no Alt+Tab mesmo sem janelas", [] { return Setting(L"seletor_finder", L"1") != L"0"; },
                                   [](bool v) { SetSetting(L"seletor_finder", v ? L"1" : L"0"); }),
                            Uri(L"Navegador padrão", L"ms-settings:defaultapps") }, L"Janelas"));
+    {
+        std::vector<Row> profiles;
+        const std::pair<const wchar_t*, const wchar_t*> choices[] = {
+            { L"Trabalho", L"trabalho" }, { L"Foco", L"foco" }, { L"Criativo", L"criativo" }
+        };
+        for (const auto& choice : choices) {
+            std::wstring label = choice.first, id = choice.second;
+            profiles.push_back(Button(label, Tr(L"Salvar"), [id] { SaveWorkspaceProfile(id); }, Tr(L"Substituir o perfil salvo com as configurações atuais.")));
+            Row apply = Button(label, Tr(L"Aplicar"), [id] { ApplyWorkspaceProfile(id); }, Tr(L"Restaura aparência, Dock, mesa, widgets e papel de parede."));
+            apply.enabled = Setting(WorkspaceProfileKey(id, L"saved").c_str(), L"0") == L"1";
+            profiles.push_back(std::move(apply));
+        }
+        profiles.push_back(Note(L"Salve e aplique até três perfis de personalização. Os atalhos e as posições dos ícones da mesa não são alterados."));
+        p.groups.push_back(G(std::move(profiles), L"Perfis do Espaço de Trabalho"));
+    }
     // Organizador Visual (Stage Manager): só o app da frente na tela, os outros numa faixa à esquerda
     p.groups.push_back(G({ Toggle(L"Organizador Visual", flag(L"organizador", L"0"), setFlag(L"organizador")) }, L"",
                          L"Os outros apps ficam numa faixa à esquerda; clique numa miniatura para trazer o app."));
@@ -2045,6 +2094,45 @@ Page MesaDock() {
                                Note(L"Leve o ponteiro até um canto da tela para fazer a ação. Não funciona arrastando nem com um app em tela cheia.") },
                              L"Cantos Ativos"));
     }
+    return p;
+}
+
+Page Fundo();
+
+Page BoasVindas() {
+    Page p;
+    bool returning = Setting(L"workspace_welcome_done", L"0") == L"1";
+    bool savedProfile = false;
+    for (const wchar_t* id : { L"trabalho", L"foco", L"criativo" })
+        savedProfile |= Setting(WorkspaceProfileKey(id, L"saved").c_str(), L"0") == L"1";
+    p.groups.push_back(G({
+        Note(returning ? L"Welcome back. Your WacOS settings and workspace profiles are ready whenever you want to adjust them."
+                       : L"Welcome to WacOS. Choose a starting point, then personalize your wallpaper, appearance, desktop, and Dock."),
+        Note(savedProfile ? L"You already have saved workspace profiles. Apply one in Desktop & Dock."
+                          : L"Workspace profiles can save your appearance, wallpaper, desktop widgets, and Dock for later.")
+    }, L"Bem-vindo ao WacOS"));
+    p.groups.push_back(G({
+        Button(L"Aparência", L"Abrir", [] {
+            SetSetting(L"workspace_welcome_done", L"1");
+            SetSetting(L"ajustes_pagina", L"aparencia");
+            Push(L"Aparência", Aparencia);
+        }, L"Escolha o tema e as cores."),
+        Button(L"Imagem de Fundo", L"Abrir", [] {
+            SetSetting(L"workspace_welcome_done", L"1");
+            SetSetting(L"ajustes_pagina", L"fundo");
+            Push(L"Imagem de Fundo", Fundo);
+        }, L"Escolha uma imagem ou vídeo para a mesa."),
+        Button(L"Mesa e Dock", L"Abrir", [] {
+            SetSetting(L"workspace_welcome_done", L"1");
+            SetSetting(L"ajustes_pagina", L"dock");
+            Push(L"Mesa e Dock", MesaDock);
+        }, L"Configure ícones, widgets, Dock e perfis.")
+    }, L"Personalize o WacOS"));
+    p.groups.push_back(Plain(Buttons({ { L"Concluir", [] {
+        SetSetting(L"workspace_welcome_done", L"1");
+        SetSetting(L"ajustes_pagina", L"geral");
+        Push(L"Geral", Geral);
+    } } })));
     return p;
 }
 
@@ -2214,6 +2302,32 @@ void AddPhoto() {
     Rebuild();
 }
 
+// Papel de parede animado: escolhe o vídeo (o Media Foundation decide o que toca: mp4, m4v, wmv, avi, mov…)
+void EscolherVideo() {
+    IFileOpenDialog* d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
+    COMDLG_FILTERSPEC spec[] = {
+        { Tr(L"Vídeos"), L"*.mp4;*.m4v;*.wmv;*.avi;*.mov;*.mkv" },
+        { Tr(L"Todos os arquivos"), L"*.*" },
+    };
+    d->SetFileTypes(2, spec);
+    if (SUCCEEDED(d->Show(Window()))) {
+        IShellItem* it = nullptr;
+        if (SUCCEEDED(d->GetResult(&it))) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                SetSetting(L"papel_animado_arquivo", path);
+                SetSetting(L"papel_animado", L"1");         // escolher o vídeo já liga o papel de parede animado
+                SetSetting(L"papel_animado_pausado", L"0"); // e já dá o play
+                CoTaskMemFree(path);
+            }
+            it->Release();
+        }
+    }
+    d->Release();
+    Rebuild();
+}
+
 Page Fundo() {
     Page p;
     std::wstring cur = sys::Wallpaper();
@@ -2267,6 +2381,49 @@ Page Fundo() {
         else if (in(b2)) AddPhoto();
     };
     p.groups.push_back(Plain(head));
+    // Papel de parede animado: um vídeo atrás dos ícones da mesa (sem som; pausa sozinho com a tela apagada, o
+    // computador suspenso, a sessão bloqueada ou um app em tela cheia)
+    {
+        std::wstring arq = Setting(L"papel_animado_arquivo", L"");
+        std::wstring nomeArq = arq.empty() ? Tr(L"No video selected") : PathFindFileNameW(arq.c_str());
+        // o arquivo pode ter sido movido ou apagado: o Shell volta ao papel de parede estático e aqui aparece o motivo
+        if (!arq.empty() && GetFileAttributesW(arq.c_str()) == INVALID_FILE_ATTRIBUTES)
+            nomeArq = std::wstring(Tr(L"File not found")) + L": " + nomeArq;
+        p.groups.push_back(G({
+            Flag(L"Live Wallpaper", L"papel_animado", L"0"),
+            Button(L"Video", L"Choose…", EscolherVideo, nomeArq),
+            Toggle(L"Play", [] { return Setting(L"papel_animado_pausado", L"0") == L"0"; },
+                   [](bool on) { SetSetting(L"papel_animado_pausado", on ? L"0" : L"1"); }),
+            Flag(L"Loop", L"papel_animado_loop", L"1"),
+            Note(L"The video plays without sound and pauses automatically when the display turns off, the computer suspends, the session is locked, or an app goes full-screen."),
+        }));
+    }
+    {
+        std::vector<Row> rows;
+        for (int i = 0; i < 8; ++i) {
+            std::wstring item = Setting((L"papel_hist_" + std::to_wstring(i)).c_str(), L"");
+            if (item.size() < 3 || item[1] != L'|') continue;
+            bool video = towlower(item[0]) == L'v';
+            std::wstring path = item.substr(2);
+            if (path.empty()) continue;
+            std::wstring label = PathFindFileNameW(path.c_str());
+            bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+            if (!exists)
+                label = std::wstring(Tr(L"File not found")) + L": " + label;
+            Row restore = Button(label, Tr(L"Usar"), [video, path] {
+                if (video) {
+                    SetSetting(L"papel_animado_arquivo", path);
+                    SetSetting(L"papel_animado", L"1");
+                    SetSetting(L"papel_animado_pausado", L"0");
+                } else if (!sys::SetWallpaper(path)) {
+                    MessageBoxW(Window(), L"WacOS could not apply the selected wallpaper.", L"WacOS", MB_OK | MB_ICONERROR);
+                }
+            }, video ? L"Video" : L"Image");
+            restore.enabled = exists;
+            rows.push_back(std::move(restore));
+        }
+        if (!rows.empty()) p.groups.push_back(G(std::move(rows), L"Histórico de Papéis de Parede"));
+    }
     // seções como no Ajustes do macOS 26: Papéis de Parede Dinâmicos (um por versão do sistema, do mais novo
     // ao mais antigo; "Mostrar Todas" abre todos), Suas Fotos (com "Adicionar Foto…" primeiro), os Aerials por
     // categoria (Paisagem, Cidades, Debaixo d'Água, Terra) e Mac. Os do sistema ficam em
@@ -2796,6 +2953,7 @@ std::vector<SideItem>& SidebarItems() {
     if (!items.empty()) return items;
     bool battery = sys::HasBattery(nullptr, nullptr);
     items = {
+        { L"Bem-vindo", 0xE8FA, C_BLUE, BoasVindas, 0, L"começar início introdução welcome", L"bem-vindo" },
         { L"Wi‑Fi", 0xE701, C_BLUE, WiFi, 0, L"wifi rede sem fio internet", L"wifi" },
         { L"Bluetooth", 0xE702, C_BLUE, Bluetooth, 0, L"fone mouse teclado dispositivos", L"bluetooth" },
         { L"Rede", 0xE774, C_BLUE, Rede, 0, L"ethernet internet ip firewall vpn proxy", L"rede" },

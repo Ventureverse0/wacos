@@ -414,7 +414,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (ctrl && w == 'I') { ImportVcf(); InvalidateRect(h, nullptr, FALSE); }
         else if (ctrl && w == 'E') ExportVcf();
         else if (ctrl && w == 'F') { for (auto& ht : g_hits) if (ht.kind == 4) { PostMessageW(h, WM_LBUTTONDOWN, 0, MAKELPARAM((int)((ht.r.left + 30) * Sc()), (int)((ht.r.top + 5) * Sc()))); break; } }
-        else if (ctrl && w == 'W') DestroyWindow(h);
+        else if (ctrl && (w == 'W' || w == 'Q')) DestroyWindow(h);  // Cmd+Q (Ctrl+Q), como no Mac
+        else if (ctrl && (w == 'H' || w == 'M')) ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
         else if (w == VK_UP || w == VK_DOWN) {
             auto v = Shown(); int i = -1; for (int k = 0; k < (int)v.size(); k++) if (v[k]->id == g_sel) i = k;
             i = std::clamp(i + (w == VK_UP ? -1 : 1), 0, (int)v.size() - 1);

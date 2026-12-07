@@ -93,7 +93,7 @@ if /i not "%1"=="finder" (
 )
 if /i not "%1"=="menu" (
   if exist src\finder\main.cpp (
-    cl %CFLAGS% src\finder\*.cpp bin\obj\context_menu.obj %RES%\WacOSFinder.res /Fe:bin\WacOSFinder.exe %LFLAGS% d3d11.lib dxgi.lib dcomp.lib windowscodecs.lib || exit /b 1
+    cl %CFLAGS% src\finder\*.cpp src\comum\navegador.cpp bin\obj\context_menu.obj %RES%\WacOSFinder.res /Fe:bin\WacOSFinder.exe %LFLAGS% d3d11.lib dxgi.lib dcomp.lib windowscodecs.lib || exit /b 1
   )
 )
 if /i not "%1"=="" exit /b 0
@@ -157,7 +157,7 @@ if /i "%1"=="apps" exit /b 0
 :shell
 rem /PDBALTPATH: o exe guarda so o nome do PDB (o caminho completo tem o nome da conta do Windows)
 rem /Zi + /DEBUG: simbolos em bin\obj\WacOSShell.pdb (perfil de CPU e falhas); /OPT:REF,ICF mantem o exe enxuto
-cl %CFLAGS% /Zi /Fd:bin\obj\shell.pdb src\shell\*.cpp bin\obj\context_menu.obj %RES%\WacOSShell.res /Fe:bin\WacOSShell.exe %LFLAGS% version.lib wlanapi.lib powrprof.lib propsys.lib windowscodecs.lib d3d11.lib dxgi.lib dcomp.lib dxguid.lib /DEBUG /OPT:REF /OPT:ICF /PDB:bin\obj\WacOSShell.pdb /PDBALTPATH:%%_PDB%% || exit /b 1
+cl %CFLAGS% /Zi /Fd:bin\obj\shell.pdb src\shell\*.cpp src\comum\navegador.cpp bin\obj\context_menu.obj %RES%\WacOSShell.res /Fe:bin\WacOSShell.exe %LFLAGS% version.lib wlanapi.lib powrprof.lib propsys.lib windowscodecs.lib d3d11.lib dxgi.lib dcomp.lib dxguid.lib mfplat.lib mfreadwrite.lib mfuuid.lib mf.lib wtsapi32.lib /DEBUG /OPT:REF /OPT:ICF /PDB:bin\obj\WacOSShell.pdb /PDBALTPATH:%%_PDB%% || exit /b 1
 call :setup || exit /b 1
 exit /b 0
 

@@ -2241,3 +2241,133 @@ Compilado (tudo), instalado, Shell e reserva do Finder reiniciados às 23:07 sem
     trabalho); jogos.h/jogos.rs: SDL2.dll e SDL3.dll ao lado do .exe contam como jogo (Blender e Deluge têm em subpasta).
   Compilado (build.cmd e build.cmd janelas; Rust) e instalado no PC. Não testado no SolidWorks nem no issn_pc.
   DESFAZER: git revert 64ccdd4 (e c884b35 no Rust).
+
+[2026-12-02 19:40] PAPEL DE PAREDE ANIMADO PROPRIO (video atras dos icones da mesa)
+  - src/shell/papel_animado.{h,cpp}: thread de decodificacao (Media Foundation IMFSourceReader, so a faixa de video -
+    sempre sem som, RGB32, transformacoes de hardware habilitadas (DXVA exigiria tambem MF_SOURCE_READER_D3D_MANAGER,
+    que nao e passado: a decodificacao e em software), saida limitada ao maior monitor e a 2560x1440 a 30 q/s), quadros em
+    buffer duplo publicados para a mesa e desenhados por ela (mesa.cpp Paint) no mesmo DIB, antes
+    dos icones; WM_QUADRO pinta e WM_PAROU devolve o papel de parede estatico.
+  - Pausa: ajuste do usuario, mesa invisivel, tela apagada, suspensao, sessao bloqueada, app em tela cheia ou papel de
+    parede animado de terceiros (Progman/WorkerW). Com qualquer motivo ligado a thread nao decodifica. Suspender/retomar
+    vem por PowerRegisterSuspendResumeNotification: a janela de controle e so de mensagens e nao recebe o PBT_APMSUSPEND
+    de broadcast.
+  - Ajustes > Fundo: ligar/desligar, escolher o video, Reproduzir e Repetir (papel_animado, papel_animado_arquivo,
+    papel_animado_pausado, papel_animado_loop), aplicados na hora (ShellAjustesMudaram).
+  - Arquivo ausente/invalido ou erro de leitura: registra no log, volta ao papel de parede estatico e o Ajustes mostra
+    "Arquivo nao encontrado"; ligar de novo ou dar play tenta outra vez. Parar() solta a thread, o Media Foundation e os
+    quadros ao desligar e ao fechar a mesa.
+  Compilado (build.cmd shell e build.cmd ajustes, exit 0). NAO testado em execucao (o Shell nao foi aberto nesta sessao):
+  icones, menus, Dock, janelas por cima, dois monitores, RAM/CPU/GPU e reinicio precisam de conferencia manual.
+  DESFAZER: remover papel_animado.cpp/.h, as chamadas em mesa.cpp/backdrop.cpp/paginas.cpp/shell.h e as libs mf* do build.cmd.
+[2026-12-02 21:03] GERENCIADOR DE ARQUIVOS NATIVO + PASTAS NAVEGAVEIS NO DOCK
+  - O Finder ja existia (WacOSFinder.exe, src/finder): nao foi recriado. A enumeracao de pastas, as unidades, a busca
+    por nome e as migalhas sairam para um navegador compartilhado novo, src/comum/navegador.{h,cpp} (nav::), usado pelo
+    Finder e pelo Dock (nada de duas implementacoes de leitura de pasta). Api: LerPasta (FindFirstFileExW +
+    FIND_FIRST_EX_LARGE_FETCH, regra de ocultos do Mac/Explorer, metadados, ordem natural StrCmpLogicalW com pastas
+    primeiro, teto opcional), Checar/Existe/EPasta, Erro/TextoErro (sem acesso, desconectado, nao e pasta, nao existe),
+    Juntar/Pai/Nome/MesmoCaminho/Migalhas/Tamanho, CaminhoLongo (\\?\ acima de MAX_PATH), Discos (so as unidades montadas,
+    sem ler conteudo), IconePasta (glifo da pasta conhecida) e Buscar (varredura por nome sem entrar em juncoes) e
+    Historico (voltar/avancar). Pedido: uma pasta por vez numa thread, com cancelamento por geracao; a entrega volta por
+    callback, e quem chamou faz o PostMessageW da janela dele.
+  - Finder: ReadEntries, a lista de unidades da barra lateral e search::Walk passam a chamar o navegador (mesma ordem,
+    mesmos ocultos, mesmos erros do painel do Dock); interface, abas, etiquetas, Quick Look e miniaturas nao mudaram.
+  - Dock: clicar numa pasta abre o painel que ja existia (pilhas.cpp) em modo de navegacao - grade fixa de 18 itens (o
+    painel nao redimensiona enquanto a lista chega), titulo com o nome da pasta, seta de voltar (historico; sem historico
+    sobe um nivel), roda do mouse vira pagina, um clique seleciona e dois abrem (associacao do Windows por shell::Abrir
+    "open"), setas/Enter/Backspace, botao direito (abrir, mostrar no Finder, abrir no Finder, recarregar) e "Abrir no
+    Finder" no rodape. Subpastas entram no mesmo painel. Estado de vazio/carregando/sem permissao aparece no lugar dos
+    itens.
+  - Pastas no Dock: menu do fundo do Dock > "Adicionar Pasta ao Dock..." (IFileOpenDialog FOS_PICKFOLDERS); a pasta
+    continua sendo so um atalho em dock-pastas.txt (nada de arquivo por arquivo no Dock, como pedido). O icone da pasta
+    e o glifo do tema (nav::IconePasta, o mesmo do Finder). LatestDownloads e a Pilha de Downloads tambem usam o navegador.
+  - Desempenho: nada de varrer unidades ao abrir (so a lista de volumes montados, sem conteudo); uma pasta por vez, numa
+    thread, e a leitura velha e descartada quando a pasta muda; miniaturas so da pagina visivel, na thread, guardadas em
+    bitmap e soltas ao fechar/trocar de pagina; teto de 4000 itens por pasta no painel (com paginas) e de 500 no menu do
+    icone; nada de polling (o Finder continua com SHChangeNotifyRegister).
+  - Seguranca: selecionar/abrir nao apaga nada e o painel nao aceita arrastar para dentro; o unico caminho destrutivo
+    continua sendo o DockDrop, com shell::PastaProtegida.
+  Compilado (build.cmd finder e build.cmd shell, exit 0). NAO testado em execucao nesta sessao (o Shell e o Finder nao
+  foram abertos): pasta vazia, pasta grande, subpastas, unidade removivel, pasta sem permissao, nomes longos, arquivo
+  apagado com o painel aberto e abrir por associacao do Windows precisam de conferencia manual.
+  DESFAZER: remover src/comum/navegador.{h,cpp}, as chamadas em src/finder/main.cpp, src/finder/search.cpp,
+  src/shell/pilhas.cpp e src/shell/dock.cpp, e src\comum\navegador.cpp das linhas do finder e do shell no build.cmd.
+[2026-12-06 11:06 PC] Painel de pastas do Dock (continuação do trabalho de 2026-12-02, plano em docs/plano-navegador.md). (1) Rodapé:
+  a página ("2 / 5", com "+" quando a pasta passa do teto de 4000) e, com um item escolhido, o tamanho e a data dele,
+  tirados da enumeração que já aconteceu (nenhuma ida ao disco para desenhar o rodapé). (2) A pasta aberta passa a ser
+  vigiada: FindFirstChangeNotificationW numa única thread do processo, parada esperando (sem sondagem, sem relógio);
+  arquivo criado, apagado, renomeado ou gravado faz o painel reler sozinho na thread do navegador e voltar na mesma
+  página com o mesmo item escolhido; a rajada de um programa gravando vários arquivos vira um aviso só (200 ms). O
+  handle de notificação só existe com o painel aberto: fechou, o vigia para e libera o handle. (3) "Mostrar no Finder"
+  num arquivo abre o Finder com o arquivo escolhido (antes abria só a pasta); sem o WacOSFinder.exe, abre a pasta.
+  (4) "Abrir Pasta" e "Adicionar Pasta ao Dock" entraram nos 12 idiomas (eram as únicas chaves sem tradução).
+  Custo: um evento, um handle enquanto o painel está aberto, uma thread ociosa e um formato de texto; nada novo em disco.
+  Compilado (build.cmd shell). NÃO testado em execução nesta sessão (o Shell não foi aberto).
+  DESFAZER: tirar o bloco do vigia e o rodapé de src\shell\pilhas.cpp (WM_PL_MUDOU, ThreadVigia, LigarVigia,
+  DesligarVigia, Recarregar, g_tfFoot) e as três linhas dos src\comum\idioma_*.inc.
+
+[2026-12-06 12:00 PC] Barra de menus: menu "Ajuda" removido (pedido do usuário). O menu vinha de menubar.cpp:
+  em GenericTitles (Finder e apps sem menu próprio) e nos AppMenus de Chrome/Edge/Brave/Vivaldi, Discord,
+  WhatsApp, Claude, Spotify e VS Code. Saíram também os atalhos que só ele usava: 1050 (Ajuda/F1),
+  5060 (Central de Ajuda/F1) e 5073 (Atalhos de Teclado), e o ramo "Ajuda" de GenericMenu. Nenhuma outra
+  tela usava esses ids. As traduções de "Ajuda", "Central de Ajuda" e "Atalhos de Teclado" ficam nos
+  src\comum\idioma_*.inc (só dado; o texto some porque nenhum menu as pede). O Dock nunca teve item de ajuda.
+  Custo: nenhum (menos um menu para desenhar). Compilado (build.cmd shell). NÃO testado em execução nesta
+  sessão. DESFAZER: git checkout src\shell\menubar.cpp.
+
+[2026-12-06 12:35 PC] Finder e Ajustes: Ctrl+Q fecha o app e o × do botão vermelho fica à mostra (pedido do usuário).
+  No Finder (src\finder\main.cpp) o HandleKey trata Ctrl+Q como o Cmd+Q do Mac: PostMessage(WM_CLOSE) — no
+  Abrir/Salvar vira Cancelar e no modo nativo volta para a reserva, igual à bolinha vermelha; no DrawLights o
+  ×, o − e o de tela cheia das três bolinhas aparecem sempre que a janela está ativa (antes só com o mouse em cima),
+  então o X do canto se vê logo. No Ajustes (src\ajustes\main.cpp) o WM_KEYDOWN trata Ctrl+Q junto do Ctrl+W
+  que já existia, e os dois desenhos das bolinhas (barra lateral e a barra do Leopard/Mostrar Todos) mostram
+  os glifos na janela ativa. Custo: nenhum (uma comparação de tecla a mais e o mesmo desenho).
+  Compilado: build.cmd ajustes (linkado, bin\WacOSSettings.exe novo) e build.cmd finder (todos os .cpp sem erro;
+  sem link porque as janelas do Finder estavam abertas: LNK1104). NÃO testado em execução nesta sessão.
+  DESFAZER: tirar as linhas de Ctrl+Q e voltar o "if (!g_hoverLights) continue;" nos DrawLights dos dois arquivos.
+[2026-12-06 13:05 PC] Ctrl+Q fecha todos os apps do WacOS (pedido do usuário: o mesmo Cmd+Q do Mac em todo lugar).
+  Cada app já fechava com Ctrl+W; agora o mesmo caminho atende Ctrl+Q, sem rotina nova: Notas, Pré-Visualização
+  e Monitor de Atividade e Ajustes mandam WM_CLOSE (o Notas e o Monitor como já faziam no Ctrl+W, para salvar
+  antes de sair); Calculadora, Calendário, Relógio, Clima, Contatos, Fotos, Lembretes, Música, QuickTime,
+  Time Machine, Forçar Encerramento, TextEdit (no laço de mensagens, com o RichEdit no foco) e Terminal
+  (em SpecialKey, antes das sequências VT: Ctrl+Q sai em vez de mandar XON) fecham pelo caminho de sempre
+  (DestroyWindow/WM_CLOSE), o mesmo da bolinha vermelha. A Calculadora e o Forçar Encerramento já tinham 'W'
+  e 'Q' juntos. A Captura de Tela ficou de fora: é um daemon sem janela, com atalho global. Custo: nenhum
+  (uma comparação de tecla a mais em cada WM_KEYDOWN).
+  Compilado: build.cmd notas, terminal, preview, monitor e apps. NÃO testado em execução nesta sessão.
+  DESFAZER: voltar cada condição para só 'W' (grep por "Cmd+Q (Ctrl+Q)" em src\*\main.cpp).
+[2026-12-06 14:05 PC] Atalhos do Mac além do Ctrl+Q: Ctrl+, abre os Ajustes, Ctrl+H/Ctrl+M minimizam, e no Shell
+  Win+M, Win+` e Win+Alt+H (pedido do usuário: o resto da lista de atalhos do Mac).
+  No gancho do Shell (src\shell\main.cpp): Win+M minimiza a janela da frente (Cmd+M; WM_APP_MACKEY 'M',
+  SC_MINIMIZE), Win+Alt+H é o Ocultar Outros (Cmd+Option+H; WM_APP_HIDEOTHERS esconde todos os apps menos o da
+  frente, o mesmo apps::Hide do menu) e Win+` passa para a próxima janela do mesmo app (Cmd+`; WM_APP_CICLOJANELAS,
+  a lista de janelas do app no Dock). Ctrl+, (o Cmd+, do Mac) abre os Ajustes do Sistema em qualquer app nosso,
+  menos no Finder, que fica com os ajustes dele, como no Mac; apps de fora (VS Code, navegador) continuam com a
+  tecla deles. O menu do app agora mostra os atalhos que existem: Ocultar Ctrl+H, Ocultar Outros Win+Alt+H,
+  Encerrar Ctrl+Q (src\shell\menubar.cpp, AppMenu).
+  Nos apps: Ctrl+H e Ctrl+M minimizam a janela (Cmd+H e Cmd+M; nos apps de uma janela só, dá no mesmo), em Notas,
+  Calculadora, Ajustes, Monitor de Atividade, Pré-Visualização, TextEdit, Calendário, Relógio, Clima, Contatos,
+  Fotos, Lembretes, Música, QuickTime, Time Machine, Forçar Encerramento e no Finder (HandleKey). O Terminal
+  ficou de fora de propósito: lá o Ctrl+H é backspace e o Ctrl+M é Enter (ele já tem o Ctrl+Q).
+  Compilado: build.cmd shell, ajustes, calculadora, notas, monitor, preview e apps (todos linkados). O Finder
+  parou na compilação por código em edição (funções AnimeSakura/AnimeBackdropLayer), que não é desta mudança,
+  e as janelas do Finder abertas também impediriam o link. NÃO testado em execução nesta sessão.
+  DESFAZER: tirar o bloco do Ctrl+, no gancho, os ramos Win+Alt+H/Win+`/Win+M, os casos WM_APP_HIDEOTHERS e
+  WM_APP_CICLOJANELAS, e as linhas de Ctrl+H/Ctrl+M nos apps (grep por "Cmd+H / Cmd+M" e "AppMenu").
+[2026-12-06 14:20 PC] Auditoria do inglês na interface (pedido do usuário: "tudo em inglês"): 1 texto faltando.
+  O inglês já é o idioma padrão desde 16/11/2026 e o dicionário inglês tem 1829 entradas; o código escreve em
+  português e passa por Tr(). Comparando toda chave de Tr() do src (1127 chaves distintas) com o dicionário
+  inglês, só 64 não tinham entrada — e 63 delas já são inglês ou neutras (PID, Threads, Hertz, Ethernet, % CPU,
+  nomes de unidade, formatos como ", %+lld h 30"). A única de interface em português era "Todos os arquivos",
+  o filtro do seletor de vídeo em Ajustes > Área de Trabalho: agora tem "All files" em idioma_en.inc (os outros
+  idiomas caem no inglês, como o idioma.h já prevê). Conferido também que não sobrou item de menu, alerta ou
+  filtro com texto cru fora de Tr() no Shell e nos apps.
+  Os comentários do código, docs e este registro continuam em português (não aparecem na interface).
+  Compilado: build.cmd ajustes.
+  DESFAZER: tirar a linha "Todos os arquivos" de src\comum\idioma_en.inc.
+[2026-12-06 16:10 PC] Correção de sintaxe em src\finder\main.cpp para o Finder voltar a compilar (AnimeSakura):
+  `D2D1::Point2F{ x, y }` era inicialização de lista, que o compilador rejeita (Point2F não é aggregate);
+  agora usa o construtor `D2D1::Point2F(x, y)`, como no resto do código. O resto das funções novas
+  (AnimeSakura, AnimeBackdropLayer, AnimeSparkle) estava sintaticamente ok. O binário WacOSFinder.exe
+  foi relinkado (agora inclui o Ctrl+H / Ctrl+M e as linhas de Cmd+H / Cmd+M). build.cmd finder
+  termina sem erros.

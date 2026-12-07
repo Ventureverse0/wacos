@@ -1,4 +1,4 @@
-﻿// Arquivos — gerenciador de arquivos no estilo do Finder (shell próprio, fase 4).
+// Arquivos — gerenciador de arquivos no estilo do Finder (shell próprio, fase 4).
 // Primeira entrega: visão de ícones, barra lateral translúcida, menu de contexto próprio,
 // arrastar e soltar, renomear no lugar. Roda ao lado do Explorer; não registra nada.
 //
@@ -51,6 +51,7 @@
 #include "../comum/semaforo.h"
 #include "../comum/leopard.h"  // tema Mac OS X Leopard: barra metálica unificada
 #include "../comum/dica.h"  // dica (tooltip) dos botões do Quick Look
+#include "../comum/navegador.h"  // enumeração, unidades, busca e migalhas compartilhadas com o Dock
 
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -66,7 +67,7 @@ void Log(const wchar_t* fmt, ...) {
 // Medidas (DIPs) e mensagens
 
 namespace Lay {
-inline float SIDEBAR_W = 142;  // padrão do vídeo do Sequoia (166 px); arrastando a borda vai de 120 a 360
+inline float SIDEBAR_W = 72;  // fase 1: rail de 56 px (margem 8 + rail 56 + margem 8)
 const float SIDEBAR_MIN = 120, SIDEBAR_MAX = 360;
 inline float TOOLBAR_H = 53;  // Tahoe: 52 (ApplyWindowTheme; guia macOS26-Theme-Reference, seção 42)
 const float PATH_H = 26;
@@ -176,6 +177,7 @@ static vidro::LuzSegue g_toolLuz;             // a luz, atrás do ponteiro com a
 static DWORD g_toolLuzAt;
 static bool g_itemsScene;  // Tahoe: o conteúdo rola por baixo da barra de ferramentas (desenhado numa cena)
 static bool g_tahoe;  // tema macOS Tahoe (liquid_glass=1 no ajustes.txt do Shell): barra lateral flutuante e cápsulas de vidro
+static bool Anime() { return !tahoe::Leopard(); }  // visual anime glassmorphism com bordas suaves em todo o Finder moderno
 static bool g_hoverLights;
 static int g_pressLight = -1;
 
@@ -818,22 +820,186 @@ static float SideMaxScroll() {
     return std::max(0.f, total + 12 - (ClientDip().height - Lay::SIDE_TOP));
 }
 
-// Linha da barra lateral sob o ponto (item ou cabeçalho), ou -1.
-static int HitSideRow(D2D1_POINT_2F p) {
-    if (p.x >= Lay::SIDEBAR_W || p.y < Lay::SIDE_TOP) return -1;
-    float y = Lay::SIDE_TOP - g_sideScroll;
-    for (int k = 0; k < (int)g_side.size(); k++) {
-        float h = SideRowH(k);
-        if (h > 0 && p.y >= y && p.y < y + h) return k;
-        y += h;
+static std::wstring KnownFolder(REFKNOWNFOLDERID id);
+struct Palette;
+static void DrawGlyph(ID2D1DeviceContext* dc, wchar_t g, D2D1_RECT_F r, ID2D1Brush* b, IDWriteTextFormat* tf = nullptr);
+
+// Rail (fase 1: borda esquerda em formato de ícone, agrupada: locais rápidos,
+// unidades e nuvem, com Ajustes fixo no fundo)
+// ---------------------------------------------------------------------------
+static std::vector<SideEntry> g_rail;      // itens da rail (locais, unidades, nuvem e Ajustes)
+static std::vector<int> g_railSide;        // em g_side: -1 = Ajustes, -2 = respiro, -3 = item próprio da rail
+static std::vector<float> g_railY;         // topo de cada slot, sem a rolagem
+static int g_railSettings = -1;            // slot do Ajustes (fixo no fundo)
+static float g_railContentH = 0.f;         // altura de todos os slots (para a rolagem)
+static float g_railScroll = 0.f;           // a rail rola quando não cabe na janela
+static float g_pillY = -1.f;               // y atual do pill ativo (com lerp)
+static float g_pillAlpha = 0.f;
+
+static const float RailIcon = 36.f;        // botão 36 × 36
+static const float RailStep = 44.f;        // 36 px de botão + 8 px de espaçamento
+static const float RailGap = 16.f;         // respiro entre os grupos
+
+static float RailX() { return 8.f; }                 // margem esquerda de 8
+static float RailBtnX() { return RailX() + (Lay::SIDEBAR_W - 16.f - RailIcon) * 0.5f; }
+static float RailTopY() { return Lay::SIDE_TOP; }    // abaixo da barra de ferramentas
+static float RailBotY() { return ClientDip().height - 8.f; }
+static float RailSettingsY() { return RailBotY() - RailIcon; }
+static float RailViewH() { return std::max(RailIcon, RailSettingsY() - 10.f - RailTopY()); }
+static float RailMaxScroll() { return std::max(0.f, g_railContentH - RailViewH()); }
+
+static int RailSlotOfY(float y) {
+    if (y < RailTopY() || y > RailBotY()) return -1;
+    if (g_railSettings >= 0 && y >= RailSettingsY() - 4.f && y < RailSettingsY() + RailIcon) return g_railSettings;
+    if (y >= RailSettingsY() - 4.f) return -1;  // a área do Ajustes fica fixa, não entra na rolagem
+    float yy = y + g_railScroll;
+    for (int i = 0; i < (int)g_rail.size(); i++) {
+        if (g_railSide[i] == -1 || g_railSide[i] == -2) continue;
+        if (yy >= g_railY[i] && yy < g_railY[i] + RailIcon) return i;
     }
     return -1;
 }
-
-static int HitSide(D2D1_POINT_2F p) {  // só itens (pastas)
-    int k = HitSideRow(p);
-    return k >= 0 && !g_side[k].header ? k : -1;
+static int SideOfSlot(int slot) { return (slot >= 0 && slot < (int)g_railSide.size()) ? g_railSide[slot] : -1; }
+static bool IsUnderPath(const std::wstring& child, const std::wstring& parent) {
+    if (parent.empty()) return false;
+    std::wstring p = parent;
+    if (p.back() != L'\\') p += L'\\';
+    return child.rfind(p, 0) == 0;
 }
+static void BuildRail();
+
+static void BuildRail() {
+    g_rail.clear();
+    g_railSide.clear();
+    g_railY.clear();
+    g_railSettings = -1;
+    auto pushEntry = [&](SideEntry e, int side) { g_rail.push_back(std::move(e)); g_railSide.push_back(side); };
+    auto gap = [&]() { if (!g_rail.empty() && g_railSide.back() != -2) pushEntry(SideEntry{}, -2); };
+    auto pushPath = [&](const std::wstring& path, const std::wstring& label, wchar_t glyph) {
+        if (path.empty()) return;
+        SideEntry e{ label, path, glyph, false };
+        pushEntry(std::move(e), -3);
+    };
+
+    // Locais rápidos, na ordem do Finder
+    pushPath(g_recentFolder, Tr(L"Recentes"), 0xE823);
+    { std::wstring home = KnownFolder(FOLDERID_Profile);
+      std::wstring nome = home.empty() ? std::wstring() : home.substr(home.find_last_of(L'\\') + 1);
+      pushPath(home, nome, 0xE80F); }
+    pushPath(KnownFolder(FOLDERID_Desktop), Tr(L"Área de Trabalho"), 0xE7F4);
+    pushPath(KnownFolder(FOLDERID_Documents), Tr(L"Documentos"), 0xE8A5);
+    pushPath(KnownFolder(FOLDERID_Downloads), Tr(L"Downloads"), 0xE896);
+    pushPath(KnownFolder(FOLDERID_Pictures), Tr(L"Imagens"), 0xE91B);
+    pushPath(KnownFolder(FOLDERID_Music), Tr(L"Músicas"), 0xE8D6);
+    pushPath(KnownFolder(FOLDERID_Videos), Tr(L"Vídeos"), 0xE714);
+    pushPath(KnownFolder(FOLDERID_CommonPrograms), Tr(L"Aplicativos"), 0xE71D);
+
+    // Unidades: Este Computador e os discos (fixos, removíveis e de rede)
+    auto clouds = nuvem::PastasNuvem();
+    if (g_sideDrives) {
+        gap();
+        { SideEntry pc{ Tr(L"Este Computador"), L"", 0xE7F4, false }; pc.tag = VIEW_COMPUTER; pushEntry(std::move(pc), -3); }
+        for (auto& d : nav::Discos()) {
+            if (g_sideCloud && std::any_of(clouds.begin(), clouds.end(), [&](const nuvem::Conta& c) { return SamePath(c.caminho, d.raiz); })) continue;
+            wchar_t glyph = (wchar_t)(d.tipo == DRIVE_REMOTE ? 0xE968 : d.tipo == DRIVE_REMOVABLE ? 0xE88E : 0xEDA2);
+            SideEntry e{ d.rotulo, d.raiz, glyph, false };
+            pushEntry(std::move(e), -3);
+        }
+    }
+    // Armazenamento na nuvem
+    if (g_sideCloud && !clouds.empty()) {
+        gap();
+        for (auto& c : clouds) { SideEntry e{ c.rotulo, c.caminho, 0xE753, false }; e.cloud = c.provider; pushEntry(std::move(e), -3); }
+    }
+
+    // Ajustes: fixo no fundo da rail
+    g_railSettings = (int)g_rail.size();
+    { SideEntry se; se.label = Tr(L"Ajustes"); se.glyph = 0xE713; pushEntry(std::move(se), -1); }
+
+    // Posições: slots de 44 em 44, com respiro entre os grupos; o Ajustes é ancorado no fundo
+    float y = RailTopY();
+    for (int k = 0; k < (int)g_rail.size(); k++) {
+        if (k == g_railSettings) { g_railY.push_back(RailSettingsY()); break; }
+        g_railY.push_back(y);
+        y += (g_railSide[k] == -2) ? RailGap : RailStep;
+    }
+    g_railContentH = 0.f;
+    for (int k = 0; k < (int)g_rail.size(); k++) {
+        if (k == g_railSettings || g_railSide[k] == -2) continue;
+        g_railContentH = std::max(g_railContentH, g_railY[k] + RailIcon - RailTopY());
+    }
+    g_railScroll = std::clamp(g_railScroll, 0.f, RailMaxScroll());
+}
+
+static void DrawSidebar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidColorBrush* br) {
+    // pill ativa: o local mais específico que contém a pasta atual (ou a visão virtual)
+    int act = -1;
+    size_t best = 0;
+    for (int i = 0; i < (int)g_rail.size(); i++) {
+        if (g_railSide[i] == -1 || g_railSide[i] == -2) continue;
+        const SideEntry& e = g_rail[i];
+        if (!e.path.empty() && (SamePath(e.path, g_folder) || IsUnderPath(g_folder, e.path))) {
+            if (e.path.size() >= best) { best = e.path.size(); act = i; }
+        }
+    }
+    if (act < 0) {
+        for (int i = 0; i < (int)g_rail.size(); i++) {
+            const SideEntry& e = g_rail[i];
+            if (e.path.empty() && e.tag >= 0 && e.tag == g_tagView) { act = i; break; }
+        }
+    }
+    float tgtY = (act >= 0) ? (g_railY[act] - g_railScroll) : -1.f;
+    if (tgtY >= 0.f) {
+        if (g_pillY < 0.f) g_pillY = tgtY;
+        g_pillY += (tgtY - g_pillY) * 0.25f;
+        if (std::fabs(tgtY - g_pillY) < 0.5f) g_pillY = tgtY;
+        g_pillAlpha = 1.f;
+    } else g_pillAlpha = 0.f;
+
+    // fundo do rail: pílula arredondada #1C1C24, raio 28
+    D2D1_RECT_F railRect{ RailX(), RailTopY(), RailX() + (Lay::SIDEBAR_W - 16.f), RailBotY() };
+    br->SetColor(D2D1::ColorF(28 / 255.f, 28 / 255.f, 36 / 255.f));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(railRect, 28.f, 28.f), br);
+
+    auto slot = [&](int i, float y, bool active) {
+        if (g_hoverSide == i && !active) {  // hover: retângulo 36×36 #282834, raio 14
+            br->SetColor(D2D1::ColorF(40 / 255.f, 40 / 255.f, 52 / 255.f));
+            dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(RailBtnX(), y, RailBtnX() + RailIcon, y + RailIcon), 14.f, 14.f), br);
+        }
+        const SideEntry& e = g_rail[i];
+        if (!e.glyph) return;
+        // glyph (o do item ativo usa a cor de fundo do pill, "invertido")
+        if (active) br->SetColor(D2D1::ColorF(17 / 255.f, 17 / 255.f, 22 / 255.f));
+        else br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.9f) : D2D1::ColorF(0, 0, 0, 0.9f));
+        DrawGlyph(dc, e.glyph, D2D1::RectF(RailBtnX(), y, RailBtnX() + RailIcon, y + RailIcon), br);
+    };
+
+    // os itens rolam por baixo do Ajustes: recorta só a área que rola
+    float clipBot = g_railSettings >= 0 ? RailSettingsY() - 6.f : RailBotY();
+    dc->PushAxisAlignedClip(D2D1::RectF(RailX() - 2.f, RailTopY() - 2.f, RailX() + RailIcon + 16.f, clipBot), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    if (act >= 0 && g_pillAlpha > 0.f && g_pillY >= RailTopY() - 1.f) {
+        br->SetColor(D2D1::ColorF(203 / 255.f, 166 / 255.f, 247 / 255.f, g_pillAlpha));  // #CBA6F7
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(RailBtnX(), g_pillY, RailBtnX() + RailIcon, g_pillY + RailIcon), 14.f, 14.f), br);
+    }
+    for (int i = 0; i < (int)g_rail.size(); i++) {
+        if (i == g_railSettings || g_railSide[i] == -2) continue;
+        float y = g_railY[i] - g_railScroll;
+        if (y + RailIcon < RailTopY() || y > clipBot) continue;
+        slot(i, y, i == act);
+    }
+    dc->PopAxisAlignedClip();
+    if (g_railSettings >= 0) slot(g_railSettings, RailSettingsY(), false);
+}
+
+static int HitSideRow(D2D1_POINT_2F p) {
+    if (p.x < RailX() || p.x >= RailX() + (Lay::SIDEBAR_W - 16.f)) return -1;
+    return RailSlotOfY(p.y);
+}
+
+static int HitSide(D2D1_POINT_2F p) {  // apenas slots da rail
+    return HitSideRow(p);
+}
+
 
 // Posição de inserção nos favoritos para um ponto vertical (metade de cima de um item = antes dele).
 static int FavInsertAt(float y) {
@@ -858,8 +1024,8 @@ static bool SearchExpanded() { return g_searchFocus || !g_search.text.empty() ||
 
 // Tahoe: um botão só para a visão (ícone da atual + ⌃⌄), como no macOS 26
 static bool Golden();
-// macOS 27 Golden Gate: os quatro modos de visualização voltam a ficar abertos numa cápsula (se couber)
-static bool WideToolbar() { return Golden() ? ClientDip().width - Lay::SIDEBAR_W >= 560 : !g_tahoe && ClientDip().width - Lay::SIDEBAR_W >= 650; }  // estreita: seletor de visão vira um botão (650 = botões da direita + voltar/avançar + um pedaço do título)
+// macOS 27 Golden Gate / Anime Glass: os quatro modos de visualização ficam abertos numa cápsula (se couber)
+static bool WideToolbar() { return (Golden() || Anime()) ? ClientDip().width - Lay::SIDEBAR_W >= 620 : !g_tahoe && ClientDip().width - Lay::SIDEBAR_W >= 650; }  // estreita: seletor de visão vira um botão
 
 static D2D1_RECT_F ToolRect(int k) {
     auto s = ClientDip();
@@ -884,54 +1050,30 @@ static D2D1_RECT_F ToolRect(int k) {
         if (k == TB_ACTION) return { ex + 52, cy - H, ex + 98, cy + H };
         return { 0, 0, 0, 0 };  // Compartilhar, Etiquetas, Lixeira
     }
-    if (Golden()) {
-        // macOS 27 (captura 2x do 512 Pixels): tudo a 8 de distância; Voltar/Avançar 73 × 36; os quatro modos numa
-        // cápsula de 160 (pílula de 33 × 26 a cada 39,17, a primeira a 4,5 da borda); Agrupar 47; Compartilhar,
-        // Etiquetas e ⋯ com 37 cada; busca num círculo de 36 a 8 da borda da janela
+    if (Golden() || Anime()) {
+        // Cápsulas flutuantes suaves de vidro (Voltar/Avançar, modos de visão, Agrupar, Compartilhar/Etiquetas/⋯ e Busca)
         const float B = 36, G = 8;
         auto bx = [&](float right, float w) { return D2D1_RECT_F{ right - w, cy - B / 2, right, cy + B / 2 }; };
-        if (k == TB_BACK) return { Lay::SIDEBAR_W + G, cy - B / 2, Lay::SIDEBAR_W + G + 36.5f, cy + B / 2 };
-        if (k == TB_FWD) return { Lay::SIDEBAR_W + G + 36.5f, cy - B / 2, Lay::SIDEBAR_W + G + 73, cy + B / 2 };
-        float right = s.width - 8;
+        const bool gld = Golden();
+        if (k == TB_BACK) return { Lay::SIDEBAR_W + G, cy - B / 2, Lay::SIDEBAR_W + G + (gld ? 36.5f : B), cy + B / 2 };
+        if (k == TB_FWD) return { Lay::SIDEBAR_W + G + (gld ? 36.5f : B), cy - B / 2, Lay::SIDEBAR_W + G + (gld ? 73.f : 2 * B), cy + B / 2 };
+        float right = s.width - (gld ? 8.f : 10.f);
         float sw = std::min(307.f, std::max(160.f, (s.width - Lay::SIDEBAR_W) * 0.35f));
-        D2D1_RECT_F search = SearchExpanded() ? D2D1_RECT_F{ right - sw, cy - B / 2, right, cy + B / 2 } : bx(right, 36);
+        D2D1_RECT_F search = SearchExpanded() ? D2D1_RECT_F{ right - sw, cy - B / 2, right, cy + B / 2 }
+                                              : (gld ? bx(right, 36) : D2D1_RECT_F{ right - 39, cy - 19, right, cy + 19 });
         if (k == TB_SEARCH) return search;
-        // ⋯ leva a setinha ▾ (o círculo fica 7,5 à esquerda do meio): ele ganha a largura e Compartilhar/Etiquetas
-        // ficam com 33, para os três ícones ficarem a distâncias parecidas (Compartilhar parecia longe da etiqueta)
-        D2D1_RECT_F action = bx(search.left - G, 41);
+        D2D1_RECT_F action = bx(search.left - G, gld ? 41.f : B + 4);
         if (k == TB_ACTION) return action;
-        D2D1_RECT_F tag = bx(action.left, 33);
+        D2D1_RECT_F tag = bx(action.left, gld ? 33.f : B - 2);
         if (k == TB_TAG) return tag;
-        D2D1_RECT_F share = bx(tag.left, 33);
+        D2D1_RECT_F share = bx(tag.left, gld ? 33.f : B - 2);
         if (k == TB_SHARE) return share;
-        D2D1_RECT_F group = bx(share.left - G, 47);
+        D2D1_RECT_F group = bx(share.left - G, gld ? 47.f : B);
         if (k == TB_GROUP) return group;
         if (!WideToolbar()) return k == TB_V_ICONS ? bx(group.left - G, B) : D2D1_RECT_F{ 0, 0, 0, 0 };
         if (k < TB_V_ICONS || k > TB_V_GALLERY) return { 0, 0, 0, 0 };
         float capL = group.left - G - 160, mid = capL + 21 + (k - TB_V_ICONS) * 39.17f;
         return { mid - 16.5f, cy - 13, mid + 16.5f, cy + 13 };
-    }
-    if (g_tahoe) {
-        // Tahoe (guia, seções 31 e 42, medido): ilhas de vidro de 36 de altura (raio 18) com botões de 36 × 36,
-        // 8 entre as ilhas; Voltar/Avançar = dois segmentos colados; busca = cápsula de 39 × 38 que abre num campo
-        const float B = 36, G = 8;
-        auto bx = [&](float right, float w) { return D2D1_RECT_F{ right - w, cy - B / 2, right, cy + B / 2 }; };
-        if (k == TB_BACK) return { Lay::SIDEBAR_W + G, cy - B / 2, Lay::SIDEBAR_W + G + B, cy + B / 2 };
-        if (k == TB_FWD) return { Lay::SIDEBAR_W + G + B, cy - B / 2, Lay::SIDEBAR_W + G + 2 * B, cy + B / 2 };
-        float right = s.width - 10;
-        float sw = std::min(307.f, std::max(160.f, (s.width - Lay::SIDEBAR_W) * 0.35f));
-        D2D1_RECT_F search = SearchExpanded() ? D2D1_RECT_F{ right - sw, cy - B / 2, right, cy + B / 2 } : D2D1_RECT_F{ right - 39, cy - 19, right, cy + 19 };
-        if (k == TB_SEARCH) return search;
-        D2D1_RECT_F action = bx(search.left - G, B + 4);  // como no Golden Gate: o ⋯ com a setinha é mais largo
-        if (k == TB_ACTION) return action;
-        D2D1_RECT_F tag = bx(action.left, B - 2);
-        if (k == TB_TAG) return tag;
-        D2D1_RECT_F share = bx(tag.left, B - 2);
-        if (k == TB_SHARE) return share;
-        D2D1_RECT_F group = bx(share.left - G, B);
-        if (k == TB_GROUP) return group;
-        if (k == TB_V_ICONS) return bx(group.left - G, B);
-        return { 0, 0, 0, 0 };
     }
     auto box = [&](float right, float w) { return D2D1_RECT_F{ right - w, cy - h, right, cy + h }; };
     switch (k) {
@@ -994,7 +1136,7 @@ static int HitLight(D2D1_POINT_2F p) {
 
 static bool OverLightsArea(D2D1_POINT_2F p) { return p.x >= 5 && p.x < LightCenter(2).x + 15 && std::fabs(p.y - LightCenter(0).y) <= 10; }
 // borda da barra lateral (abaixo da barra de cima): arrastar muda a largura
-static bool OverSideEdge(D2D1_POINT_2F p) { return p.y >= Lay::TOOLBAR_H && std::fabs(p.x - Lay::SIDEBAR_W) <= 4; }
+static bool OverSideEdge(D2D1_POINT_2F p) { (void)p; return false; }  // fase 1: a rail tem largura fixa, sem arrastar a borda
 static bool g_sideResize;
 
 static D2D1_RECT_F RenameRect() {
@@ -1118,38 +1260,31 @@ static void PedirEtiquetas(const std::vector<Entry>& list) {
     }).detach();
 }
 
+// A leitura é a do navegador compartilhado (src/comum/navegador.cpp): a mesma enumeração, ordem, regra de ocultos e
+// nomes de atalho do painel de pastas do Dock. Aqui só se traduz para o Entry da janela (etiquetas e emblemas são dela).
 static std::vector<Entry> ReadEntries(const std::wstring& folder) {
-    std::vector<Entry> out;
-    WIN32_FIND_DATAW fd;
-    HANDLE f = FindFirstFileExW(Join(folder, L"*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-    if (f != INVALID_HANDLE_VALUE) {
-        do {
-            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
-            if (!g_showHidden) {
-                if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
-                if (fd.cFileName[0] == L'.') continue;  // como no Mac: nomes com ponto ficam ocultos
-            } else if ((fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN) && (fd.dwFileAttributes & FILE_ATTRIBUTE_SYSTEM)) continue;
-            Entry e;
-            e.name = fd.cFileName;
-            e.path = Join(folder, fd.cFileName);
-            e.dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-            e.mtime = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-            e.size = ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
-            e.ctime = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime;
-            e.tags = 0;  // vem depois, numa thread (PedirEtiquetas)
-            e.label = e.name;
-            if (!e.dir && e.label.size() > 4 && !_wcsicmp(e.label.c_str() + e.label.size() - 4, L".lnk")) e.label.resize(e.label.size() - 4);
-            if (e.dir) for (auto& [p, g] : g_emblems) if (SamePath(p, e.path)) { e.emblem = g; break; }
-            out.push_back(std::move(e));
-        } while (FindNextFileW(f, &fd));
-        FindClose(f);
+    nav::Opcoes o;
+    o.ocultos = g_showHidden;
+    if (SamePath(folder, g_recentFolder)) {  // Recentes: mais novo primeiro
+        o.ordem = nav::Ordem::Modificado;
+        o.decrescente = true;
     }
-    bool byDate = SamePath(folder, g_recentFolder);
-    std::sort(out.begin(), out.end(), [byDate](const Entry& a, const Entry& b) {
-        if (byDate) return a.mtime > b.mtime;  // Recentes: mais novo primeiro
-        if (a.dir != b.dir) return a.dir;
-        return StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0;
-    });
+    std::vector<Entry> out;
+    nav::Resultado r = nav::LerPasta(folder, o);
+    out.reserve(r.itens.size());
+    for (auto& n : r.itens) {
+        Entry e;
+        e.name = n.nome;
+        e.path = n.caminho;
+        e.dir = n.pasta;
+        e.label = n.rotulo;
+        e.mtime = n.modificado;
+        e.size = n.tamanho;
+        e.ctime = n.criado;
+        e.tags = 0;  // vem depois, numa thread (PedirEtiquetas)
+        if (e.dir) for (auto& [p, g] : g_emblems) if (SamePath(p, e.path)) { e.emblem = g; break; }
+        out.push_back(std::move(e));
+    }
     PedirEtiquetas(out);
     return out;
 }
@@ -1874,17 +2009,18 @@ DropSpot DropSpotAt(POINT px) {
     DropSpot d;
     D2D1_POINT_2F p = ToDip(px.x, px.y);
     int row = HitSideRow(p);
-    if (row >= 0 && !g_side[row].header) {
-        const SideEntry& s = g_side[row];
+    if (row >= 0 && g_railSide[row] != -1 && g_railSide[row] != -2) {
+        const SideEntry& s = g_rail[row];
         d.row = row;
-        if (s.tag >= 0 && s.tag < tags::COUNT) { d.kind = DropSpot::TAG; d.index = s.tag; return d; }
-        if (s.fav >= 0) {  // perto da borda de um favorito: insere ali; no meio: solta dentro da pasta
-            float rel = (p.y - SideRowTop(row)) / Lay::SIDE_ROW_H;
-            if (rel < 0.28f || rel > 0.72f) { d.kind = DropSpot::SIDEBAR_INSERT; d.index = s.fav + (rel > 0.72f ? 1 : 0); d.row = -1; return d; }
+        if (!s.path.empty()) {
+            if (s.fav >= 0) {  // perto da borda de um favorito: insere ali; no meio: solta dentro da pasta
+                float rel = (p.y - (g_railY[row] - g_railScroll)) / RailIcon;
+                if (rel < 0.28f || rel > 0.72f) { d.kind = DropSpot::SIDEBAR_INSERT; d.index = s.fav + (rel > 0.72f ? 1 : 0); d.row = -1; return d; }
+            }
+            d.kind = DropSpot::FOLDER;
+            d.path = s.path;
+            return d;
         }
-        d.kind = DropSpot::FOLDER;
-        d.path = s.path;
-        return d;
     }
     for (int k = 0; k < (int)g_pathSegs.size(); k++) {  // barra de caminho: soltar num trecho manda para aquela pasta (issue #152)
         const PathSeg& seg = g_pathSegs[k];
@@ -1940,11 +2076,37 @@ struct Palette {
 
 // side: tinta por cima do acrílico na barra lateral; transparente para o fundo aparecer o máximo possível
 static Palette ColorsBase();
-static Palette Colors() {  // Tahoe: o fundo da janela leva 10 % da cor do papel de parede (tahoe::Tint)
+static Palette Colors() {
     Palette p = ColorsBase();
-    if (g_tahoe && tahoe::Golden()) p.content = g_dark ? D2D1::ColorF(30 / 255.f, 30 / 255.f, 30 / 255.f, 1) : D2D1::ColorF(1, 1, 1, 1);  // Golden Gate: branco puro (medido)
-    else if (g_tahoe) p.content = tahoe::Tint(p.content);
-    p.accent = tahoe::Accent(false);  // Ajustes > Aparência > Cor de destaque (seleção, ícones da barra lateral...)
+    if (Anime()) {
+        // Paleta anime glassmorphism: azul crepuscular/índigo translúcido no escuro; pérola sakura/cristal no claro
+        if (g_dark) {
+            p.side = D2D1::ColorF(0.08f, 0.06f, 0.17f, 0.34f);
+            p.content = D2D1::ColorF(0.06f, 0.06f, 0.14f, 0.62f);
+            p.text = D2D1::ColorF(0.96f, 0.96f, 1.00f, 0.96f);
+            p.text2 = D2D1::ColorF(0.78f, 0.81f, 0.96f, 0.68f);
+            p.line = D2D1::ColorF(0.82f, 0.78f, 1.00f, 0.14f);
+            p.hover = D2D1::ColorF(1.00f, 0.65f, 0.86f, 0.14f);
+            p.selIcon = D2D1::ColorF(0.72f, 0.56f, 1.00f, 0.20f);
+            p.accent = D2D1::ColorF(0.98f, 0.43f, 0.69f, 1.0f);  // sakura vibrante
+            p.field = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.10f);
+            p.inactiveSel = D2D1::ColorF(0.76f, 0.72f, 1.00f, 0.20f);
+            p.bar = D2D1::ColorF(0.08f, 0.07f, 0.18f, 0.50f);
+        } else {
+            p.side = D2D1::ColorF(1.00f, 0.97f, 1.00f, 0.40f);
+            p.content = D2D1::ColorF(0.97f, 0.96f, 1.00f, 0.68f);
+            p.text = D2D1::ColorF(0.12f, 0.10f, 0.24f, 0.94f);
+            p.text2 = D2D1::ColorF(0.24f, 0.22f, 0.42f, 0.62f);
+            p.line = D2D1::ColorF(0.45f, 0.36f, 0.70f, 0.11f);
+            p.hover = D2D1::ColorF(0.95f, 0.45f, 0.74f, 0.11f);
+            p.selIcon = D2D1::ColorF(0.88f, 0.45f, 0.82f, 0.14f);
+            p.accent = D2D1::ColorF(0.92f, 0.30f, 0.60f, 1.0f);  // rosa sakura cristalino
+            p.field = D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.55f);
+            p.inactiveSel = D2D1::ColorF(0.55f, 0.48f, 0.82f, 0.16f);
+            p.bar = D2D1::ColorF(0.98f, 0.97f, 1.00f, 0.56f);
+        }
+        return p;
+    }
     if (!g_tahoe && tahoe::Leopard()) p.side = leopard::Sidebar(g_winActive, g_dark);  // Leopard: barra lateral azul-acinzentada, opaca
     return p;
 }
@@ -1968,7 +2130,7 @@ static void Line(ID2D1DeviceContext* dc, ID2D1Brush* b, float x1, float y1, floa
     dc->DrawLine({ x1, y1 }, { x2, y2 }, b, w, g_round);
 }
 
-static void DrawGlyph(ID2D1DeviceContext* dc, wchar_t g, D2D1_RECT_F r, ID2D1Brush* b, IDWriteTextFormat* tf = nullptr) {
+static void DrawGlyph(ID2D1DeviceContext* dc, wchar_t g, D2D1_RECT_F r, ID2D1Brush* b, IDWriteTextFormat* tf) {
     dc->DrawTextW(&g, 1, tf ? tf : g_tfGlyph, r, b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
@@ -2330,23 +2492,44 @@ static void DrawFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emblem, 
     float S = box.right - box.left, x0 = box.left, y0 = box.top;
 
     auto R = [&](float a, float b, float c, float d) { return D2D1::RectF(x0 + a * S, y0 + b * S, x0 + c * S, y0 + d * S); };
-    float rad = 0.06f * S;
-    br->SetColor(D2D1::ColorF(0.06f, 0.49f, 0.78f));  // cores medidas na pasta do Sequoia
-    dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.08f, 0.38f, 0.20f), 0.035f * S, 0.035f * S), br);  // aba
+    float rad = Anime() ? 0.11f * S : 0.06f * S;
+    br->SetColor(Anime() ? D2D1::ColorF(0.49f, 0.36f, 0.86f, 0.92f) : D2D1::ColorF(0.06f, 0.49f, 0.78f));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.08f, 0.40f, 0.22f), 0.05f * S, 0.05f * S), br);  // aba
     dc->FillRoundedRectangle(D2D1::RoundedRect(R(0.03f, 0.13f, 0.97f, 0.90f), rad, rad), br);                 // fundo
-    auto front = R(0.03f, 0.19f, 0.97f, 0.90f);
-    if (!g_folderStops) {
-        D2D1_GRADIENT_STOP stops[2] = { { 0, D2D1::ColorF(0.32f, 0.78f, 0.98f) }, { 1, D2D1::ColorF(0.14f, 0.63f, 0.87f) } };
-        dc->CreateGradientStopCollection(stops, 2, &g_folderStops);
-        dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { 0, 1 }), g_folderStops, &g_folderFront);
+    auto front = R(0.03f, 0.20f, 0.97f, 0.90f);
+    if (Anime()) {
+        // Pasta de vidro cristal anime: gradiente pastel sakura -> lavanda -> ciano celeste com brilho superior
+        D2D1_GRADIENT_STOP stops[3] = {
+            { 0.0f, D2D1::ColorF(0.98f, 0.56f, 0.80f, 0.94f) },
+            { 0.5f, D2D1::ColorF(0.62f, 0.54f, 0.98f, 0.92f) },
+            { 1.0f, D2D1::ColorF(0.36f, 0.82f, 1.00f, 0.94f) }
+        };
+        ID2D1GradientStopCollection* gs = nullptr;
+        ID2D1LinearGradientBrush* lb = nullptr;
+        if (SUCCEEDED(dc->CreateGradientStopCollection(stops, 3, &gs)) &&
+            SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ front.left, front.top }, { front.right, front.bottom }), gs, &lb))) {
+            dc->FillRoundedRectangle(D2D1::RoundedRect(front, rad, rad), lb);
+        }
+        if (lb) lb->Release();
+        if (gs) gs->Release();
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.32f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left + 0.04f * S, front.top + 0.03f * S, front.right - 0.04f * S, front.top + 0.22f * S), rad * 0.7f, rad * 0.7f), br);
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.55f));
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left + 0.5f, front.top + 0.5f, front.right - 0.5f, front.bottom - 0.5f), std::max(0.5f, rad - 0.5f), std::max(0.5f, rad - 0.5f)), br, 0.8f);
+    } else {
+        if (!g_folderStops) {
+            D2D1_GRADIENT_STOP stops[2] = { { 0, D2D1::ColorF(0.32f, 0.78f, 0.98f) }, { 1, D2D1::ColorF(0.14f, 0.63f, 0.87f) } };
+            dc->CreateGradientStopCollection(stops, 2, &g_folderStops);
+            dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { 0, 1 }), g_folderStops, &g_folderFront);
+        }
+        g_folderFront->SetStartPoint({ 0, front.top });
+        g_folderFront->SetEndPoint({ 0, front.bottom });
+        dc->FillRoundedRectangle(D2D1::RoundedRect(front, rad, rad), g_folderFront);
+        br->SetColor(D2D1::ColorF(0.18f, 0.55f, 0.76f));  // borda de baixo
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left, front.bottom - std::max(1.5f, 0.035f * S), front.right, front.bottom), rad, rad), br);
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));  // brilho na borda de cima da frente
+        dc->DrawLine({ front.left + rad, front.top + 0.6f }, { front.right - rad, front.top + 0.6f }, br, 1.0f);
     }
-    g_folderFront->SetStartPoint({ 0, front.top });
-    g_folderFront->SetEndPoint({ 0, front.bottom });
-    dc->FillRoundedRectangle(D2D1::RoundedRect(front, rad, rad), g_folderFront);
-    br->SetColor(D2D1::ColorF(0.18f, 0.55f, 0.76f));  // borda de baixo
-    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(front.left, front.bottom - std::max(1.5f, 0.035f * S), front.right, front.bottom), rad, rad), br);
-    br->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));  // brilho na borda de cima da frente
-    dc->DrawLine({ front.left + rad, front.top + 0.6f }, { front.right - rad, front.top + 0.6f }, br, 1.0f);
     if (emblem) {
         float size = std::round(0.40f * S);
         if (!g_tfEmblem || g_tfEmblemSize != size) {
@@ -2360,9 +2543,9 @@ static void DrawFolder(ID2D1DeviceContext* dc, D2D1_RECT_F box, wchar_t emblem, 
             g_tfEmblemSize = size;
         }
         auto er = R(0.03f, 0.25f, 0.97f, 0.86f);
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.35f));
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.45f));
         DrawGlyph(dc, emblem, D2D1::RectF(er.left, er.top + 0.9f, er.right, er.bottom + 0.9f), br, g_tfEmblem);
-        br->SetColor(D2D1::ColorF(0.05f, 0.42f, 0.72f, 0.9f));
+        br->SetColor(Anime() ? D2D1::ColorF(1, 1, 1, 0.92f) : D2D1::ColorF(0.05f, 0.42f, 0.72f, 0.9f));
         DrawGlyph(dc, emblem, er, br, g_tfEmblem);
     }
 }
@@ -2494,6 +2677,157 @@ static void DrawDocument(ID2D1DeviceContext* dc, D2D1_RECT_F box, const std::wst
     }
 }
 
+// ---- Helpers visuais anime glassmorphism (bordas suaves, brilho prismático e detalhes em vetor)
+static void AnimeGradFill(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, D2D1_COLOR_F c0, D2D1_COLOR_F c1, bool diag = true) {
+    D2D1_GRADIENT_STOP st[2] = { { 0.0f, c0 }, { 1.0f, c1 } };
+    ID2D1GradientStopCollection* gs = nullptr;
+    ID2D1LinearGradientBrush* lb = nullptr;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(st, 2, &gs)) &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ r.left, r.top }, { diag ? r.right : r.left, r.bottom }), gs, &lb))) {
+        dc->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), lb);
+    }
+    if (lb) lb->Release();
+    if (gs) gs->Release();
+}
+
+static void AnimeGlassRim(ID2D1DeviceContext* dc, D2D1_RECT_F r, float rad, bool dark, bool active = false, float width = 1.0f) {
+    D2D1_GRADIENT_STOP st[3] = {
+        { 0.0f, active ? D2D1::ColorF(1.0f, 0.56f, 0.82f, dark ? 0.72f : 0.78f) : D2D1::ColorF(1.0f, 0.82f, 0.94f, dark ? 0.36f : 0.82f) },
+        { 0.5f, D2D1::ColorF(0.84f, 0.78f, 1.0f, active ? 0.42f : (dark ? 0.14f : 0.44f)) },
+        { 1.0f, active ? D2D1::ColorF(0.42f, 0.88f, 1.0f, dark ? 0.68f : 0.74f) : D2D1::ColorF(0.56f, 0.90f, 1.0f, dark ? 0.30f : 0.66f) }
+    };
+    ID2D1GradientStopCollection* gs = nullptr;
+    ID2D1LinearGradientBrush* lb = nullptr;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(st, 3, &gs)) &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ r.left, r.top }, { r.right, r.bottom }), gs, &lb))) {
+        dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), std::max(0.f, rad - 0.5f), std::max(0.f, rad - 0.5f)), lb, width);
+    }
+    if (lb) lb->Release();
+    if (gs) gs->Release();
+}
+
+static void AnimeSparkle(ID2D1DeviceContext* dc, ID2D1Brush* br, float cx, float cy, float size) {
+    ID2D1Factory* f = nullptr; dc->GetFactory(&f);
+    if (!f) return;
+    ID2D1PathGeometry* g = nullptr;
+    if (SUCCEEDED(f->CreatePathGeometry(&g))) {
+        ID2D1GeometrySink* sk = nullptr;
+        if (SUCCEEDED(g->Open(&sk))) {
+            float inner = size * 0.22f;
+            sk->BeginFigure({ cx, cy - size }, D2D1_FIGURE_BEGIN_FILLED);
+            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx + inner, cy - inner }, { cx + size, cy }));
+            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx + inner, cy + inner }, { cx, cy + size }));
+            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx - inner, cy + inner }, { cx - size, cy }));
+            sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment({ cx - inner, cy - inner }, { cx, cy - size }));
+            sk->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sk->Close(); sk->Release();
+            dc->FillGeometry(g, br);
+        }
+        g->Release();
+    }
+    f->Release();
+}
+
+static void AnimeSakura(ID2D1DeviceContext* dc, ID2D1Brush* br, float cx, float cy, float R) {
+    ID2D1Factory* f = nullptr; dc->GetFactory(&f);
+    if (!f) return;
+    const float pi = 3.14159265f;
+    for (int i = 0; i < 5; i++) {
+        float a = -pi / 2 + i * (2 * pi / 5);
+        float aL = a - 0.34f, aR = a + 0.34f;
+        float tipL = R * 0.96f, notch = R * 0.74f, base = R * 0.16f;
+        auto pt = [&](float ang, float rad) { return D2D1::Point2F(cx + std::cos(ang) * rad, cy + std::sin(ang) * rad); };
+        ID2D1PathGeometry* g = nullptr;
+        if (SUCCEEDED(f->CreatePathGeometry(&g))) {
+            ID2D1GeometrySink* sk = nullptr;
+            if (SUCCEEDED(g->Open(&sk))) {
+                sk->BeginFigure(pt(a, base), D2D1_FIGURE_BEGIN_FILLED);
+                sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(aL - 0.12f, R * 0.65f), pt(a - 0.11f, tipL)));
+                sk->AddLine(pt(a, notch));
+                sk->AddLine(pt(a + 0.11f, tipL));
+                sk->AddQuadraticBezier(D2D1::QuadraticBezierSegment(pt(aR + 0.12f, R * 0.65f), pt(a, base)));
+                sk->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sk->Close(); sk->Release();
+                dc->FillGeometry(g, br);
+            }
+            g->Release();
+        }
+    }
+    f->Release();
+}
+
+static void AnimeBackdropLayer(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_SIZE_F s, bool dark) {
+    // Fundo principal semitransparente em vidro anime (índigo/sakura no escuro, pérola/céu sakura no claro)
+    D2D1_GRADIENT_STOP bg[3] = {
+        { 0.0f, dark ? D2D1::ColorF(0.07f, 0.06f, 0.16f, 0.66f) : D2D1::ColorF(0.98f, 0.94f, 1.00f, 0.72f) },
+        { 0.52f, dark ? D2D1::ColorF(0.11f, 0.07f, 0.20f, 0.58f) : D2D1::ColorF(0.93f, 0.97f, 1.00f, 0.66f) },
+        { 1.0f, dark ? D2D1::ColorF(0.05f, 0.09f, 0.18f, 0.68f) : D2D1::ColorF(1.00f, 0.94f, 0.98f, 0.70f) }
+    };
+    ID2D1GradientStopCollection* gs = nullptr;
+    ID2D1LinearGradientBrush* lb = nullptr;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(bg, 3, &gs)) &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { s.width, s.height }), gs, &lb))) {
+        dc->FillRectangle(D2D1::RectF(0, 0, s.width, s.height), lb);
+    }
+    if (lb) lb->Release();
+    if (gs) gs->Release();
+
+    // Brilho prismático diagonal suave sobre o vidro
+    D2D1_GRADIENT_STOP beam[4] = {
+        { 0.0f, D2D1::ColorF(1, 1, 1, 0) },
+        { 0.35f, dark ? D2D1::ColorF(1.0f, 0.52f, 0.78f, 0.055f) : D2D1::ColorF(1.0f, 0.65f, 0.85f, 0.09f) },
+        { 0.65f, dark ? D2D1::ColorF(0.36f, 0.85f, 1.0f, 0.050f) : D2D1::ColorF(0.45f, 0.86f, 1.0f, 0.09f) },
+        { 1.0f, D2D1::ColorF(1, 1, 1, 0) }
+    };
+    gs = nullptr; lb = nullptr;
+    if (SUCCEEDED(dc->CreateGradientStopCollection(beam, 4, &gs)) &&
+        SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ s.width * 0.15f, 0 }, { s.width * 0.95f, s.height * 0.85f }), gs, &lb))) {
+        dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, 0, s.width, s.height), lb);
+    }
+    if (lb) lb->Release();
+    if (gs) gs->Release();
+
+    // Marca d'água delicada no canto inferior direito (flor de sakura + brilhos estelares)
+    float fx = s.width - 76.f, fy = s.height - 86.f;
+    if (s.width - Lay::SIDEBAR_W > 260 && s.height > 260) {
+        br->SetColor(dark ? D2D1::ColorF(1.0f, 0.56f, 0.82f, 0.065f) : D2D1::ColorF(0.95f, 0.42f, 0.70f, 0.075f));
+        AnimeSakura(dc, br, fx, fy, 42.f);
+        br->SetColor(dark ? D2D1::ColorF(0.45f, 0.88f, 1.0f, 0.09f) : D2D1::ColorF(0.35f, 0.68f, 0.98f, 0.10f));
+        AnimeSparkle(dc, br, fx - 54.f, fy - 24.f, 7.5f);
+        AnimeSparkle(dc, br, fx + 34.f, fy - 42.f, 5.0f);
+        AnimeSparkle(dc, br, fx - 28.f, fy + 36.f, 4.5f);
+    }
+}
+
+static void AnimeWindowBorder(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br, D2D1_SIZE_F s, float winR, bool dark) {
+    ID2D1Factory* f = nullptr; dc->GetFactory(&f);
+    if (!f) return;
+    ID2D1PathGeometry* gOuter = tahoe::Squircle(f, D2D1::RectF(0.6f, 0.6f, s.width - 0.6f, s.height - 0.6f), std::max(0.f, winR - 0.6f));
+    ID2D1PathGeometry* gInner = tahoe::Squircle(f, D2D1::RectF(1.6f, 1.6f, s.width - 1.6f, s.height - 1.6f), std::max(0.f, winR - 1.6f));
+    f->Release();
+    if (gOuter) {
+        D2D1_GRADIENT_STOP st[3] = {
+            { 0.0f, dark ? D2D1::ColorF(1.0f, 0.56f, 0.84f, 0.52f) : D2D1::ColorF(1.0f, 0.70f, 0.86f, 0.82f) },
+            { 0.5f, dark ? D2D1::ColorF(0.76f, 0.64f, 1.0f, 0.34f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.88f) },
+            { 1.0f, dark ? D2D1::ColorF(0.40f, 0.88f, 1.0f, 0.50f) : D2D1::ColorF(0.48f, 0.86f, 1.0f, 0.78f) }
+        };
+        ID2D1GradientStopCollection* gs = nullptr;
+        ID2D1LinearGradientBrush* lb = nullptr;
+        if (SUCCEEDED(dc->CreateGradientStopCollection(st, 3, &gs)) &&
+            SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, 0 }, { s.width, s.height }), gs, &lb))) {
+            dc->DrawGeometry(gOuter, lb, 1.25f);
+        }
+        if (lb) lb->Release();
+        if (gs) gs->Release();
+        gOuter->Release();
+    }
+    if (gInner) {
+        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.12f : 0.45f));
+        dc->DrawGeometry(gInner, br, 0.8f);
+        gInner->Release();
+    }
+}
+
 static void DrawLights(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br) {
     // cores do macOS medidas na referência: preenchimento e aro de 0,5 pt um tom abaixo
     static const D2D1_COLOR_F fill_c[3] = { D2D1::ColorF(1.0f, 0.373f, 0.345f), D2D1::ColorF(0.996f, 0.737f, 0.180f), D2D1::ColorF(0.157f, 0.784f, 0.251f) }; const D2D1_COLOR_F* fill = semaforo::Pick(fill_c, semaforo::FILL);
@@ -2503,6 +2837,10 @@ static void DrawLights(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br) {
     ID2D1Factory* f = nullptr; dc->GetFactory(&f);
     for (int k = 0; k < 3; k++) {
         auto c = LightCenter(k);
+        if (lit && Anime()) {
+            br->SetColor(D2D1::ColorF(fill[k].r, fill[k].g, fill[k].b, g_hoverLights ? 0.34f : 0.16f));
+            dc->FillEllipse(D2D1::Ellipse(c, 9.5f, 9.5f), br);
+        }
         if (lit) br->SetColor(fill[k]);
         else br->SetColor(g_dark ? D2D1::ColorF(0.24f, 0.24f, 0.25f) : D2D1::ColorF(0.839f, 0.839f, 0.839f));  // inativa: cinza
         dc->FillEllipse(D2D1::Ellipse(c, 7, 7), br);
@@ -2510,7 +2848,7 @@ static void DrawLights(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br) {
         if (lit) br->SetColor(ring[k]);
         else br->SetColor(g_dark ? D2D1::ColorF(0, 0, 0, 0.30f) : D2D1::ColorF(0.729f, 0.729f, 0.737f));
         dc->DrawEllipse(D2D1::Ellipse(c, 6.75f, 6.75f), br, 0.5f);
-        if (!g_hoverLights) continue;
+        if (!lit) continue;  // janela ativa: o × do botão de fechar fica à mostra sem o mouse em cima (pedido: o X do canto)
         br->SetColor(glyph[k]);
         if (k == 0) {  // ×
             float a = 2.5f;
@@ -2537,142 +2875,20 @@ static void DrawLights(ID2D1DeviceContext* dc, ID2D1SolidColorBrush* br) {
     if (f) f->Release();
 }
 
-// Tahoe: painel de vidro da barra lateral, solto das bordas e com o raio concêntrico ao da janela
-static float SidePanelR() { return std::max(10.f, tahoe::Radius(g_hwnd) - 7); }
-// macOS 27 Golden Gate (medido no Finder das capturas do 512 Pixels): a barra lateral volta a ir até a borda, uma coluna
-// de cor cheia (237,237,236) que encosta direto no conteúdo branco, sem divisa, sem painel de vidro e sem sombra
+// Painel de vidro flutuante da barra lateral, solto das bordas e com o raio concêntrico ao da janela
+static float SidePanelR() { return std::max(12.f, tahoe::Radius(g_hwnd) - 7); }
+// macOS 27 Golden Gate (quando sem visual anime): barra lateral opaca; no visual anime: sempre vidro flutuante suave
 static bool Golden() { return g_tahoe && tahoe::Golden(); }
 static D2D1_RECT_F SidePanelRect() {
-    if (Golden()) return { 0, 0, std::floor(Lay::SIDEBAR_W), ClientDip().height };
-    float m = IsZoomed(g_hwnd) ? 6.f : 8.f;  // Tahoe: painel flutuante com 8 de recuo (guia, seção 42)
-    return { m, m, std::floor(Lay::SIDEBAR_W) - 1, std::floor(ClientDip().height - m) };  // bordas no grid de pixels
-
+    if (Golden() && !Anime()) return { 0, 0, std::floor(Lay::SIDEBAR_W), ClientDip().height };
+    float m = IsZoomed(g_hwnd) ? 6.f : 8.f;  // painel flutuante com 8 de recuo e cantos suaves
+    return { m, m, std::floor(Lay::SIDEBAR_W) - 1, std::floor(ClientDip().height - m) };
 }
 
-static float g_sideClipTop = Lay::SIDE_TOP;  // Tahoe (cena): a lista rola até o alto do painel, por baixo dos botões
-static void DrawSidebar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidColorBrush* br) {
-    const float dx = g_tahoe ? 4.f : 0.f;  // Tahoe: conteúdo um pouco para dentro do painel
-    dc->PushAxisAlignedClip(D2D1::RectF(0, g_sideClipTop, Lay::SIDEBAR_W, ClientDip().height - (g_tahoe && !Golden() ? 9 : 0)), D2D1_ANTIALIAS_MODE_ALIASED);
-    struct PopClip { ID2D1DeviceContext* d; ~PopClip() { d->PopAxisAlignedClip(); } } pop{ dc };
-    if (g_sideInsert >= 0) {  // linha azul onde o favorito vai entrar
-        float y = -1;
-        for (int k = 0; k < (int)g_side.size(); k++) {
-            if (g_side[k].fav < 0 || g_side[k].hidden) continue;
-            if (g_side[k].fav == g_sideInsert) { y = SideRowTop(k); break; }
-            y = SideRowTop(k) + Lay::SIDE_ROW_H;  // depois do último
-        }
-        if (y >= 0) {
-            br->SetColor(pal.accent);
-            dc->DrawLine({ 22, y }, { Lay::SIDEBAR_W - 12, y }, br, 2);
-            dc->DrawEllipse(D2D1::Ellipse({ 18, y }, 3.5f, 3.5f), br, 1.6f);
-        }
-    }
-    for (int k = 0; k < (int)g_side.size(); k++) {
-        const SideEntry& s = g_side[k];
-        if (s.hidden) continue;
-        float y = SideRowTop(k);
-        if (s.header) {
-            br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.32f) : D2D1::ColorF(0, 0, 0, 0.30f));
-            if (!g_tahoe && tahoe::Leopard()) {  // Leopard: "DISPOSITIVOS", "LOCAIS" em maiúsculas, negrito azul-acinzentado
-                std::wstring up = s.label;
-                for (auto& ch : up) ch = towupper(ch);
-                br->SetColor(D2D1::ColorF(96 / 255.f, 110 / 255.f, 128 / 255.f, 1));
-                dc->DrawTextW(up.c_str(), (UINT32)up.size(), g_tfSideHdr, D2D1::RectF(21 + dx, y + 8 + SideHeaderGap(k), Lay::SIDEBAR_W - 30, y + SideRowH(k)), br);
-                float tcx = 13 + dx, tcy = y + 14 + SideHeaderGap(k);
-                ID2D1Factory* fac = nullptr; dc->GetFactory(&fac);
-                ID2D1PathGeometry* tri = nullptr;
-                if (fac && SUCCEEDED(fac->CreatePathGeometry(&tri))) {
-                    ID2D1GeometrySink* sk = nullptr;
-                    if (SUCCEEDED(tri->Open(&sk))) {
-                        if (s.collapsed) { sk->BeginFigure({ tcx - 2, tcy - 4 }, D2D1_FIGURE_BEGIN_FILLED); sk->AddLine({ tcx + 3, tcy }); sk->AddLine({ tcx - 2, tcy + 4 }); }
-                        else { sk->BeginFigure({ tcx - 4, tcy - 2 }, D2D1_FIGURE_BEGIN_FILLED); sk->AddLine({ tcx + 4, tcy - 2 }); sk->AddLine({ tcx, tcy + 3 }); }
-                        sk->EndFigure(D2D1_FIGURE_END_CLOSED); sk->Close(); sk->Release();
-                        br->SetColor(D2D1::ColorF(0.42f, 0.45f, 0.50f, 1));
-                        dc->FillGeometry(tri, br);
-                    }
-                    tri->Release();
-                }
-                if (fac) fac->Release();
-                continue;  // Leopard: sem a seta da direita (o triângulo é este)
-            } else
-            dc->DrawTextW(s.label.c_str(), (UINT32)s.label.size(), g_tfSideHdr, D2D1::RectF(16 + dx, y + 8 + SideHeaderGap(k), Lay::SIDEBAR_W - 30, y + SideRowH(k)), br);
-            if (k == g_hoverSide) {  // seta para recolher/expandir, só ao passar o mouse
-                float cx = Lay::SIDEBAR_W - 20, cy = y + 14 + SideHeaderGap(k);
-                if (s.collapsed) { Line(dc, br, cx - 1.5f, cy - 3.5f, cx + 2, cy, 1.4f); Line(dc, br, cx + 2, cy, cx - 1.5f, cy + 3.5f, 1.4f); }
-                else { Line(dc, br, cx - 3.5f, cy - 1.5f, cx, cy + 2, 1.4f); Line(dc, br, cx, cy + 2, cx + 3.5f, cy - 1.5f, 1.4f); }
-            }
-            continue;
-        }
-        D2D1_RECT_F row = g_tahoe ? D2D1_RECT_F{ 13.5f, y + 1.2f, Lay::SIDEBAR_W - 7.5f, y + Lay::SIDE_ROW_H - 1.2f }
-                                  : D2D1_RECT_F{ 9.5f, y + 1.2f, Lay::SIDEBAR_W - 11, y + Lay::SIDE_ROW_H - 1.2f };
-        const float rowR = g_tahoe ? 8.f : 6.f;
-        bool cur = (!s.path.empty() && g_tagView < 0 && SamePath(s.path, g_folder)) || (s.tag >= 0 && s.tag == g_tagView);
-        const bool leoSide = !g_tahoe && tahoe::Leopard();
-        if (leoSide && cur) {
-            D2D1_GRADIENT_STOP st[2] = { { 0, g_winActive ? D2D1::ColorF(0.43f, 0.60f, 0.85f, 1) : D2D1::ColorF(0.68f, 0.68f, 0.70f, 1) },
-                                         { 1, g_winActive ? D2D1::ColorF(0.24f, 0.44f, 0.76f, 1) : D2D1::ColorF(0.53f, 0.53f, 0.55f, 1) } };
-            ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
-            D2D1_RECT_F full = D2D1::RectF(0, row.top, Lay::SIDEBAR_W, row.bottom);
-            if (SUCCEEDED(dc->CreateGradientStopCollection(st, 2, &gs)) &&
-                SUCCEEDED(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, full.top }, { 0, full.bottom }), gs, &lb)))
-                dc->FillRectangle(full, lb);
-            if (lb) lb->Release();
-            if (gs) gs->Release();
-            br->SetColor(g_winActive ? D2D1::ColorF(0.33f, 0.52f, 0.80f, 1) : D2D1::ColorF(0.60f, 0.60f, 0.62f, 1));  // o fio de cima
-            dc->FillRectangle(D2D1::RectF(0, full.top, Lay::SIDEBAR_W, full.top + 1), br);
-        } else
-        if (cur || k == g_hoverSide) {
-            br->SetColor(cur ? (g_tahoe ? (g_dark ? D2D1::ColorF(1, 1, 1, 0.09f) : D2D1::ColorF(0, 0, 0, 0.07f))
-                                        : (g_dark ? D2D1::ColorF(1, 1, 1, 0.14f) : D2D1::ColorF(0, 0, 0, 0.10f))) : pal.hover);
-            dc->FillRoundedRectangle(D2D1::RoundedRect(row, rowR, rowR), br);
-        }
-        if (k == g_dropSideRow) {  // vai receber o que está sendo arrastado
-            br->SetColor(pal.accent);
-            dc->DrawRoundedRectangle(D2D1::RoundedRect(row, rowR, rowR), br, 2);
-        }
-        if (g_sideDragging && k == g_sidePress) {  // o favorito que está sendo movido fica apagado
-            br->SetColor(D2D1::ColorF(pal.hover.r, pal.hover.g, pal.hover.b, pal.hover.a * 1.5f));
-            dc->FillRoundedRectangle(D2D1::RoundedRect(row, rowR, rowR), br);
-        }
-        if (s.tagColor) {  // etiqueta: bolinha colorida
-            UINT32 c = s.tagColor;
-            br->SetColor(D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f));
-            dc->FillEllipse(D2D1::Ellipse({ 24.7f + dx, y + Lay::SIDE_ROW_H / 2 }, 5, 5), br);
-        } else {
-            // os ícones da barra lateral na cor de destaque (Ajustes > Aparência), mais clara no escuro, como no Mac
-            br->SetColor(tahoe::Accent(g_dark));
-            // Leopard: as pastinhas azuis coloridas do 10.5 (16 px); o resto em cinza-azulado
-            bool pasta = s.glyph == 0xE7F4 || s.glyph == 0xE8A5 || s.glyph == 0xE896 || s.glyph == 0xE91B || s.glyph == 0xE8D6 ||
-                         s.glyph == 0xE714 || s.glyph == 0xE80F || s.glyph == 0xE8B7;
-            float cy = y + Lay::SIDE_ROW_H / 2;
-            const wchar_t* leoIcon = nullptr;  // Leopard: o ícone colorido do item, como na barra lateral do 10.5
-            if (leoSide) {
-                if (s.tag == VIEW_COMPUTER) leoIcon = L"side computador";
-                else if (s.tag >= VIEW_SMART && s.tag < VIEW_SMART + 6) leoIcon = s.tag < VIEW_SMART + 3 ? L"side recentes" : L"side inteligente";
-                else switch (s.glyph) {
-                    case 0xE823: leoIcon = L"side recentes"; break;   case 0xE71D: leoIcon = L"side aplicativos"; break;
-                    case 0xE7F4: leoIcon = L"side mesa"; break;       case 0xE8A5: leoIcon = L"side documentos"; break;
-                    case 0xE896: leoIcon = L"side downloads"; break;  case 0xE91B: leoIcon = L"side imagens"; break;
-                    case 0xE8D6: leoIcon = L"side musica"; break;     case 0xE714: leoIcon = L"side videos"; break;
-                    case 0xE80F: leoIcon = L"side casa"; break;       case 0xE753: leoIcon = L"side rede"; break;
-                    case 0xEDA2: leoIcon = L"side disco"; break;      case 0xE88E: leoIcon = L"side removivel"; break;
-                    default: leoIcon = L"side pasta"; break;
-                }
-            }
-            if (DrawCloudBrand(dc, s.cloud, 24.7f + dx, cy)) {}
-            else if (leoIcon && DrawLeoPng(dc, leoIcon, D2D1::RectF(16.7f + dx, cy - 8, 32.7f + dx, cy + 8))) {}
-            else if (leoSide && pasta) DrawFolder(dc, D2D1::RectF(16.7f + dx, cy - 8, 32.7f + dx, cy + 8), s.glyph == 0xE8B7 ? 0 : s.glyph, br);
-            else {
-                if (leoSide) br->SetColor(cur ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(96 / 255.f, 110 / 255.f, 128 / 255.f, 1));
-                DrawGlyph(dc, s.glyph, D2D1::RectF(15.7f + dx, y, 33.7f + dx, y + Lay::SIDE_ROW_H), br);
-            }
-        }
-        br->SetColor(g_tahoe && cur ? tahoe::Accent(g_dark) : leoSide && cur ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
-        dc->DrawTextW(s.label.c_str(), (UINT32)s.label.size(), g_tfSide, D2D1::RectF(40 + dx
-, y, Lay::SIDEBAR_W - 12, y + Lay::SIDE_ROW_H), br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+static float g_sideClipTop = Lay::SIDE_TOP;  // a lista rola até o alto do painel, por baixo dos botões
+// ---------------------------------------------------------------------------
 
-    }
-}
+// Linha da barra lateral sob o ponto (item ou cabeçalho), ou -1.
 
 static float TextWidth(const std::wstring& s, IDWriteTextFormat* tf);  // mais abaixo
 static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidColorBrush* br) {
@@ -2723,19 +2939,28 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
         bezel(ToolRect(TB_GROUP));
         bezel(ToolRect(TB_SHARE)); bezel(ToolRect(TB_TAG)); bezel(ToolRect(TB_ACTION));
     }
-    if (g_tahoe) {
-        // Tahoe: os botões ficam em cápsulas de vidro soltas sobre o conteúdo
+    if (g_tahoe || Anime()) {
+        // Cápsulas flutuantes de vidro anime sobre o conteúdo
         auto U = [](D2D1_RECT_F a, D2D1_RECT_F b) { return D2D1_RECT_F{ std::min(a.left, b.left), 0, std::max(a.right, b.right), 0 }; };
         auto cap = [&](D2D1_RECT_F r, float padX, float half = 18) {  // ilhas de 36 de altura, raio 18
             if (r.right <= r.left) return;
             r.left -= padX; r.right += padX;
             r.top = Lay::TOOL_CY - half; r.bottom = Lay::TOOL_CY + half;
-            tahoe::Capsule(dc, br, r, -1, g_dark);
+            float cr = (r.bottom - r.top) / 2;
+            if (Anime()) {
+                AnimeGradFill(dc, r, cr,
+                    g_dark ? D2D1::ColorF(0.16f, 0.14f, 0.30f, 0.56f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.68f),
+                    g_dark ? D2D1::ColorF(0.10f, 0.14f, 0.26f, 0.48f) : D2D1::ColorF(0.94f, 0.96f, 1.0f, 0.54f));
+                AnimeGlassRim(dc, r, cr, g_dark, false, 0.9f);
+            } else {
+                tahoe::Capsule(dc, br, r, -1, g_dark);
+            }
             // ponteiro em cima: o brilho especular acende e a luz vem do lado dele (guia, seções 3.2 e 29.1)
             if (g_hoverTool >= 0 && g_toolMouse.x >= r.left && g_toolMouse.x < r.right && g_toolMouse.y >= r.top && g_toolMouse.y < r.bottom) {
                 float lpx = g_toolLuz.x >= 0 ? g_toolLuz.x : g_toolMouse.x, lpy = g_toolLuz.y >= 0 ? g_toolLuz.y : g_toolMouse.y;
                 float lx = std::clamp((lpx - r.left) / (r.right - r.left), 0.f, 1.f), ly = std::clamp((lpy - r.top) / (r.bottom - r.top), 0.f, 1.f);
-                vidro::Borda(dc, r, (r.bottom - r.top) / 2, 1, g_dark, g_pressTool >= 0 ? 1.3f : 1.f, true, 1, lx, ly);
+                vidro::Borda(dc, r, cr, 1, g_dark, g_pressTool >= 0 ? 1.3f : 1.f, true, 1, lx, ly);
+                if (Anime()) AnimeGlassRim(dc, r, cr, g_dark, true, 1.0f);
             }
         };
         {   // a luz anda atrás do ponteiro (um passo por quadro; enquanto anda, pede outro quadro)
@@ -2744,16 +2969,16 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
             g_toolLuzAt = now;
         }
         cap(U(ToolRect(TB_BACK), ToolRect(TB_FWD)), 0);
-        {   // divisória fina entre Voltar e Avançar, igual à dos Ajustes (issue #8)
+        {   // divisória fina entre Voltar e Avançar
             float x = std::floor(ToolRect(TB_BACK).right) + 0.5f;
             br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.16f) : D2D1::ColorF(0, 0, 0, 0.12f));
             dc->FillRectangle(D2D1::RectF(x - 0.5f, Lay::TOOL_CY - 8, x + 0.5f, Lay::TOOL_CY + 8), br);
         }
-        if (WideToolbar()) cap(U(ToolRect(TB_V_ICONS), ToolRect(TB_V_GALLERY)), Golden() ? 4.5f : 3);
+        if (WideToolbar()) cap(U(ToolRect(TB_V_ICONS), ToolRect(TB_V_GALLERY)), Golden() ? 4.5f : 4.5f);
         else cap(ToolRect(TB_V_ICONS), 0);
         cap(ToolRect(TB_GROUP), 0);
-        cap(U(ToolRect(TB_SHARE), ToolRect(TB_ACTION)), 0);  // Compartilhar, Etiquetas e ⋯ juntos (Tahoe)
-        if (!SearchExpanded()) cap(ToolRect(TB_SEARCH), 0, Golden() ? 18.f : 19.f);  // busca recolhida: cápsula de 39 × 38 (macOS 27: círculo de 36)
+        cap(U(ToolRect(TB_SHARE), ToolRect(TB_ACTION)), 0);  // Compartilhar, Etiquetas e ⋯ juntos
+        if (!SearchExpanded()) cap(ToolRect(TB_SEARCH), 0, Golden() ? 18.f : 19.f);  // busca recolhida
     }
     for (int k = 0; k < TB_COUNT; k++) {
         if (k == TB_SEARCH && SearchExpanded()) continue;
@@ -2772,17 +2997,24 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
             continue;
         }
         if (current || (enabled && g_hoverTool == k)) {
-            float a = current ? (g_dark ? 0.06f : 0.06f) : pal.hover.a * (g_pressTool == k ? 2 : 1);
-            if (g_tahoe && current) a = g_dark ? 0.14f : 0.08f;  // segmento escolhido: pílula dentro da cápsula
-            if (Golden() && current) a = g_dark ? 0.16f : 0.075f;  // macOS 27: pílula (230,230,230) na cápsula clara
-            br->SetColor(D2D1::ColorF(pal.hover.r, pal.hover.g, pal.hover.b, a));
-            float rr = g_tahoe ? (r.bottom - r.top) / 2 : 6;
-            dc->FillRoundedRectangle(D2D1::RoundedRect(r, rr, rr), br);
+            float rr = (g_tahoe || Anime()) ? (r.bottom - r.top) / 2 : 6;
+            if (Anime() && current) {
+                AnimeGradFill(dc, r, rr,
+                    g_dark ? D2D1::ColorF(1.0f, 0.44f, 0.72f, 0.34f) : D2D1::ColorF(1.0f, 0.48f, 0.76f, 0.28f),
+                    g_dark ? D2D1::ColorF(0.36f, 0.84f, 1.0f, 0.28f) : D2D1::ColorF(0.42f, 0.82f, 1.0f, 0.26f));
+                AnimeGlassRim(dc, r, rr, g_dark, true, 0.8f);
+            } else {
+                float a = current ? 0.06f : pal.hover.a * (g_pressTool == k ? 2 : 1);
+                if (g_tahoe && current) a = g_dark ? 0.14f : 0.08f;
+                if (Golden() && current) a = g_dark ? 0.16f : 0.075f;
+                br->SetColor(D2D1::ColorF(pal.hover.r, pal.hover.g, pal.hover.b, a));
+                dc->FillRoundedRectangle(D2D1::RoundedRect(r, rr, rr), br);
+            }
         }
-        br->SetColor(enabled ? icon : dim);
+        br->SetColor(enabled ? (Anime() && current ? (g_dark ? D2D1::ColorF(1, 1, 1, 0.98f) : D2D1::ColorF(0.18f, 0.08f, 0.28f, 0.98f)) : icon) : dim);
         DrawToolIcon(dc, k, r, br);
     }
-    if (WideToolbar() && (!g_tahoe || Golden()) && !leo) {  // divisória fina entre dois botões de visão quando nenhum dos dois é o atual
+    if (WideToolbar() && (!g_tahoe || Golden()) && !leo && !Anime()) {  // divisória fina entre dois botões de visão quando nenhum dos dois é o atual
         int cur = g_view == View::Icons ? 0 : g_view == View::List ? 1 : g_view == View::Columns ? 2 : 3;
         br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.07f) : D2D1::ColorF(0, 0, 0, 0.10f));
         for (int i = 0; i < 3; i++) {
@@ -2827,12 +3059,19 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
 
     if (!SearchExpanded()) return;
     auto sr = ToolRect(TB_SEARCH);  // campo de busca aberto
-    if (g_tahoe) {
+    if (g_tahoe || Anime()) {
         D2D1_RECT_F cr{ sr.left, Lay::TOOL_CY - 18, sr.right, Lay::TOOL_CY + 18 };
-        tahoe::Capsule(dc, br, cr, -1, g_dark);
+        if (Anime()) {
+            AnimeGradFill(dc, cr, 18.f,
+                g_dark ? D2D1::ColorF(0.16f, 0.14f, 0.30f, 0.62f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.72f),
+                g_dark ? D2D1::ColorF(0.10f, 0.14f, 0.26f, 0.56f) : D2D1::ColorF(0.94f, 0.96f, 1.0f, 0.62f));
+            AnimeGlassRim(dc, cr, 18.f, g_dark, g_searchFocus, g_searchFocus ? 1.4f : 0.9f);
+        } else {
+            tahoe::Capsule(dc, br, cr, -1, g_dark);
+        }
         if (g_searchFocus) {
-            br->SetColor(D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.55f));
-            dc->DrawRoundedRectangle(D2D1::RoundedRect(Inflate(cr, 1.5f), 19.5f, 19.5f), br, 3);
+            br->SetColor(D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.38f));
+            dc->DrawRoundedRectangle(D2D1::RoundedRect(Inflate(cr, 1.8f), 19.8f, 19.8f), br, 2.5f);
         }
         sr.left += 4;
     } else if (leo) {
@@ -2852,7 +3091,7 @@ static void DrawToolbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
     br->SetColor(pal.field);
     dc->FillRoundedRectangle(D2D1::RoundedRect(sr, 7, 7), br);
     }
-    if (g_searchFocus && !g_tahoe && !leo) {
+    if (g_searchFocus && !g_tahoe && !Anime() && !leo) {
 
         br->SetColor(D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.55f));
         dc->DrawRoundedRectangle(D2D1::RoundedRect(Inflate(sr, 1.5f), 8.5f, 8.5f), br, 3);
@@ -3113,10 +3352,18 @@ static void DrawListHeader(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Soli
         }
         return;
     }
-    br->SetColor(pal.content);
-    dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, top, s.width, bottom), br);
-    br->SetColor(pal.line);
-    dc->DrawLine({ Lay::SIDEBAR_W, bottom - 0.5f }, { s.width, bottom - 0.5f }, br, 1);
+    if (Anime()) {
+        D2D1_RECT_F hr{ Lay::SIDEBAR_W + 8.f, top + 2.f, s.width - 10.f, bottom - 2.f };
+        AnimeGradFill(dc, hr, 9.f,
+            g_dark ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(1, 1, 1, 0.44f),
+            g_dark ? D2D1::ColorF(0.65f, 0.72f, 1.0f, 0.03f) : D2D1::ColorF(0.95f, 0.94f, 1.0f, 0.28f), false);
+        AnimeGlassRim(dc, hr, 9.f, g_dark, false, 0.7f);
+    } else {
+        br->SetColor(pal.content);
+        dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, top, s.width, bottom), br);
+        br->SetColor(pal.line);
+        dc->DrawLine({ Lay::SIDEBAR_W, bottom - 0.5f }, { s.width, bottom - 0.5f }, br, 1);
+    }
     struct Col { SortCol id; const wchar_t* title; float l, r; bool right; bool show; };
     const Col cols[] = {
         { SORT_NAME, Tr(L"Nome"), k.nameL + 20, k.nameR, false, true },  // no Finder o título começa sobre o ícone
@@ -3174,12 +3421,23 @@ static void DrawListRows(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
         if (e.sel && leo) {  // Leopard: a faixa azul de ponta a ponta (cinza com a janela inativa)
             br->SetColor(g_winActive ? D2D1::ColorF(56 / 255.f, 117 / 255.f, 215 / 255.f) : D2D1::ColorF(212 / 255.f, 212 / 255.f, 212 / 255.f));
             dc->FillRectangle(D2D1::RectF(c.left, top, c.right, bottom), br);
+        } else if (e.sel && Anime()) {
+            if (g_winActive) {
+                AnimeGradFill(dc, rr, 10.f,
+                    g_dark ? D2D1::ColorF(1.0f, 0.42f, 0.72f, 0.38f) : D2D1::ColorF(1.0f, 0.45f, 0.72f, 0.30f),
+                    g_dark ? D2D1::ColorF(0.36f, 0.80f, 1.0f, 0.32f) : D2D1::ColorF(0.38f, 0.78f, 1.0f, 0.26f));
+                AnimeGlassRim(dc, rr, 10.f, g_dark, true, 0.9f);
+            } else {
+                br->SetColor(pal.inactiveSel);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(rr, 10, 10), br);
+            }
         } else if (e.sel) {
             br->SetColor(g_winActive ? pal.accent : pal.inactiveSel);
             dc->FillRoundedRectangle(D2D1::RoundedRect(rr, 5, 5), br);
         } else if (n % 2 == 1) {
-            br->SetColor(stripe);
-            dc->FillRectangle(D2D1::RectF(c.left, top, c.right, bottom), br);
+            br->SetColor(Anime() ? D2D1::ColorF(1, 1, 1, g_dark ? 0.028f : 0.14f) : stripe);
+            if (Anime()) dc->FillRoundedRectangle(D2D1::RoundedRect(rr, 9, 9), br);
+            else dc->FillRectangle(D2D1::RectF(c.left, top, c.right, bottom), br);
         }
         if (i == g_dropHi) {
             br->SetColor(pal.accent);
@@ -3187,8 +3445,8 @@ static void DrawListRows(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
         }
         n++;
         DrawItemIcon(dc, i, ToView(IconDoc(i)), br);
-        D2D1_COLOR_F main = selActive ? D2D1::ColorF(1, 1, 1, 1) : pal.text;
-        D2D1_COLOR_F second = selActive ? D2D1::ColorF(1, 1, 1, 0.85f) : leo ? D2D1::ColorF(0, 0, 0, 0.85f) : pal.text2;  // Leopard: todas as colunas em preto (captura do 10.5)
+        D2D1_COLOR_F main = (selActive && !Anime()) ? D2D1::ColorF(1, 1, 1, 1) : pal.text;
+        D2D1_COLOR_F second = (selActive && !Anime()) ? D2D1::ColorF(1, 1, 1, 0.85f) : leo ? D2D1::ColorF(0, 0, 0, 0.85f) : pal.text2;  // Leopard: todas as colunas em preto (captura do 10.5)
         if (i != g_renameIdx) {
             auto lr = ToView(LabelDoc(i));
             float dots = TagDotsWidth(e.tags);
@@ -3219,8 +3477,9 @@ static void DrawListRows(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
     }
     for (float y = lastBottom + dy; y < c.bottom; y += ListRowH(), n++) {
         if (n % 2 == 1) {
-            br->SetColor(stripe);
-            dc->FillRectangle(D2D1::RectF(c.left, y, c.right, y + ListRowH()), br);
+            br->SetColor(Anime() ? D2D1::ColorF(1, 1, 1, g_dark ? 0.028f : 0.14f) : stripe);
+            if (Anime()) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(c.left + 8, y, c.right - 8, y + ListRowH()), 9, 9), br);
+            else dc->FillRectangle(D2D1::RectF(c.left, y, c.right, y + ListRowH()), br);
         }
     }
 }
@@ -3246,8 +3505,15 @@ static void DrawColumn(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCol
         bool sel = selected((int)j);
         bool blue = sel && active && g_winActive;
         if (sel) {
-            br->SetColor(blue ? pal.accent : pal.inactiveSel);
-            dc->FillRoundedRectangle(D2D1::RoundedRect(rr, 5, 5), br);
+            if (Anime() && blue) {
+                AnimeGradFill(dc, rr, 9.f,
+                    g_dark ? D2D1::ColorF(1.0f, 0.42f, 0.72f, 0.38f) : D2D1::ColorF(1.0f, 0.45f, 0.72f, 0.30f),
+                    g_dark ? D2D1::ColorF(0.36f, 0.80f, 1.0f, 0.32f) : D2D1::ColorF(0.38f, 0.78f, 1.0f, 0.26f));
+                AnimeGlassRim(dc, rr, 9.f, g_dark, true, 0.8f);
+            } else {
+                br->SetColor(blue ? pal.accent : pal.inactiveSel);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(rr, Anime() ? 9.f : 5.f, Anime() ? 9.f : 5.f), br);
+            }
         }
         if (active && (int)j == g_dropHi) {
             br->SetColor(pal.accent);
@@ -3257,12 +3523,12 @@ static void DrawColumn(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCol
         if (g_colIcons) DrawEntryIcon(dc, e, D2D1::RectF(x + 12, cy - ColLay::ICON / 2, x + 12 + ColLay::ICON, cy + ColLay::ICON / 2), br);
         float dots = TagDotsWidth(e.tags);
         if ((int)j != skipLabel) {
-            br->SetColor(blue ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
+            br->SetColor((blue && !Anime()) ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
             dc->DrawTextW(e.label.c_str(), (UINT32)e.label.size(), g_tfRow, D2D1::RectF(x + (g_colIcons ? 35 : 14), top, x + ColLay::COL_W - 22 - (dots ? dots + 6 : 0), top + ColLay::ROW_H), br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         if (dots) DrawTagDots(dc, br, x + ColLay::COL_W - 24 - dots, cy, e.tags, sel ? (blue ? pal.accent : pal.inactiveSel) : pal.content);
         if (e.dir) {
-            br->SetColor(blue ? D2D1::ColorF(1, 1, 1, 0.9f) : pal.text2);
+            br->SetColor((blue && !Anime()) ? D2D1::ColorF(1, 1, 1, 0.9f) : pal.text2);
             DrawChevron(dc, br, x + ColLay::COL_W - 15, cy);
         }
     }
@@ -3471,8 +3737,17 @@ static void DrawIconGrid(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
         const Entry& e = g_items[i];
         auto ir = ToView(IconDoc(i));
         if (e.sel || i == g_dropHi) {
-            br->SetColor(i == g_dropHi ? D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.25f) : pal.selIcon);
-            dc->FillRoundedRectangle(D2D1::RoundedRect(Inflate(ir, 5), 7, 7), br);
+            D2D1_RECT_F card = Inflate(ir, Anime() ? 7.f : 5.f);
+            float cardR = Anime() ? 14.f : 7.f;
+            if (Anime()) {
+                AnimeGradFill(dc, card, cardR,
+                    g_dark ? D2D1::ColorF(1.0f, 0.45f, 0.74f, 0.24f) : D2D1::ColorF(1.0f, 0.56f, 0.80f, 0.22f),
+                    g_dark ? D2D1::ColorF(0.36f, 0.82f, 1.0f, 0.20f) : D2D1::ColorF(0.42f, 0.82f, 1.0f, 0.20f));
+                AnimeGlassRim(dc, card, cardR, g_dark, true, 0.9f);
+            } else {
+                br->SetColor(i == g_dropHi ? D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, 0.25f) : pal.selIcon);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(card, cardR, cardR), br);
+            }
         }
         DrawItemIcon(dc, i, ir, br);
         if (i == g_renameIdx) continue;
@@ -3480,13 +3755,21 @@ static void DrawIconGrid(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidC
         auto lr = ToView(LabelDoc(i));
         IDWriteTextLayout* tl = nullptr;
         if (FAILED(gfx::dw->CreateTextLayout(e.label.c_str(), (UINT32)e.label.size(), g_tfLabel, lr.right - lr.left, lr.bottom - lr.top, &tl))) continue;
-        if (e.sel) {  // nome dentro de uma "pílula" azul
+        if (e.sel) {  // nome dentro de uma "pílula" suave
             DWRITE_TEXT_METRICS m{}; tl->GetMetrics(&m);
             float h = std::min(m.height, lr.bottom - lr.top);
-            D2D1_RECT_F pill{ lr.left + m.left - 4, lr.top + m.top - 1, lr.left + m.left + m.width + 4, lr.top + m.top + h + 1 };
-            br->SetColor(g_winActive ? pal.accent : pal.inactiveSel);
-            dc->FillRoundedRectangle(D2D1::RoundedRect(pill, 4, 4), br);
-            br->SetColor(g_winActive ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
+            D2D1_RECT_F pill{ lr.left + m.left - 5, lr.top + m.top - 1.5f, lr.left + m.left + m.width + 5, lr.top + m.top + h + 1.5f };
+            float pr = Anime() ? 7.5f : 4.f;
+            if (Anime() && g_winActive) {
+                AnimeGradFill(dc, pill, pr,
+                    g_dark ? D2D1::ColorF(1.0f, 0.42f, 0.72f, 0.65f) : D2D1::ColorF(0.95f, 0.34f, 0.64f, 0.82f),
+                    g_dark ? D2D1::ColorF(0.38f, 0.74f, 1.0f, 0.65f) : D2D1::ColorF(0.36f, 0.64f, 0.98f, 0.82f));
+                br->SetColor(D2D1::ColorF(1, 1, 1, 1));
+            } else {
+                br->SetColor(g_winActive ? pal.accent : pal.inactiveSel);
+                dc->FillRoundedRectangle(D2D1::RoundedRect(pill, pr, pr), br);
+                br->SetColor(g_winActive ? D2D1::ColorF(1, 1, 1, 1) : pal.text);
+            }
         } else {
             br->SetColor(pal.text);
         }
@@ -3601,8 +3884,15 @@ static void DrawScrollbar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1Solid
         dc->FillRectangle(D2D1::RectF(track.left + 1, track.top, track.right, track.bottom), br);
     }
     float w = wide ? 9.f : 6.f;
-    br->SetColor(D2D1::ColorF(pal.text.r, pal.text.g, pal.text.b, (wide ? 0.55f : 0.40f) * alpha));
-    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(thumb.right - 3 - w, thumb.top, thumb.right - 3, thumb.bottom), w / 2, w / 2), br);
+    if (Anime()) {
+        D2D1_RECT_F sr{ thumb.right - 3 - w, thumb.top, thumb.right - 3, thumb.bottom };
+        AnimeGradFill(dc, sr, w / 2,
+            D2D1::ColorF(1.0f, 0.50f, 0.78f, (wide ? 0.68f : 0.45f) * alpha),
+            D2D1::ColorF(0.42f, 0.84f, 1.0f, (wide ? 0.68f : 0.45f) * alpha), false);
+    } else {
+        br->SetColor(D2D1::ColorF(pal.text.r, pal.text.g, pal.text.b, (wide ? 0.55f : 0.40f) * alpha));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(thumb.right - 3 - w, thumb.top, thumb.right - 3, thumb.bottom), w / 2, w / 2), br);
+    }
 }
 
 static void DrawRenameField(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidColorBrush* br) {
@@ -3659,9 +3949,11 @@ static void DrawPathBar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
     if (!PathBarOn()) { g_pathSegs.clear(); return; }
     auto s = ClientDip();
     float top = s.height - Lay::FOOTER_H, cy = top + Lay::PATH_H / 2;
-    br->SetColor(pal.line);  // linha entre a lista e o rodapé, e entre caminho e status
-    dc->DrawLine({ Lay::SIDEBAR_W, top + 0.5f }, { s.width, top + 0.5f }, br, 1);
-    dc->DrawLine({ Lay::SIDEBAR_W, top + Lay::PATH_H + 0.5f }, { s.width, top + Lay::PATH_H + 0.5f }, br, 0.6f);
+    if (!Anime()) {
+        br->SetColor(pal.line);  // linha entre a lista e o rodapé, e entre caminho e status
+        dc->DrawLine({ Lay::SIDEBAR_W, top + 0.5f }, { s.width, top + 0.5f }, br, 1);
+        dc->DrawLine({ Lay::SIDEBAR_W, top + Lay::PATH_H + 0.5f }, { s.width, top + Lay::PATH_H + 0.5f }, br, 0.6f);
+    }
 
     // monta os trechos da raiz até a pasta aberta
     std::vector<PathSeg> segs;
@@ -3690,7 +3982,19 @@ static void DrawPathBar(ID2D1DeviceContext* dc, const Palette& pal, ID2D1SolidCo
     float x = Lay::SIDEBAR_W + 12;
     for (size_t i = 0; i < segs.size(); i++) {
         auto& seg = segs[i];
-        if ((int)i == g_dropSeg) {  // vai receber o que está sendo arrastado
+        D2D1_RECT_F pill{ x - 4, top + 3.5f, x + icon + gap + seg.w + 6, top + Lay::PATH_H - 3.5f };
+        if (Anime()) {
+            bool last = i + 1 == segs.size();
+            if ((int)i == g_dropSeg || last) {
+                AnimeGradFill(dc, pill, 9.f,
+                    g_dark ? D2D1::ColorF(1.0f, 0.48f, 0.76f, last ? 0.20f : 0.30f) : D2D1::ColorF(1.0f, 0.58f, 0.82f, last ? 0.26f : 0.35f),
+                    g_dark ? D2D1::ColorF(0.38f, 0.82f, 1.0f, last ? 0.16f : 0.25f) : D2D1::ColorF(0.48f, 0.84f, 1.0f, last ? 0.24f : 0.30f));
+                AnimeGlassRim(dc, pill, 9.f, g_dark, last, 0.7f);
+            } else {
+                br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.05f) : D2D1::ColorF(1, 1, 1, 0.36f));
+                dc->FillRoundedRectangle(D2D1::RoundedRect(pill, 9, 9), br);
+            }
+        } else if ((int)i == g_dropSeg) {  // vai receber o que está sendo arrastado
             br->SetColor(pal.hover);
             dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x - 2, top, x + icon + gap + seg.w + 2, top + Lay::PATH_H), 4, 4), br);
         }
@@ -4698,9 +5002,16 @@ static void Render() {
 
     // barra lateral transparente (acrílico do DWM); barras de cima e de baixo sólidas, como no Finder
     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
-    float winR = g_tahoe ? tahoe::Radius(g_hwnd) : 0;
-    bool winClip = g_tahoe && tahoe::PushWindowClip(dc, s, winR);
-    if (Golden()) {
+    const bool anime = Anime();
+    float winR = (g_tahoe || anime) ? (IsZoomed(g_hwnd) ? 0.f : 26.f) : 0.f;
+    bool winClip = (g_tahoe || anime) && tahoe::PushWindowClip(dc, s, winR);
+    if (anime) {
+        // Vidro anime na janela inteira com bordas suaves em squircle
+        pal.bar = pal.content;
+        tahoe::SetPanel(g_hwnd, IsZoomed(g_hwnd) ? D2D1::RectF(0, 0, s.width, s.height) : D2D1::RectF(1.5f, 1.5f, s.width - 1.5f, s.height - 1.5f),
+                        IsZoomed(g_hwnd) ? 0.f : winR * 2.85f);
+        AnimeBackdropLayer(dc, br, s, g_dark);
+    } else if (Golden()) {
         pal.bar = pal.content;
         tahoe::SetPanel(g_hwnd, D2D1::RectF(0, 0, 0, 0), 0);
         br->SetColor(g_dark ? D2D1::ColorF(43 / 255.f, 41 / 255.f, 40 / 255.f, 1) : D2D1::ColorF(237 / 255.f, 237 / 255.f, 236 / 255.f, 1));
@@ -4737,14 +5048,15 @@ static void Render() {
         br->SetColor(pal.content);
         dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, 0, s.width, s.height), br);
     }
-    ID2D1DeviceContext* idc = g_tahoe ? tahoe::SceneBegin(dc, 0, s, g_dpi) : nullptr;
-    if (idc) {  // Tahoe: o conteúdo rola por baixo da barra de ferramentas, desfocado e sumindo (sem faixa opaca)
+    ID2D1DeviceContext* idc = (g_tahoe || anime) ? tahoe::SceneBegin(dc, 0, s, g_dpi) : nullptr;
+    if (idc) {  // conteúdo rola por baixo da barra de ferramentas, desfocado e sumindo (sem faixa opaca)
         g_itemsScene = true;
         DrawItems(idc, pal, br);
         g_itemsScene = false;
         tahoe::SceneEnd(0);
         { static int n; if (n++ < 2) Log(L"cena: conteúdo %.2f %.2f %.2f %.2f", pal.content.r, pal.content.g, pal.content.b, pal.content.a); }
-        tahoe::SceneDraw(dc, 0, D2D1::RectF(Lay::SIDEBAR_W, 0, s.width, s.height - Lay::FOOTER_H), Lay::TOOLBAR_H + 10, D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.9f));
+        tahoe::SceneDraw(dc, 0, D2D1::RectF(Lay::SIDEBAR_W, 0, s.width, s.height - Lay::FOOTER_H), Lay::TOOLBAR_H + 10,
+                         anime ? D2D1::ColorF(0, 0, 0, 0) : D2D1::ColorF(pal.content.r, pal.content.g, pal.content.b, 0.9f));
         if (g_view == View::List) DrawListHeader(dc, pal, br);
     } else {
     DrawItems(dc, pal, br);
@@ -4753,8 +5065,17 @@ static void Render() {
     dc->FillRectangle(top, br);
     }
     const bool leo = !g_tahoe && tahoe::Leopard();
-    br->SetColor(pal.bar);  // status também um tom mais claro; a barra de caminho fica na cor da lista
-    dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, s.height - Lay::STATUS_H, s.width, s.height), br);
+    if (!anime) {
+        br->SetColor(pal.bar);  // status também um tom mais claro; a barra de caminho fica na cor da lista
+        dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, s.height - Lay::STATUS_H, s.width, s.height), br);
+    } else {
+        // Rodapé semitransparente em vidro anime suave
+        D2D1_RECT_F stBar{ Lay::SIDEBAR_W + 8.f, s.height - Lay::STATUS_H + 2.f, s.width - 10.f, s.height - 6.f };
+        AnimeGradFill(dc, stBar, 11.f,
+            g_dark ? D2D1::ColorF(0.12f, 0.10f, 0.24f, 0.42f) : D2D1::ColorF(1, 1, 1, 0.50f),
+            g_dark ? D2D1::ColorF(0.08f, 0.12f, 0.22f, 0.36f) : D2D1::ColorF(0.95f, 0.96f, 1.0f, 0.40f));
+        AnimeGlassRim(dc, stBar, 11.f, g_dark, false, 0.7f);
+    }
     if (leo) {
         // Leopard: a janela "unified" do 10.5 — barra de título e de ferramentas numa peça só de metal, de ponta a
         // ponta (por cima da barra lateral também), e o rodapé no mesmo metal
@@ -4762,6 +5083,13 @@ static void Render() {
         leopard::Metal(dc, D2D1::RectF(Lay::SIDEBAR_W, s.height - Lay::STATUS_H, s.width, s.height), g_winActive, g_dark, false);
         br->SetColor(g_dark ? D2D1::ColorF(0, 0, 0, 0.6f) : D2D1::ColorF(0.55f, 0.58f, 0.62f, 1));  // divisa da barra lateral
         dc->DrawLine({ Lay::SIDEBAR_W + 0.5f, Lay::TOOLBAR_H }, { Lay::SIDEBAR_W + 0.5f, s.height }, br, 1);
+    } else if (anime) {
+        D2D1_RECT_F sp = SidePanelRect();
+        AnimeGradFill(dc, sp, SidePanelR(),
+            g_dark ? D2D1::ColorF(0.10f, 0.08f, 0.22f, 0.42f) : D2D1::ColorF(1, 1, 1, 0.46f),
+            g_dark ? D2D1::ColorF(0.07f, 0.11f, 0.22f, 0.36f) : D2D1::ColorF(0.95f, 0.96f, 1.0f, 0.38f));
+        tahoe::Panel(dc, br, sp, SidePanelR(), g_dark);
+        AnimeGlassRim(dc, sp, SidePanelR(), g_dark, false, 1.0f);
     } else if (Golden()) {
     } else if (g_tahoe) {
         tahoe::Panel(dc, br, SidePanelRect(), SidePanelR(), g_dark);
@@ -4771,8 +5099,8 @@ static void Render() {
         dc->DrawLine({ Lay::SIDEBAR_W, Lay::TOOLBAR_H - 0.5f }, { s.width, Lay::TOOLBAR_H - 0.5f }, br, 1);
     }
 
-    if (ID2D1DeviceContext* sdc = g_tahoe ? tahoe::SceneBegin(dc, 1, s, g_dpi) : nullptr) {
-        // Tahoe: a lista lateral rola por baixo dos botões da janela, desfocada
+    if (ID2D1DeviceContext* sdc = (g_tahoe || anime) ? tahoe::SceneBegin(dc, 1, s, g_dpi) : nullptr) {
+        // a lista lateral rola por baixo dos botões da janela, desfocada
         D2D1_RECT_F panel = SidePanelRect();
         g_sideClipTop = panel.top;
         DrawSidebar(sdc, pal, br);
@@ -4786,15 +5114,44 @@ static void Render() {
     }
     if (CoverFlowH() > 0) DrawCoverFlow(dc, br);  // Leopard: o painel de capas em cima da lista
     DrawToolbar(dc, pal, br);
-    DrawScrollbar(dc, pal, br);
+
+// --- Close button (top-right, after toolbar) ---
+{
+    float btnW = 12 * g_scale, btnH = 12 * g_scale;
+    float btnX = s.width - btnW - 8 * g_scale;
+    float btnY = Lay::TOOLBAR_H + 4 * g_scale;
+    float rad = btnH / 2;
+    ID2D1SolidColorBrush* btnBr = nullptr;
+    dc->CreateSolidColorBrush(g_dark ? D2D1::ColorF(0, 0, 0, 0.25f) : D2D1::ColorF(1, 1, 1, 0.18f), &btnBr);
+    // Background glass
+    float bgAlpha = g_dark ? 0.20f : 0.12f;
+    br->SetColor(D2D1::ColorF(1, 1, 1, bgAlpha));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(btnX, btnY, btnX + btnW, btnY + btnH), rad, rad), br);
+    // Borda fina
+    btnBr->SetColor(D2D1::ColorF(1, 1, 1, g_dark ? 0.40f : 0.25f));
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(btnX + 0.5f, btnY + 0.5f, btnX + btnW - 0.5f, btnY + btnH - 0.5f), rad - 0.5f, rad - 0.5f), btnBr, 0.5f);
+    btnBr->Release();
+    // Desenhar ícone X (linhas simples)
+    float lineW = 1.5f * g_scale;
+    D2D1_POINT_2F lines[4] = {
+        { btnX + 5 * g_scale, btnY + 3 * g_scale }, { btnX + btnW - 5 * g_scale, btnY + btnH - 3 * g_scale },
+        { btnX + btnW - 3 * g_scale, btnY + 3 * g_scale }, { btnX + 5 * g_scale, btnY + btnH - 3 * g_scale }
+    };
+    br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.90f) : D2D1::ColorF(0, 0, 0, 0.90f));
+    dc->DrawLine(lines[0], lines[1], br, lineW);
+    dc->DrawLine(lines[2], lines[3], br, lineW);
+}
+// --------------------------------------------
+
+DrawScrollbar(dc, pal, br);
     const float pixel = 1.f / g_scale;
     auto separator = [&](float y) {
         const float top = std::round(y * g_scale) * pixel - pixel;
         dc->FillRectangle(D2D1::RectF(Lay::SIDEBAR_W, top, s.width, top + pixel), br);
     };
     br->SetColor(g_dark ? D2D1::ColorF(1, 1, 1, 0.13f) : D2D1::ColorF(0, 0, 0, 0.12f));
-    if (g_tahoe || leo) separator(Lay::TOOLBAR_H);
-    separator(s.height - Lay::FOOTER_H);
+    if ((g_tahoe && !anime) || leo) separator(Lay::TOOLBAR_H);
+    if (!anime) separator(s.height - Lay::FOOTER_H);
     DrawRenameField(dc, pal, br);
 
     if (g_pick.on) DrawPicker(dc, pal, br);
@@ -4813,7 +5170,11 @@ static void Render() {
     if (g_ql) DrawQuickLook(dc, pal, br);
     DrawGoTo(dc, pal, br);
 
-    if (winClip) { dc->PopLayer(); tahoe::WindowRim(dc, br, s, winR, g_dark); }
+    if (winClip) {
+        dc->PopLayer();
+        if (anime) AnimeWindowBorder(dc, br, s, winR, g_dark);
+        else tahoe::WindowRim(dc, br, s, winR, g_dark);
+    }
     br->Release();
     gfx::End();
 }
@@ -5302,8 +5663,7 @@ static void ShowMacMenu(POINT screen, const std::wstring& folder, const std::vec
     Invalidate();
 }
 
-// "Usar como Imagem da Mesa" (issue #58), como no Finder: o Shell é avisado primeiro (a mesa dele troca na hora; é o
-// mesmo recado dos Ajustes, sys::SetWallpaper) e o Windows grava o novo papel de parede.
+// "Usar como Imagem da Mesa" (issue #58), como no Finder: só avisa o Shell depois que o Windows aceitou a imagem.
 static bool ImagemDeMesa(const std::wstring& p) {
     std::wstring ext; StemOf(p, &ext);
     for (auto& c : ext) c = towlower(c);
@@ -5311,17 +5671,17 @@ static bool ImagemDeMesa(const std::wstring& p) {
     return false;
 }
 static void UsarComoMesa(const std::wstring& p) {
-    if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {
-        COPYDATASTRUCT cd{ 0x4C504150 /*'PAPL'*/, (DWORD)((p.size() + 1) * sizeof(wchar_t)), (void*)p.c_str() };
-        DWORD_PTR r = 0;
-        SendMessageTimeoutW(sh, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 300, &r);
-    }
     IDesktopWallpaper* dw = nullptr;
     bool ok = SUCCEEDED(CoCreateInstance(__uuidof(DesktopWallpaper), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw))) && dw
                   ? SUCCEEDED(dw->SetWallpaper(nullptr, p.c_str()))
                   : SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)p.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
     if (dw) dw->Release();
-    if (!ok) Flash(Tr(L"Não foi possível usar esta imagem na mesa"));
+    if (!ok) { Flash(Tr(L"Não foi possível usar esta imagem na mesa")); return; }
+    if (HWND sh = FindWindowW(L"ShellMensagens", nullptr)) {
+        COPYDATASTRUCT cd{ 0x4C504150 /*'PAPL'*/, (DWORD)((p.size() + 1) * sizeof(wchar_t)), (void*)p.c_str() };
+        DWORD_PTR r = 0;
+        SendMessageTimeoutW(sh, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 300, &r);
+    }
 }
 
 // keyboard: menu da seleção atual; keepPoint: usa `screen` como está (botão de ações).
@@ -5341,8 +5701,7 @@ static void ShowContextMenu(POINT screen, bool keyboard, bool keepPoint = false)
         POINT cp = screen; ScreenToClient(g_hwnd, &cp);
         D2D1_POINT_2F p = ToDip(cp.x, cp.y);
         int s = HitSide(p);
-        if (s >= 0 && g_side[s].path.empty()) return;  // etiqueta: sem menu por enquanto
-        if (s >= 0) { ShowSidebarMenu(s, screen); return; }
+        if (s >= 0) { int si = SideOfSlot(s); if (si < 0) return; if (g_side[si].path.empty()) return; ShowSidebarMenu(si, screen); return; }
         if (In(ContentRect(), p)) {
             int i = HitItem(p);
             if (i >= 0) { if (!g_items[i].sel) SelectOnly(i); g_focus = i; paths = SelectedPaths(); }
@@ -6320,6 +6679,10 @@ static bool HandleKey(UINT vk) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0, alt = GetKeyState(VK_MENU) < 0;
     g_caretOn = true;
 
+    // Cmd+Q (Ctrl+Q no Windows), como no Mac: fecha a janela e sai do app. Vale também renomeando e na busca.
+    if (ctrl && vk == 'Q') { PostMessageW(g_hwnd, WM_CLOSE, 0, 0); return true; }
+    if (ctrl && (vk == 'H' || vk == 'M')) { ShowWindow(g_hwnd, SW_MINIMIZE); return true; }  // Cmd+H / Cmd+M, como no Mac
+
     if (g_renameIdx >= 0) {
         if (vk == VK_RETURN) { EndRename(true); return true; }
         if (vk == VK_ESCAPE) { EndRename(false); return true; }
@@ -6549,11 +6912,13 @@ static void PathSegMenu(const std::wstring& path, POINT screen) {
 }
 
 static void ApplyWindowTheme() {
-    if (g_tahoeLay != g_tahoe) {  // medidas do tema (Sequoia: vídeo do Sequoia; Tahoe: guia, seção 42)
-        g_tahoeLay = g_tahoe;
-        Lay::SIDE_ROW_H = g_tahoe ? 32.f : 28.7f;
-        Lay::SIDE_HDR_H = g_tahoe ? 19.f : 23.5f;
-        Lay::TOOLBAR_H = g_tahoe ? 52.f : 53.f;
+    const bool anime = Anime();
+    const bool modernLay = g_tahoe || anime;
+    if (g_tahoeLay != modernLay) {  // medidas modernas de barra lateral flutuante e cápsulas
+        g_tahoeLay = modernLay;
+        Lay::SIDE_ROW_H = modernLay ? 32.f : 28.7f;
+        Lay::SIDE_HDR_H = modernLay ? 19.f : 23.5f;
+        Lay::TOOLBAR_H = modernLay ? 52.f : 53.f;
     }
     // Leopard: a barra "unified" do 10.5 tem 55 px (22 do título + a linha de ferramentas, medido numa captura a 1x);
     // os botões descem para a segunda linha e a barra lateral começa abaixo dela (a barra vai de ponta a ponta)
@@ -6561,7 +6926,7 @@ static void ApplyWindowTheme() {
     // Leopard: a Galeria vira o Cover Flow (lista + capas); saindo do Leopard, o Cover Flow volta a ser a Galeria
     if (leoLay) { if (g_view == View::Gallery) { g_view = View::List; g_coverFlow = true; g_rowsDirty = true; } }
     else if (g_coverFlow) { g_coverFlow = false; g_view = View::Gallery; g_rowsDirty = true; }
-    Lay::TOOLBAR_H = g_tahoe ? 52.f : leoLay ? 56.f : 53.f;
+    Lay::TOOLBAR_H = modernLay ? 52.f : leoLay ? 56.f : 53.f;
     Lay::TOOL_CY = leoLay ? 38.5f : 26.3f;
     ListLay::HEADER_H = leoLay ? 17.f : 28.f;
     g_rowsDirty = true;
@@ -6570,11 +6935,12 @@ static void ApplyWindowTheme() {
     BOOL dark = g_dark;
     tags::Tema(g_tahoe, g_dark);
     DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
-    if (g_tahoe) {  // Tahoe: cantos de 26 pt com o vidro da Composição (tahoe.cpp) e sombra arredondada
+    if (g_tahoe || anime) {  // cantos suaves em squircle com vidro da Composição e sombra arredondada
         tahoe::Frame(g_hwnd, true);
         RECT rc; GetClientRect(g_hwnd, &rc);
         tahoe::Size(g_hwnd, (float)rc.right, (float)rc.bottom, g_dark);
-        shadow::SetRadius(tahoe::WindowR());
+        if (anime) tahoe::SetTint(g_hwnd, g_dark ? D2D1::ColorF(0.05f, 0.04f, 0.12f, 0.16f) : D2D1::ColorF(0.96f, 0.94f, 1.0f, 0.20f));
+        shadow::SetRadius(IsZoomed(g_hwnd) ? 0.f : 26.f);
         return;
     }
     tahoe::Frame(g_hwnd, false);
@@ -6615,7 +6981,20 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         break;
-    case WM_NCHITTEST: return HitTestNC(h, l);
+    case WM_NCHITTEST: {
+        LRESULT r = HitTestNC(h, l);
+        if (r != HTCLIENT) return r;
+        // Test close button in top-right corner (after toolbar, before right edge)
+        POINT p{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+        ScreenToClient(h, &p);
+        auto s = ClientDip();
+        float btnW = 12 * g_scale, btnH = 12 * g_scale;
+        float btnX = s.width - btnW - 8 * g_scale;
+        float btnY = Lay::TOOLBAR_H + 4 * g_scale;
+        if (p.x >= btnX && p.x < btnX + btnW && p.y >= btnY && p.y < btnY + btnH)
+            return HTCLIENT;  // will be handled via WM_LBUTTONDOWN
+        return HTCLIENT;
+    }
     case WM_NCLBUTTONDBLCLK:  // duplo clique na barra: a mesma animação do botão verde
         if (w == HTCAPTION) { ampliacao::Alternar(h); return 0; }
         break;
@@ -6662,7 +7041,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SIZE:
         if (w != SIZE_MINIMIZED) {
             gfx::Resize(LOWORD(l), HIWORD(l));
-            if (g_tahoe) tahoe::Size(h, LOWORD(l), HIWORD(l), g_dark);
+            if (g_tahoe || Anime()) {
+                tahoe::Size(h, LOWORD(l), HIWORD(l), g_dark);
+                if (Anime()) tahoe::SetTint(h, g_dark ? D2D1::ColorF(0.05f, 0.04f, 0.12f, 0.16f) : D2D1::ColorF(0.96f, 0.94f, 1.0f, 0.20f));
+                shadow::SetRadius(IsZoomed(h) ? 0.f : 26.f);
+            }
             g_scroll = g_scrollTarget = std::min(g_scroll, MaxScroll());
             g_sideScroll = std::min(g_sideScroll, SideMaxScroll());
             Render();
@@ -6748,11 +7131,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         { float gx = LightCenter(2).x; ampliacao::Verde(h, hl && p.x >= gx - 11 && p.x < gx + 12); }
         if (g_hoverTitle) { g_hoverTitle = false; Invalidate(); }
         if (int ht2 = HitTab(p); ht2 != g_hoverTab) { g_hoverTab = ht2; Invalidate(); }
-        if (g_tahoe && (ht >= 0 || g_hoverTool >= 0)) { g_toolMouse = p; Invalidate(); }
+        if ((g_tahoe || Anime()) && (ht >= 0 || g_hoverTool >= 0)) { g_toolMouse = p; Invalidate(); }
         if (hs != g_hoverSide || ht != g_hoverTool || hl != g_hoverLights) { g_hoverSide = hs; g_hoverTool = ht; g_hoverLights = hl; Invalidate(); }
         if (g_ql && In(QlPanel(), p)) g_qlMouseAt = GetTickCount();  // mostra os controles do vídeo
         {   // dica do botão do Quick Look sob o mouse (issue #8)
             std::wstring tip;
+            if (hs >= 0) tip = g_rail[hs].label;
             int qi = g_ql && !g_qlClosing && !g_qlPanning ? QlItem() : -1;
             if (qi >= 0) {
                 const Entry& e = g_items[qi];
@@ -6773,10 +7157,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             QlSeekAt(p.x);
         } else if (g_optSliderDrag) {
             OptSlider(p.x);
-        } else if (g_sidePress >= 0 && g_side[g_sidePress].fav >= 0) {  // arrastando um favorito
+        } else if (g_sidePress >= 0) { int r = SideOfSlot(g_sidePress); if (r >= 0 && g_side[r].fav >= 0) {  // arrastando um favorito
             if (!g_sideDragging && std::fabs(p.y - g_sidePressPt.y) > 4) g_sideDragging = true;
             if (g_sideDragging) { g_sideInsert = FavInsertAt(p.y); Invalidate(); }
-        } else if (g_sliderDrag) {
+        } } else if (g_sliderDrag) {
             SetIconSizeFromSlider(p.x);
         } else if (g_drag == Drag::Pending) {
             int dx = std::abs(GET_X_LPARAM(l) - g_dragStartPx.x), dy = std::abs(GET_Y_LPARAM(l) - g_dragStartPx.y);
@@ -6799,6 +7183,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_LBUTTONDOWN: {
         D2D1_POINT_2F p = ToDip(GET_X_LPARAM(l), GET_Y_LPARAM(l));
+        // Close button hit test (top-right corner)
+        auto s = ClientDip();
+        float btnW = 12 * g_scale, btnH = 12 * g_scale;
+        float btnX = s.width - btnW - 8 * g_scale;
+        float btnY = Lay::TOOLBAR_H + 4 * g_scale;
+        if (p.x >= btnX && p.x < btnX + btnW && p.y >= btnY && p.y < btnY + btnH) {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            return 0;
+        }
         if (GoClick(p)) return 0;  // Ir para a Pasta
         if (QlClick(p)) return 0;  // clique no painel do Quick Look
         if (CoverFlowClick(p)) return 0;  // Leopard: clique numa capa do Cover Flow
@@ -6817,7 +7210,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int light = HitLight(p);
         if (light >= 0) { g_pressLight = light; SetCapture(h); return 0; }
         int row = HitSideRow(p);
-        if (row >= 0 && g_side[row].header) { ToggleSection(row); Invalidate(); return 0; }
+        if (row >= 0 && g_railSide[row] == -1) {  // item fixo de Ajustes da rail
+            FocusSearch(false);
+            FinderSettings();
+            return 0; }
         if (TabClick(p, false)) return 0;
         if (ScopeClick(p)) return 0;
         if (g_tagView == VIEW_TRASH && p.x >= Lay::SIDEBAR_W && p.y >= TopH() - TRASH_BAR_H && p.y < TopH() && !(g_view == View::List && false)) {
@@ -6935,14 +7331,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 g_sideDragging = false;
                 int to = g_sideInsert;
                 g_sideInsert = -1;
-                if (to >= 0 && row < (int)g_side.size()) MoveFavorite(g_side[row].fav, to);
+                if (to >= 0) { int r = SideOfSlot(row); if (r >= 0 && g_side[r].fav >= 0) MoveFavorite(g_side[r].fav, to); }
                 Invalidate();
                 return 0;
             }
-            if (row < (int)g_side.size() && HitSideRow(p) == row) {
+            if (row >= 0 && g_railSide[row] != -1 && g_railSide[row] != -2 && HitSideRow(p) == row) {
+                const SideEntry& e = g_rail[row];
                 FocusSearch(false);
-                if (g_side[row].tag >= 0) NavigateTag(g_side[row].tag);
-                else Navigate(g_side[row].path);
+                if (e.tag >= 0) NavigateTag(e.tag);
+                else if (!e.path.empty()) Navigate(e.path);
             }
             return 0;
         }
@@ -7013,8 +7410,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             Invalidate();
             return 0;
         }
-        if (ToDip(mp.x, mp.y).x < Lay::SIDEBAR_W) {  // sobre a barra lateral: rola só ela
-            g_sideScroll = std::clamp(g_sideScroll - delta / (float)WHEEL_DELTA * 52.f, 0.f, SideMaxScroll());
+        if (ToDip(mp.x, mp.y).x < Lay::SIDEBAR_W) {  // sobre a rail: rola os ícones dela
+            g_railScroll = std::clamp(g_railScroll - delta / (float)WHEEL_DELTA * 52.f, 0.f, RailMaxScroll());
             Invalidate();
             return 0;
         }
@@ -7326,16 +7723,9 @@ static void BuildSidebar() {
     auto devices = [&](const std::wstring& title) {
         g_side.push_back({ title, L"", 0, true });
         { SideEntry pc{ Tr(L"Este Computador"), L"", 0xE7F4, false }; pc.tag = VIEW_COMPUTER; g_side.push_back(pc); }
-        DWORD drives = GetLogicalDrives();
-        for (int d = 0; d < 26; d++) {
-            if (!(drives & (1u << d))) continue;
-            std::wstring root = std::wstring(1, (wchar_t)(L'A' + d)) + L":\\";
-            UINT type = GetDriveTypeW(root.c_str());
-            if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_REMOTE) continue;
-            if (g_sideCloud && std::any_of(clouds.begin(), clouds.end(), [&](const nuvem::Conta& c) { return SamePath(c.caminho, root); })) continue;
-            SHFILEINFOW sfi{};
-            std::wstring label = SHGetFileInfoW(root.c_str(), 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) ? sfi.szDisplayName : root;
-            g_side.push_back({ label, root, (wchar_t)(type == DRIVE_REMOVABLE ? 0xE88E : 0xEDA2), false });
+        for (auto& d : nav::Discos()) {  // as unidades do navegador compartilhado (fixas, removíveis e de rede)
+            if (g_sideCloud && std::any_of(clouds.begin(), clouds.end(), [&](const nuvem::Conta& c) { return SamePath(c.caminho, d.raiz); })) continue;
+            g_side.push_back({ d.rotulo, d.raiz, (wchar_t)(d.tipo == DRIVE_REMOVABLE ? 0xE88E : 0xEDA2), false });
         }
     };
     if (leoSide) {
@@ -7371,17 +7761,10 @@ static void BuildSidebar() {
 
     if (g_sideDrives) {
     std::vector<SideEntry> localDrives, remoteDrives;
-    DWORD drives = GetLogicalDrives();
-    for (int d = 0; d < 26; d++) {
-        if (!(drives & (1u << d))) continue;
-        std::wstring root = std::wstring(1, (wchar_t)(L'A' + d)) + L":\\";
-        UINT type = GetDriveTypeW(root.c_str());
-        if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_REMOTE) continue;
-        if (g_sideCloud && std::any_of(clouds.begin(), clouds.end(), [&](const nuvem::Conta& c) { return SamePath(c.caminho, root); })) continue;
-        SHFILEINFOW sfi{};
-        std::wstring label = SHGetFileInfoW(root.c_str(), 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) ? sfi.szDisplayName : root;
-        SideEntry entry{ label, root, (wchar_t)(type == DRIVE_REMOTE ? 0xE968 : type == DRIVE_REMOVABLE ? 0xE88E : 0xEDA2), false };
-        (type == DRIVE_REMOTE ? remoteDrives : localDrives).push_back(std::move(entry));
+    for (auto& d : nav::Discos()) {  // as unidades do navegador compartilhado (fixas, removíveis e de rede)
+        if (g_sideCloud && std::any_of(clouds.begin(), clouds.end(), [&](const nuvem::Conta& c) { return SamePath(c.caminho, d.raiz); })) continue;
+        SideEntry entry{ d.rotulo, d.raiz, (wchar_t)(d.tipo == DRIVE_REMOTE ? 0xE968 : d.tipo == DRIVE_REMOVABLE ? 0xE88E : 0xEDA2), false };
+        (d.tipo == DRIVE_REMOTE ? remoteDrives : localDrives).push_back(std::move(entry));
     }
     // Locais de rede salvos no Explorer (atalhos .lnk, inclusive dentro das pastas do NetHood).
     wchar_t netHood[MAX_PATH] = {};
@@ -7429,6 +7812,7 @@ static void BuildSidebar() {
     for (int k = 0; k < (int)g_side.size(); k++)
         if (g_side[k].header && std::find(collapsed.begin(), collapsed.end(), g_side[k].label) != collapsed.end()) ToggleSection(k);
     g_sideScroll = std::min(g_sideScroll, SideMaxScroll());
+    BuildRail();
     Invalidate();
     if (!g_sideWidthSet && g_tfSide) {  // largura que cabe o nome mais longo ("Este Computador", "SSD Externo...")
         float need = Lay::SIDEBAR_W;
@@ -7441,7 +7825,7 @@ static void BuildSidebar() {
             }
         }
         // Tahoe: a barra lateral do Finder do macOS 26 tem 201 de largura (+ 8 de recuo + 1 de borda)
-        Lay::SIDEBAR_W = std::clamp(g_tahoe ? std::max(need, 210.f) : need, 142.f, 220.f);
+        // fase 1: largura fixa do rail (8 + 56 + 8)
     }
 }
 
