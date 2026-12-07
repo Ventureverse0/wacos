@@ -5,6 +5,9 @@
 //  - Molas como as do SwiftUI: resposta (s) e amortecimento; "suave" (sem quique) e "ágil" (um quique leve).
 #include "shell.h"
 #include <cmath>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 double anim::Now() {
     static LARGE_INTEGER f{};
@@ -111,12 +114,28 @@ anim::Panel anim::CCOut(double ms) {
 
 // quanto tempo a mola leva para assentar (|1 - x| < 0,1%)
 float anim::SpringDuration(float response, float damping) {
+    // A varredura é cara (até ~200 passos × ~15 amostras, cada uma com exp/sen/cos) e os chamadores passam constantes:
+    // Mission Control e Revelar refaziam a conta inteira a cada abertura, na thread da interface, logo no começo da
+    // animação. O tempo de acomodação de um par (resposta, amortecimento) é sempre o mesmo: memoriza por par. A trava
+    // (uma por abertura) é contra duas threads escreverem o mapa ao mesmo tempo; na prática só a interface chama.
+    struct Par { float r, d; };
+    static std::mutex mx;
+    static std::vector<std::pair<Par, float>> memo;
+    {
+        std::lock_guard<std::mutex> l(mx);
+        for (const auto& m : memo) if (m.first.r == response && m.first.d == damping) return m.second;
+    }
+    float resultado = 4;
     for (float t = 0.05f; t < 4; t += 0.01f) {
         bool settled = true;
         for (float u = t; u < t + 0.3f; u += 0.02f) if (std::fabs(1 - Spring(u, response, damping)) > 0.001f) { settled = false; break; }
-        if (settled) return t;
+        if (settled) { resultado = t; break; }
     }
-    return 4;
+    {
+        std::lock_guard<std::mutex> l(mx);
+        memo.push_back({ { response, damping }, resultado });
+    }
+    return resultado;
 }
 
 // mesma base do GetTickCount (tempo de interrupção), mas com fração de milissegundo: serve para comparar

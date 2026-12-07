@@ -401,7 +401,11 @@ bool Decodificar(IMFSourceReader*& rd, const std::wstring& arquivo, int& w, int&
                 return true;  // fica no último quadro, parado
             }
             if (quadroDesdeVolta) {
-                PROPVARIANT v{}; v.vt = VT_EMPTY;
+                // Volta ao começo: o IMFSourceReader espera um PROPVARIANT VT_I8 com a posição em unidades de 100 ns
+                // (VT_EMPTY não é a forma documentada). Quando a busca falhava, o laço caía no caminho caro de reabrir
+                // o vídeo (solta o leitor, MFStartup/AbrirLeitor de novo) a cada volta; com a forma correta a volta é
+                // uma busca no próprio decodificador.
+                PROPVARIANT v{}; v.vt = VT_I8; v.hVal.QuadPart = 0;
                 HRESULT volta = rd->SetCurrentPosition(GUID_NULL, v);
                 if (SUCCEEDED(volta)) {
                     confirmarArquivo();

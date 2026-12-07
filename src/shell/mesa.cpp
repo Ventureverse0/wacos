@@ -881,6 +881,11 @@ bool g_live;
 // decide a cor com folga (escurece acima de 0,72, volta abaixo de 0,62), para o nome não trocar de cor sem parar.
 std::map<std::pair<int, int>, bool> g_liveLight;  // só a thread da interface
 std::pair<int, int> LabelKey(const D2D1_RECT_F& lb) { return { (int)std::lround(lb.left), (int)std::lround(lb.top) }; }
+// Papel de parede estático: a resposta ("nome em fundo claro?") atrás de um nome não muda enquanto o papel de parede
+// (mesmo HBITMAP) e a posição do nome não mudarem, mas era medida a cada quadro de cada nome (StretchBlt 1x1 + GdiFlush
+// por nome). Guarda por posição e refaz só quando o papel de parede é trocado (LoadWallpapers cria outro HBITMAP).
+std::map<std::pair<int, int>, bool> g_staticLight;  // só a thread da interface
+HBITMAP g_staticLightWall = nullptr;
 struct LiveLabel { std::pair<int, int> key; RECT r; };  // r: na tela
 std::mutex g_lsMx;
 std::vector<LiveLabel> g_lsPedido;                 // os nomes a medir (a interface atualiza)
@@ -940,6 +945,11 @@ bool LabelOnLight(const D2D1_RECT_F& lb) {
     if (g_live || papelanim::Ativo()) { auto it = g_liveLight.find(LabelKey(lb)); return it != g_liveLight.end() && it->second; }
     Mon* p = Primary();
     if (!p || !p->wallDC || !p->wall) return false;
+    if (p->wall != g_staticLightWall) { g_staticLight.clear(); g_staticLightWall = p->wall; }  // papel novo: a medida antiga não vale
+    {
+        auto it = g_staticLight.find(LabelKey(lb));
+        if (it != g_staticLight.end()) return it->second;  // mesmo papel e mesma posição: a cor não mudou
+    }
     static HDC dc = nullptr; static HBITMAP bmp = nullptr; static BYTE* bits = nullptr;
     if (!dc) {
         BITMAPINFO bi{}; bi.bmiHeader = { sizeof(BITMAPINFOHEADER), 1, -1, 1, 32, BI_RGB };
@@ -956,7 +966,9 @@ bool LabelOnLight(const D2D1_RECT_F& lb) {
     if (!StretchBlt(dc, 0, 0, 1, 1, p->wallDC, x, y, w, h, SRCCOPY)) return false;
     GdiFlush();
     float lum = (0.2126f * bits[2] + 0.7152f * bits[1] + 0.0722f * bits[0]) / 255.f;  // BGRA
-    return lum > 0.72f;
+    bool claro = lum > 0.72f;
+    g_staticLight[LabelKey(lb)] = claro;
+    return claro;
 }
 bool LiveWallpaperNow() {
     HWND pm = FindWindowW(L"Progman", nullptr);
@@ -1077,9 +1089,12 @@ void Paint(Mon& m) {
     int W = m.r.right - m.r.left, H = m.r.bottom - m.r.top;
     if (m.bufDC && m.wallDC) {
         RECT u = ps.rcPaint;
-        BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
-        // o vídeo do papel de parede animado vai no mesmo DIB, embaixo dos ícones (o resto do desenho não muda)
-        if (papelanim::Ativo()) papelanim::Desenhar(m.bufDC, W, H, &u);
+        // O vídeo do papel de parede animado vai no mesmo DIB, embaixo dos ícones (o resto do desenho não muda). Ele
+        // cobre a janela inteira (escala "cobrir", Desenhar): quando desenha o pedaço sujo, o BitBlt do papel de parede
+        // estático só copiava pixels que o vídeo ia sobrescrever logo abaixo. Só cai no estático quando não há quadro.
+        bool videoPintou = papelanim::Ativo() && papelanim::Desenhar(m.bufDC, W, H, &u);
+        if (!videoPintou)
+            BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
         if (m.primary && m.rt) {
             // o desenho só no pedaço que mudou: ligado à tela inteira, o EndDraw copiava a tela toda a cada movimento
             // do mouse (o retângulo de seleção travava em telas grandes; Reddit, 21/11/2026)
