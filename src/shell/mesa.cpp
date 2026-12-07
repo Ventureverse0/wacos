@@ -1077,9 +1077,12 @@ void Paint(Mon& m) {
     int W = m.r.right - m.r.left, H = m.r.bottom - m.r.top;
     if (m.bufDC && m.wallDC) {
         RECT u = ps.rcPaint;
-        BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
-        // o vídeo do papel de parede animado vai no mesmo DIB, embaixo dos ícones (o resto do desenho não muda)
-        if (papelanim::Ativo()) papelanim::Desenhar(m.bufDC, W, H, &u);
+        // O quadro do vídeo cobre todo o pedaço pintado (Desenhar escala "cobrindo" a tela inteira). Quando ele já está
+        // pronto, copiar antes o papel de parede estático do wallDC para o bufDC era uma cópia de tela inteira jogada
+        // fora a cada quadro do papel de parede animado. Só o caminho sem quadro (ainda abrindo, pausado sem quadro, ou
+        // papel de parede estático) precisa da cópia; o resultado visível é o mesmo, porque o vídeo passa por cima.
+        if (!(papelanim::Ativo() && papelanim::Desenhar(m.bufDC, W, H, &u)))
+            BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
         if (m.primary && m.rt) {
             // o desenho só no pedaço que mudou: ligado à tela inteira, o EndDraw copiava a tela toda a cada movimento
             // do mouse (o retângulo de seleção travava em telas grandes; Reddit, 21/11/2026)
