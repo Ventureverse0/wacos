@@ -1,11 +1,11 @@
-﻿// Dock no estilo do macOS Sequoia. Duas janelas: o fundo (acrílico arredondado) e, por cima, uma
-// janela com alfa por pixel onde ficam os ícones (podem crescer para fora do fundo na ampliação;
-// onde não há nada desenhado, o clique passa). Ver docs/dock-e-barra-de-menus.md.
+﻿// macOS Sequoia-style Dock. Two windows: the background (rounded acrylic) and, on top, a
+// per-pixel alpha window where the icons live (they can grow outside the background during magnification;
+// where nothing is drawn, clicks pass through). See docs/dock-e-barra-de-menus.md.
 #include "shell.h"
 #include <wrl/client.h>
 #include "../menu/context_menu.h"
 #include "../comum/ajustes_arquivo.h"  // ajarq::GravarTexto (dock-pastas.txt)
-#include "../comum/navegador.h"  // leitura de pastas e da pasta de um disco (compartilhado com o Finder)
+#include "../comum/navegador.h"  // folder reading and a disk's folder (shared with Finder)
 #include <shellapi.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -21,76 +21,76 @@
 
 namespace {
 
-enum ItemKind { I_APP, I_SEP, I_DOWNLOADS, I_TRASH, I_LAUNCHPAD, I_MINWIN, I_GHOST, I_FOLDER };  // I_FOLDER: pasta do usuário (issue #108)
-struct Item { ItemKind kind; int app; float cx = 0, size = 0; HWND win = nullptr; bool leaving = false; int ghost = -1; int folder = -1; };  // ghost: app saindo (índice em View().ghosts)  // win: janela minimizada (I_MINWIN); leaving: saindo do Dock  // folder: índice em g_folders (I_FOLDER)
+enum ItemKind { I_APP, I_SEP, I_DOWNLOADS, I_TRASH, I_LAUNCHPAD, I_MINWIN, I_GHOST, I_FOLDER };  // I_FOLDER: user folder (issue #108)
+struct Item { ItemKind kind; int app; float cx = 0, size = 0; HWND win = nullptr; bool leaving = false; int ghost = -1; int folder = -1; };  // ghost: app leaving (index in View().ghosts)  // win: minimized window (I_MINWIN); leaving: leaving the Dock  // folder: index in g_folders (I_FOLDER)
 
-// Personalização (Ajustes > Mesa e Dock > Personalizar o Dock, pedido de 20/11/2026, "como o MyDockFinder"). Valor
-// negativo = o padrão medido do Mac (as medidas de cada tema logo abaixo continuam valendo).
-float g_espaco = 0;          // dock_espaco: espaço a mais entre os ícones (pt)
-float g_folgaPt = 0;         // dock_folga: espaço entre o Dock e as janelas maximizadas (pt; o Mac não tem)
-float g_margemPt = -1;       // dock_margem: distância do Dock até a borda da tela (pt)
-float g_raioPct = -1;        // dock_raio: arredondamento do fundo, 0 (reto) a 1 (pílula)
-float g_vidroOpac = -1;      // dock_opacidade: tinta do vidro, 0 (só o desfoque) a 1 (sólido)
-int g_vidroCor = 0;          // dock_cor: 0 automática, 1 clara, 2 escura, 3 cor de destaque
-bool g_mostraSep = true;     // dock_separador: a divisória antes de Downloads e da Lixeira
-bool g_separaAbertos = true; // dock_separar_abertos: a divisória entre os fixos e os abertos que não estão no Dock (issue #49)
-bool g_mostraLaunchpad = true;  // dock_launchpad: o Launchpad logo depois do Finder
-// issue #65 (quem usa outro gerenciador de arquivos): dock_finder=0 tira o Finder do Dock; ele só aparece com janela
-// aberta, como um app que não está no Dock. O Launchpad continua no começo.
+// Customization (Settings > Desktop & Dock > Customize the Dock, requested on 20/11/2026, "like MyDockFinder"). A negative
+// value = the measured Mac default (the measurements of each theme just below still apply).
+float g_espaco = 0;          // dock_espaco: extra space between icons (pt)
+float g_folgaPt = 0;         // dock_folga: space between the Dock and maximized windows (pt; the Mac doesn't have it)
+float g_margemPt = -1;       // dock_margem: distance from the Dock to the screen edge (pt)
+float g_raioPct = -1;        // dock_raio: background rounding, 0 (flat) to 1 (pill)
+float g_vidroOpac = -1;      // dock_opacidade: glass tint, 0 (only blur) to 1 (solid)
+int g_vidroCor = 0;          // dock_cor: 0 automatic, 1 light, 2 dark, 3 accent color
+bool g_mostraSep = true;     // dock_separador: the divider before Downloads and the Trash
+bool g_separaAbertos = true; // dock_separar_abertos: the divider between pinned and open apps not in the Dock (issue #49)
+bool g_mostraLaunchpad = true;  // dock_launchpad: the Launchpad right after Finder
+// issue #65 (for those using another file manager): dock_finder=0 removes Finder from the Dock; it only appears with an
+// open window, like an app that is not in the Dock. The Launchpad stays at the beginning.
 bool g_mostraFinder = true;
-int g_indicador = 0;         // dock_indicador: 0 ponto, 1 traço
-bool g_minNoIcone = false;   // dock_minimizar_no_icone (issue #8): minimizada vai para o ícone do app, sem miniatura no Dock
-bool g_rotulos = true;       // dock_rotulos: o nome do app ao passar o ponteiro
-float g_large = 128;        // tamanho máximo na ampliação
+int g_indicador = 0;         // dock_indicador: 0 dot, 1 bar
+bool g_minNoIcone = false;   // dock_minimizar_no_icone (issue #8): a minimized window goes to the app icon, with no thumbnail in the Dock
+bool g_rotulos = true;       // dock_rotulos: the app name on hover
+float g_large = 128;        // maximum magnification size
 bool g_magnify = false;
 bool g_autohide = false;
-bool g_desligado = false;      // ocultar=desligado (issue #179): o Dock nunca aparece e não reserva espaço
-bool g_smart = false;        // ocultação inteligente: só esconde quando uma janela encosta no Dock
-// Proporções medidas no vídeo do Sequoia (ícone de 80 px): os ícones encostam uns nos outros
-// (o espaço é a margem do próprio desenho), o fundo é o ícone + ~9% embaixo (onde fica o ponto),
-// ~4% dos lados e fica a ~10% da borda da tela; o separador ocupa meio ícone.
-// Medidas tiradas de capturas do Dock do Sequoia, em relação ao desenho visível do ícone (A = 0,8 tile):
-// passo 1,345 A; da borda do fundo ao desenho 0,224 A (em cima e dos lados) e 0,35 A embaixo;
-// cantos 0,3 A; a divisória soma 0,5 A ao passo; ponto a 0,075 A da borda de baixo.
-// Vidro: o fundo desfocado continua aparecendo (~70%), com uma tinta cinza por cima.
+bool g_desligado = false;      // hide=off (issue #179): the Dock never appears and reserves no space
+bool g_smart = false;        // smart auto-hide: only hides when a window touches the Dock
+// Proportions measured in the Sequoia video (80 px icon): the icons touch each other
+// (the gap is the margin of the drawing itself), the background is the icon + ~9% at the bottom (where the dot is),
+// ~4% on the sides, and sits at ~10% from the screen edge; the divider takes up half an icon.
+// Measurements taken from Sequoia Dock screenshots, relative to the visible drawing of the icon (A = 0.8 tile):
+// step 1.345 A; from the background edge to the drawing 0.224 A (top and sides) and 0.35 A at the bottom;
+// corners 0.3 A; the divider adds 0.5 A to the step; dot at 0.075 A from the bottom edge.
+// Glass: the blurred background stays visible (~70%), with a gray tint on top.
 const DWORD ACR_DARK = 0x401E1C1C, ACR_LIGHT = 0x40F6F6F6;  // AABBGGRR
-// Tahoe (Tema nos Ajustes), medido no Dock do macOS 26 (2x, ícone visível A = 0,8 tile): margem visível de
-// (vídeo 1080p do macOS 26, A = 67 px) 0,32 A em cima, 0,31 A embaixo e dos lados, passo 1,35 A,
-// canto de 0,5 A; o ponto de app aberto tem 0,07 A e fica com o centro a 0,11 A da borda de baixo
+// Tahoe (Theme in Settings), measured on the macOS 26 Dock (2x, visible icon A = 0.8 tile): visible margin of
+// (1080p video of macOS 26, A = 67 px) 0.32 A at the top, 0.31 A at the bottom and sides, step 1.35 A,
+// corner of 0.5 A; the open-app dot is 0.07 A and is centered 0.11 A from the bottom edge
 #define TAHOE_DOCK (liquid::On())
-// Mac OS X Leopard: a Dock é uma prateleira de vidro em perspectiva encostada no pé da tela; os ícones ficam em pé
-// sobre ela, refletidos no tampo, e o app aberto ganha a luz azul na frente da prateleira (desenho em Paint)
+// Mac OS X Leopard: the Dock is a glass shelf in perspective resting on the bottom of the screen; the icons stand
+// on it, reflected on the surface, and an open app gets a blue light in front of the shelf (artwork drawn in Paint)
 #define LEO_DOCK (liquid::Leopard())
 #define PAD_TOP (View().tile * (TAHOE_DOCK ? 0.156f : LEO_DOCK ? 0.06f : 0.099f))
-#define PAD_BOTTOM (View().tile * (TAHOE_DOCK ? 0.148f : LEO_DOCK ? 0.36f : 0.196f))  // Leopard: a frente ~0,32 ícone abaixo do pé (fotos de referência)
-// Tahoe, guia macOS26-Theme-Reference (seção 36, medido com ícone de 64): cada ícone ocupa 68 × 84 (passo
-// 1,0625), 8 de margem antes do primeiro, separador de 31 (0,484); a altura reservada dá os 90 medidos
+#define PAD_BOTTOM (View().tile * (TAHOE_DOCK ? 0.148f : LEO_DOCK ? 0.36f : 0.196f))  // Leopard: the front ~0.32 icon below the foot (reference photos)
+// Tahoe, macOS26-Theme-Reference guide (section 36, measured with a 64 icon): each icon takes 68 × 84 (step
+// 1.0625), 8 of margin before the first, divider of 31 (0.484); the reserved height gives the measured 90
 #define PAD_X (View().tile * (TAHOE_DOCK ? 0.125f : LEO_DOCK ? 0.55f : 0.041f))
-#define MARGIN (g_margemPt >= 0 ? g_margemPt : View().tile * (LEO_DOCK ? 0.f : 0.10f))  // Leopard: a prateleira encosta no pé da tela
-#define SEP_W (View().tile * (TAHOE_DOCK ? 0.484f : LEO_DOCK ? 0.80f : 0.40f))  // Leopard: o vão largo da faixa zebrada (~0,85 ícone na captura)
-// Leopard (comparado com as fotos de referência): passo de ~1,17 ícone entre os desenhos
-#define SLOT (View().tile * (TAHOE_DOCK ? 1.0625f : LEO_DOCK ? 1.17f : 1.076f) + g_espaco)  // Leopard: passo de ~1,17 ícone (medido nas fotos de referência do usuário)
-#define DOCK_RADIUS (g_raioPct >= 0 ? (View().tile + PAD_TOP + PAD_BOTTOM) * 0.5f * g_raioPct : View().tile * (TAHOE_DOCK ? 0.40f : 0.28f))  // Tahoe: 0,5 A (medido); Sequoia: 0,3 A
-const float ART_PACK_0 = 1.0f;   // PNGs do pacote: já têm a margem do Mac (desenho = 80%)
-const float ART_WIN_0 = 0.80f;   // ícones do Windows (recortados): mesmo corpo visual
-// Leopard: o desenho do ícone ocupa o espaço inteiro (no 10.5 os ícones quase se encostam, sem a margem de hoje)
+#define MARGIN (g_margemPt >= 0 ? g_margemPt : View().tile * (LEO_DOCK ? 0.f : 0.10f))  // Leopard: the shelf rests on the bottom of the screen
+#define SEP_W (View().tile * (TAHOE_DOCK ? 0.484f : LEO_DOCK ? 0.80f : 0.40f))  // Leopard: the wide gap of the zebra stripe (~0.85 icon in the screenshot)
+// Leopard (compared with the reference photos): step of ~1.17 icon between the drawings
+#define SLOT (View().tile * (TAHOE_DOCK ? 1.0625f : LEO_DOCK ? 1.17f : 1.076f) + g_espaco)  // Leopard: step of ~1.17 icon (measured in the user's reference photos)
+#define DOCK_RADIUS (g_raioPct >= 0 ? (View().tile + PAD_TOP + PAD_BOTTOM) * 0.5f * g_raioPct : View().tile * (TAHOE_DOCK ? 0.40f : 0.28f))  // Tahoe: 0.5 A (measured); Sequoia: 0.3 A
+const float ART_PACK_0 = 1.0f;   // bundle PNGs: they already have the Mac margin (drawing = 80%)
+const float ART_WIN_0 = 0.80f;   // Windows icons (cropped): same visual body
+// Leopard: the icon drawing takes up the whole space (in 10.5 the icons almost touch, without today's margin)
 #define ART_PACK (LEO_DOCK ? 1.25f : ART_PACK_0)
 #define ART_WIN (LEO_DOCK ? 1.0f : ART_WIN_0)
 
 HWND g_owner;
-// Janelas minimizadas (como no Mac: miniatura da janela entre Downloads e a Lixeira, com o ícone do app
-// no canto). A miniatura é do DWM (o conteúdo de verdade); fica numa janela própria ENTRE o fundo e a dos
-// ícones, porque a miniatura do DWM é sempre desenhada por cima da janela onde está — assim o seletinho do
-// app (desenhado na janela dos ícones) fica por cima dela.
-// o espaço de uma minimizada abre e fecha aos poucos, como no Mac (antes o Dock pulava de tamanho no fim)
+// Minimized windows (like on the Mac: a thumbnail of the window between Downloads and the Trash, with the app icon
+// in the corner). The thumbnail is from the DWM (the real content); it lives in its own window BETWEEN the background
+// and the icon window, because the DWM thumbnail is always drawn on top of the window it is in — so the app
+// indicator (drawn in the icon window) stays on top of it.
+// the space of a minimized window opens and closes gradually, like on the Mac (before, the Dock jumped in size at the end)
 const double SLOT_MS = 300;
-// Apps entrando e saindo do Dock: o espaço abre/fecha aos poucos e o ícone cresce/encolhe junto (como no
-// Mac; antes os vizinhos pulavam de lugar). O que sai fica como "fantasma" até o espaço fechar.
+// Apps entering and leaving the Dock: the space opens/closes gradually and the icon grows/shrinks along with it (like on
+// the Mac; before, the neighbors jumped around). What leaves stays as a "ghost" until the space closes.
 struct Ghost { std::wstring id; bool mac = false, finder = false; double t0 = 0; int pos = 0; };
-// "puf" do Mac ao tirar um ícone do Dock: nuvenzinha que estoura e some
+// the Mac "poof" when removing an icon from the Dock: a little cloud that bursts and vanishes
 struct Poof { float x = 0, y = 0; double t0 = 0; };
 const double POOF_MS = 420;
-std::map<std::wstring, DWORD> g_nudge;          // id -> pulo único (notificação nova)
+std::map<std::wstring, DWORD> g_nudge;          // id -> single bounce (new notification)
 std::map<std::wstring, int> g_lastBadge;
 struct DockView {
     HWND back{}, icons{};
@@ -178,13 +178,13 @@ float AppFactor(const Item& it) {
 bool SlotSettled(const Item& it) { return !it.leaving && SlotFactor(it) >= 0.999f && !genio::Busy(it.win); }
 const UINT WM_DOCKFRAME = WM_APP + 40;
 const UINT_PTR TIMER_DISPLAYS = 7102;
-const UINT_PTR TIMER_HIDECHECK = 7101;  // ocultação parada: olha o mouse e as janelas sem redesenhar
+const UINT_PTR TIMER_HIDECHECK = 7101;  // idle hide: watches the mouse and windows without redrawing
 IDWriteTextFormat* g_tfLabel;
 bool g_trashFull = false;
 
-// Lixeira cheia ou vazia, numa thread: o SHQueryRecycleBin passa pela lixeira de todos os discos (HD externo
-// dormindo, unidade de rede) e segurou a interface do Shell por 10,2 s a cada BuildItems (pilha de 22/11/2026
-// 19:54, issue #32: "o Shell inteiro congela"). Uma consulta por vez; pedido no meio dela refaz no fim.
+// Trash full or empty, in a thread: SHQueryRecycleBin goes through the Recycle Bin of every disk (external drive
+// asleep, network drive) and held up the Shell UI for 10.2 s on every BuildItems (stack of 22/11/2026
+// 19:54, issue #32: "the whole Shell freezes"). One query at a time; a request in the middle of it reruns at the end.
 std::atomic<bool> g_lixeiraRodando{ false }, g_lixeiraDeNovo{ false };
 void Paint();
 void PedirLixeira() {
@@ -214,19 +214,19 @@ float Sc() {
     if (View().monitor && SUCCEEDED(GetDpiForMonitor(View().monitor, MDT_EFFECTIVE_DPI, &x, &y)) && x) return x / 96.f;
     return ui::Scale(View().icons);
 }
-// Posição na tela (Ajustes > Mesa e Dock > Posição na tela: dock_posicao=baixo|esquerda|direita). Todo o layout é feito
-// "ao longo do Dock": x corre pelos ícones e y vai de dentro da tela (0) até a borda onde o Dock encosta (WinH). Embaixo
-// isso é a própria janela; dos lados, a mesma conta girada (ToWin/ToLocal). Os ícones, os números e as etiquetas são
-// desenhados sempre em pé (Up). O Leopard fica sempre embaixo (a prateleira em perspectiva só existe deitada).
-int g_pos = 0;               // 0 embaixo, 1 esquerda, 2 direita
+// On-screen position (Settings > Desktop & Dock > Screen position: dock_posicao=bottom|left|right). All the layout is done
+// "along the Dock": x runs through the icons and y goes from inside the screen (0) to the edge where the Dock rests (WinH). At the
+// bottom that is the window itself; on the sides, the same computation rotated (ToWin/ToLocal). The icons, the numbers, and the labels
+// are always drawn upright (Up). Leopard is always at the bottom (the perspective shelf only exists lying down).
+int g_pos = 0;               // 0 bottom, 1 left, 2 right
 int Pos() { return LEO_DOCK ? 0 : g_pos; }
 bool Vert() { return Pos() != 0; }
-// espaço para ampliar e para a etiqueta (dos lados a etiqueta fica ao lado do ícone: precisa de mais largura)
+// space for magnification and for the label (on the sides the label is beside the icon: it needs more width)
 float WinH() { return g_large + PAD_TOP + PAD_BOTTOM + MARGIN + (Vert() ? 280 : 52); }
 
-// O monitor do Dock (Ajustes > Mesa e Dock > Monitor do Dock: dock_monitor = nome do monitor, ex. \\.\DISPLAY2;
-// vazio = o principal). Antes era o monitor onde a janela estava, e com dois monitores o Dock passava de um
-// para o outro. Guardado por 2 s: monitor ligado/desligado entra sozinho.
+// The Dock's monitor (Settings > Desktop & Dock > Dock monitor: dock_monitor = monitor name, e.g. \\.\DISPLAY2;
+// empty = the primary one). It used to be the monitor where the window was, and with two monitors the Dock passed from one
+// to the other. Cached for 2 s: monitor on/off is picked up automatically.
 HMONITOR DockMon() {
     if (View().monitor) return View().monitor;
     static std::wstring lastKey;
@@ -256,25 +256,25 @@ RECT Monitor() {
     return mi.rcMonitor;
 }
 
-// A janela dos ícones na tela (px): embaixo, a faixa de baixo do monitor; dos lados, a coluna da borda, da barra de
-// menus para baixo (como no Mac, o Dock lateral fica centralizado no espaço abaixo da barra).
+// The icon window on the screen (px): at the bottom, the bottom strip of the monitor; on the sides, the edge column, from the
+// menu bar down (like on the Mac, the side Dock is centered in the space below the bar).
 RECT Strip() {
     MONITORINFO mi{ sizeof(mi) };
     HMONITOR hm = DockMon();
     GetMonitorInfoW(hm, &mi);
     RECT m = mi.rcMonitor;
     int H = (int)std::lround(WinH() * Sc());
-    int top = m.top + menubar::ReservedOn(hm);  // secundário sem barra de menus: a coluna começa no topo
+    int top = m.top + menubar::ReservedOn(hm);  // secondary without a menu bar: the column starts at the top
     if (Pos() == 1) return { m.left, top, m.left + H, m.bottom };
     if (Pos() == 2) return { m.right - H, top, m.right, m.bottom };
     return { m.left, m.bottom - H, m.right, m.bottom };
 }
-// comprimento disponível ao longo do Dock (pt)
+// available length along the Dock (pt)
 float AxisLen() { RECT s = Strip(); return (Vert() ? s.bottom - s.top : s.right - s.left) / Sc(); }
-// do sistema do Dock (x ao longo, y até a borda) para a janela dos ícones (pt) e de volta
+// from the Dock's system (x along, y to the edge) to the icon window (pt) and back
 D2D1_POINT_2F ToWin(float x, float y) {
-    if (Pos() == 1) return { WinH() - y, x };  // esquerda: a borda (y = WinH) fica em X = 0
-    if (Pos() == 2) return { y, x };           // direita: a borda fica em X = WinH
+    if (Pos() == 1) return { WinH() - y, x };  // left: the edge (y = WinH) is at X = 0
+    if (Pos() == 2) return { y, x };           // right: the edge is at X = WinH
     return { x, y };
 }
 D2D1_POINT_2F ToLocal(float X, float Y) {
@@ -282,7 +282,7 @@ D2D1_POINT_2F ToLocal(float X, float Y) {
     if (Pos() == 2) return { Y, X };
     return { X, Y };
 }
-D2D1_MATRIX_3X2_F DockMatrix() {  // a mesma conta de ToWin, para o Direct2D
+D2D1_MATRIX_3X2_F DockMatrix() {  // the same computation as ToWin, for Direct2D
     if (Pos() == 1) return D2D1::Matrix3x2F(0, 1, -1, 0, WinH(), 0);
     if (Pos() == 2) return D2D1::Matrix3x2F(0, 1, 1, 0, 0, 0);
     return D2D1::Matrix3x2F::Identity();
@@ -291,7 +291,7 @@ D2D1_RECT_F RectToWin(D2D1_RECT_F r) {
     D2D1_POINT_2F a = ToWin(r.left, r.top), b = ToWin(r.right, r.bottom);
     return { std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y) };
 }
-// um quadrado do sistema do Dock em pé na janela: o mesmo tamanho, centrado no mesmo ponto (ícones não giram)
+// a square from the Dock's system upright in the window: the same size, centered on the same point (icons don't rotate)
 D2D1_RECT_F Up(D2D1_RECT_F r) {
     D2D1_POINT_2F c = ToWin((r.left + r.right) / 2, (r.top + r.bottom) / 2);
     float w = (r.right - r.left) / 2, h = (r.bottom - r.top) / 2;
@@ -311,27 +311,27 @@ D2D1_POINT_2F ScreenToLocal(POINT p) {
     RECT s = Strip(); float sc = Sc();
     return ToLocal((p.x - s.left) / sc, (p.y - s.top) / sc);
 }
-// coordenada de tela que cresce para dentro da tela, perpendicular ao Dock (arrastar o separador muda o tamanho)
+// screen coordinate that grows inward on the screen, perpendicular to the Dock (dragging the divider changes the size)
 LONG Inward(POINT c) { return Pos() == 1 ? c.x : Pos() == 2 ? -c.x : -c.y; }
 
-// Muitos apps abertos: o Dock encolhe para caber na tela (como no Mac), em vez de passar da borda (e entrar
-// no outro monitor). g_tileWant é o tamanho escolhido; View().tile, o usado agora.
+// Many apps open: the Dock shrinks to fit the screen (like on the Mac), instead of going past the edge (and entering
+// the other monitor). g_tileWant is the chosen size; View().tile, the one currently used.
 float g_tileWant = 48;
 void FitTile() {
     View().tile = g_tileWant;
     float sc = ui::Scale(View().icons);
     if (sc <= 0) sc = 1;
-    float W = AxisLen() - 16;  // um respiro de cada lado
-    float units = 0;                          // largura em múltiplos de View().tile
+    float W = AxisLen() - 16;  // a breather on each side
+    float units = 0;                          // width in multiples of View().tile
     for (auto& it : View().items) units += it.kind == I_SEP ? SEP_W / View().tile : SLOT / View().tile;
     units += 2 * PAD_X / View().tile;
     if (units > 0 && View().tile * units > W) View().tile = std::max(16.f, W / units);
 }
 
-// ---- pastas do usuário no lado direito do Dock (issue #108): uma por linha em %APPDATA%\Shell\dock-pastas.txt
-// (variáveis de ambiente valem; linhas vazias ou com # no começo são ignoradas, assim como caminhos que não são
-// pasta). Entre o Downloads e as janelas minimizadas, como no Mac. Botão direito > "Remover do Dock" tira a pasta;
-// arrastar arquivos para cima do ícone os move para ela.
+// ---- user folders on the right side of the Dock (issue #108): one per line in %APPDATA%\Shell\dock-pastas.txt
+// (environment variables work; empty lines or lines starting with # are ignored, as are paths that are not
+// folders). Between Downloads and the minimized windows, like on the Mac. Right-click > "Remove from Dock" removes the folder;
+// dragging files onto the icon moves them into it.
 std::vector<std::wstring> g_folders;
 
 std::wstring FoldersFile() {
@@ -371,8 +371,8 @@ std::wstring FolderName(const std::wstring& p) {
     return n.empty() ? p : n;
 }
 
-// o desenho do pacote para a pasta: as conhecidas têm glifo próprio (como no Mac); as demais, a pasta azul comum.
-// A escolha do glifo é do navegador compartilhado (o painel de pastas usa a mesma).
+// the bundle drawing for the folder: the known ones have their own glyph (like on the Mac); the others, the common blue folder.
+// The choice of glyph is up to the shared navigator (the folders panel uses the same one).
 std::wstring FolderIcon(const std::wstring& path) { return nav::IconePasta(path); }
 
 void BuildViewItems() {
@@ -380,11 +380,11 @@ void BuildViewItems() {
     bool sep = false;
     for (int i = 0; i < (int)apps::list.size(); i++) {
         auto& a = apps::list[i];
-        // sem divisória entre fixos e abertos: uma só, antes de Downloads e Lixeira
+        // no divider between pinned and open: just one, before Downloads and Trash
         if (!(a.finder && !g_mostraFinder && a.wins.empty())) View().items.push_back({ I_APP, i });
-        if (a.finder && !LEO_DOCK && g_mostraLaunchpad) View().items.push_back({ I_LAUNCHPAD, -1 });  // como no Mac: Launchpad logo depois do Finder
+        if (a.finder && !LEO_DOCK && g_mostraLaunchpad) View().items.push_back({ I_LAUNCHPAD, -1 });  // like on the Mac: Launchpad right after Finder
     }
-    {   // quem entrou e quem saiu desde a última vez
+    {   // who entered and who left since last time
         double now0 = anim::Now();
         std::vector<std::pair<std::wstring, bool>> cur;
         for (auto& a : apps::list) cur.push_back({ a.id, a.mac });
@@ -403,7 +403,7 @@ void BuildViewItems() {
         View().prevApps = cur;
         for (auto it = View().appIn.begin(); it != View().appIn.end();) it = now0 - it->second > SLOT_MS + 30 ? View().appIn.erase(it) : std::next(it);
         View().ghosts.erase(std::remove_if(View().ghosts.begin(), View().ghosts.end(), [&](const Ghost& gh) { return now0 - gh.t0 > SLOT_MS + 30; }), View().ghosts.end());
-        // fantasmas no lugar onde estavam (entre os apps)
+        // ghosts in the place where they were (among the apps)
         for (int gi = 0; gi < (int)View().ghosts.size(); gi++) {
             int seen = 0; size_t at = View().items.size();
             for (size_t k = 0; k < View().items.size(); k++) {
@@ -415,8 +415,8 @@ void BuildViewItems() {
             View().items.insert(View().items.begin() + at, gitem);
         }
     }
-    // issue #49: os apps abertos que não estão no Dock (e os recentes) ficam depois de uma divisória, como no Mac com
-    // "Mostrar apps sugeridos e recentes": os fixos de um lado, os outros do outro. dock_separar_abertos=0 tira.
+    // issue #49: open apps that are not in the Dock (and the recent ones) go after a divider, like on the Mac with
+    // "Show suggested and recent apps": the pinned ones on one side, the others on the other. dock_separar_abertos=0 removes it.
     if (g_separaAbertos && !LEO_DOCK) {
         bool temFixo = false;
         for (size_t k = 0; k < View().items.size(); k++) {
@@ -428,20 +428,20 @@ void BuildViewItems() {
         }
     }
     if (g_mostraSep || LEO_DOCK) View().items.push_back({ I_SEP, -1 });
-    // Leopard: a pasta Aplicativos (que abre o Launchpad) fica à direita, depois da divisória, junto de Downloads e da
-    // Lixeira, como as Pilhas do 10.5
+    // Leopard: the Applications folder (which opens the Launchpad) is on the right, after the divider, next to Downloads and the
+    // Trash, like the 10.5 Stacks
     if (LEO_DOCK) View().items.push_back({ I_LAUNCHPAD, -1 });
-    // Ajustes > Mesa e Dock > "Mostrar a pasta Downloads no Dock" (dock_downloads=0 tira)
+    // Settings > Desktop & Dock > "Show the Downloads folder in the Dock" (dock_downloads=0 removes it)
     if (shell::Setting(L"dock_downloads", L"1") != L"0") View().items.push_back({ I_DOWNLOADS, -1 });
-    // as pastas do usuário (dock-pastas.txt), entre o Downloads e as minimizadas (issue #108)
+    // the user folders (dock-pastas.txt), between Downloads and the minimized ones (issue #108)
     for (int i = 0; i < (int)g_folders.size(); i++) { Item fi{ I_FOLDER, -1 }; fi.folder = i; View().items.push_back(fi); }
-    // minimizadas: as que continuam minimizadas ficam na ordem; as novas entram no fim
+    // minimized: the ones that stay minimized keep their order; the new ones are added at the end
     std::vector<std::pair<HWND, int>> mins;
     for (int i = 0; i < (int)apps::list.size(); i++)
         for (auto& w : apps::list[i].wins)
-            if (w.minimized && !revelar::Owns(w.hwnd) && genio::Phase(w.hwnd) != 2 && !apps::IsHidden(w.hwnd)) mins.push_back({ w.hwnd, i });  // minimizando: o espaço já abre
+            if (w.minimized && !revelar::Owns(w.hwnd) && genio::Phase(w.hwnd) != 2 && !apps::IsHidden(w.hwnd)) mins.push_back({ w.hwnd, i });  // minimizing: the space opens right away
     double now = anim::Now();
-    for (int i = 0; i < (int)apps::list.size(); i++)  // restaurando pelo Dock: o espaço fecha aos poucos
+    for (int i = 0; i < (int)apps::list.size(); i++)  // restoring via the Dock: the space closes gradually
         for (auto& w : apps::list[i].wins)
             if (genio::Phase(w.hwnd) == 2 && !View().leave.count(w.hwnd)) View().leave[w.hwnd] = { now, i };
     for (auto it = View().leave.begin(); it != View().leave.end();) it = now - it->second.first > SLOT_MS + 30 ? View().leave.erase(it) : std::next(it);
@@ -455,13 +455,13 @@ void BuildViewItems() {
     for (HWND h : View().minOrder) if (inMins(h) >= 0 || View().leave.count(h)) keep.push_back(h);
     for (auto& [mh, ai] : mins) if (std::find(keep.begin(), keep.end(), mh) == keep.end()) keep.push_back(mh);
     View().minOrder = keep;
-    if (g_minNoIcone) View().minOrder.clear();  // no ícone do app: sem miniaturas (as que havia saem e soltam a miniatura do DWM)
+    if (g_minNoIcone) View().minOrder.clear();  // on the app icon: no thumbnails (the ones that existed leave and release the DWM thumbnail)
     for (HWND h : View().minOrder) {
         int ai = inMins(h);
         Item it{ I_MINWIN, ai >= 0 ? ai : View().leave[h].second }; it.win = h; it.leaving = ai < 0;
         if (it.app >= 0 && it.app < (int)apps::list.size()) View().items.push_back(it);
     }
-    for (auto it = View().thumbs.begin(); it != View().thumbs.end();) {  // miniaturas de janelas que voltaram
+    for (auto it = View().thumbs.begin(); it != View().thumbs.end();) {  // thumbnails of windows that came back
         if (std::find(View().minOrder.begin(), View().minOrder.end(), it->first) == View().minOrder.end()) { DwmUnregisterThumbnail(it->second); it = View().thumbs.erase(it); }
         else ++it;
     }
@@ -478,17 +478,17 @@ void BuildItems() {
     });
 }
 
-// Posições e tamanhos (com ampliação), centralizado na tela.
+// Positions and sizes (with magnification), centered on the screen.
 void Layout() {
-    float W = AxisLen();  // ao longo do Dock (dos lados, a altura abaixo da barra de menus)
+    float W = AxisLen();  // along the Dock (on the sides, the height below the menu bar)
     float slot = SLOT;
-    // largura base para achar os centros sem ampliação
+    // base width to find the centers without magnification
     float base = PAD_X;
     std::vector<float> c0;
     for (auto& it : View().items) { float w = it.kind == I_SEP ? SEP_W : slot; c0.push_back(base + w / 2); base += w; }
     base += PAD_X;
     float left0 = (W - base) / 2;
-    // Tahoe (guia, seção 63): curva cos² com alcance de ~3,5 ícones para cada lado (medido 85/82/74/65 com 64 de base)
+    // Tahoe (guide, section 63): cos² curve with a reach of ~3.5 icons to each side (measured 85/82/74/65 with a base of 64)
     float M = g_large / View().tile, R = TAHOE_DOCK ? 3.5f : 2.6f;
     std::vector<float> wv;
     float total = PAD_X * 2;
@@ -499,7 +499,7 @@ void Layout() {
             float d = std::fabs(mx - (left0 + c0[i])) / slot;
             if (d < R) { float k = std::cos(d / R * 3.14159f / 2); s = 1 + (M - 1) * k * k * View().magAmt; }
         }
-        float sepS = 1;  // Tahoe (guia, seção 63): o separador também cresce perto do ponteiro (31 → 40 com 64)
+        float sepS = 1;  // Tahoe (guide, section 63): the divider also grows near the pointer (31 → 40 with 64)
         if (TAHOE_DOCK && g_magnify && mx >= 0 && View().magAmt > 0.001f && View().items[i].kind == I_SEP && !View().dragging) {
             float d = std::fabs(mx - (left0 + c0[i])) / slot;
             if (d < R) { float k = std::cos(d / R * 3.14159f / 2); sepS = 1 + (40.f / 31.f - 1) * k * k * View().magAmt; }
@@ -508,19 +508,19 @@ void Layout() {
         wv.push_back(View().items[i].kind == I_SEP ? SEP_W * sepS : slot * s * (View().items[i].kind == I_MINWIN ? SlotFactor(View().items[i]) : AppFactor(View().items[i])));
         total += wv.back();
     }
-    // Arrastando um app fixo: os outros abrem espaço ao vivo onde ele cairia (como no Mac); arrastado
-    // para fora do Dock, o lugar dele fecha. View().dragTo guarda a posição de destino (índice em apps::list).
+    // Dragging a pinned app: the others open up space live where it would land (like on the Mac); dragged
+    // outside the Dock, its place closes. View().dragTo stores the destination position (index in apps::list).
     std::vector<int> order;
     for (int i = 0; i < (int)View().items.size(); i++) order.push_back(i);
-    // App aberto ou recente (depois da divisória) também: levado para cima dos fixos, abre o espaço e, solto ali, fica
-    // fixo nesse lugar (como no Mac). Longe dos fixos ele fica onde está.
+    // An open or recent app (after the divider) too: carried over the pinned ones, it opens the space and, dropped there, becomes
+    // pinned in that place (like on the Mac). Away from the pinned ones it stays where it is.
     int drag = View().dragging && View().press >= 0 && View().press < (int)View().items.size() && View().items[View().press].kind == I_APP && !apps::list[View().items[View().press].app].finder ? View().press : -1;
     bool dragFixo = drag >= 0 && apps::list[View().items[drag].app].pinned;
     View().dragTo = -1;
     if (drag >= 0) {
         order.erase(std::find(order.begin(), order.end(), drag));
         total -= wv[drag];
-        bool longe = false;  // não fixo e o ponteiro fora da área dos fixos: sem espaço aberto
+        bool longe = false;  // not pinned and the pointer outside the pinned area: no open space
         if (!dragFixo && !View().dragOut) {
             float xx = (W - total - wv[drag]) / 2 + PAD_X, fimFixos = -1;
             for (int k = 0; k < (int)order.size(); k++) {
@@ -534,7 +534,7 @@ void Layout() {
             order.insert(order.begin() + std::min(drag, (int)order.size()), drag);
             total += wv[drag];
         } else if (!View().dragOut) {
-            // centros sem o arrastado; o lugar novo fica entre os fixos, depois do Finder e do Launchpad
+            // centers without the dragged one; the new place is among the pinned ones, after Finder and the Launchpad
             float xx = (W - total - wv[drag]) / 2 + PAD_X;
             int pos = -1, firstPinned = -1, lastPinned = -1;
             for (int k = 0; k < (int)order.size(); k++) {
@@ -559,25 +559,25 @@ void Layout() {
     float x = (W - total) / 2 + PAD_X;
     for (int i : order) {
         float target = x + wv[i] / 2;
-        // desliza até o lugar novo em vez de pular (só durante o arrasto; o relógio de quadros está ligado)
+        // slides to the new place instead of jumping (only during the drag; the frame clock is on)
         View().items[i].cx = View().dragging && View().items[i].cx > 0 ? View().items[i].cx + (target - View().items[i].cx) * 0.35f : target;
         x += wv[i];
     }
     if (drag >= 0 && View().dragOut) View().items[drag].cx = -1000;
     float H = WinH();
-    float hide = (1 - anim::EaseInOut(View().reveal)) * (View().tile + PAD_TOP + PAD_BOTTOM + MARGIN + 2);  // ocultar/mostrar com a curva do Mac
+    float hide = (1 - anim::EaseInOut(View().reveal)) * (View().tile + PAD_TOP + PAD_BOTTOM + MARGIN + 2);  // hide/show with the Mac curve
     float bottom = H - MARGIN + hide;
     View().bg = D2D1::RectF((W - total) / 2, bottom - (View().tile + PAD_TOP + PAD_BOTTOM), (W + total) / 2, bottom);
 }
 
-// Ícone do pacote do Sequoia por nome (Downloads, Lixeira), em cache por render target.
+// Sequoia bundle icon by name (Downloads, Trash), cached per render target.
 ID2D1Bitmap* PackBitmap(ID2D1RenderTarget* rt, const std::wstring& name) {
     if (View().bmpRt != rt) { for (auto& [k, b] : View().bmps) if (b) b->Release(); View().bmps.clear(); View().bmpRt = rt; }
-    // Tahoe: estilo dos ícones na chave — só para apps (o Launchpad/Apps); a pasta Downloads e a Lixeira ficam como são
-    // (como no macOS 26, o estilo Transparente/Tingido não muda as pastas nem a Lixeira do Dock)
+    // Tahoe: icon style in the key — only for apps (the Launchpad/Apps); the Downloads folder and the Trash stay as they are
+    // (as in macOS 26, the Transparent/Tinted style doesn't change the folders or the Dock Trash)
     bool keep = name.rfind(L"folder", 0) == 0 || name.rfind(L"trash", 0) == 0;
-    // ...mas no Transparente escuro a Lixeira e a pasta perdem a cor (print do Dock real do macOS 26, 16/11/2026:
-    // os papéis da Lixeira ficam cinza): só tons de cinza, sem virar peça de vidro
+    // ...but in dark Transparent the Trash and the folder lose their color (screenshot of the real macOS 26 Dock, 16/11/2026:
+    // the Trash papers turn gray): grayscale only, without turning into a glass piece
     bool gray = keep && ui::IconStyle() == L"transparente" && ui::Dark();
     std::wstring st = keep ? L"padrao" : ui::IconStyle(), key = L"pack:" + (keep ? st + (gray ? L"/cinza" : L"") : ui::IconStyleKey()) + L":" + name;
     auto it = View().bmps.find(key);
@@ -587,7 +587,7 @@ ID2D1Bitmap* PackBitmap(ID2D1RenderTarget* rt, const std::wstring& name) {
     bool ok = !path.empty() && ui::LoadPng(path, w, h, px);
     if (ok) ui::StyleIcon(w, h, px, st);
     if (ok && gray)
-        for (size_t i = 0; i + 3 < px.size(); i += 4) {  // pré-multiplicado: a média ponderada vale direto
+        for (size_t i = 0; i + 3 < px.size(); i += 4) {  // premultiplied: the weighted average applies directly
             BYTE l = (BYTE)std::lround(std::min(255.0, (0.2126 * px[i + 2] + 0.7152 * px[i + 1] + 0.0722 * px[i]) * 0.92));
             px[i] = px[i + 1] = px[i + 2] = std::min(l, px[i + 3]);
         }
@@ -596,8 +596,8 @@ ID2D1Bitmap* PackBitmap(ID2D1RenderTarget* rt, const std::wstring& name) {
     return b;
 }
 
-// ---- Downloads "como Pilha" (o padrão do Mac): no Dock, os arquivos mais novos empilhados em vez da pasta.
-// As imagens (miniatura ou ícone do arquivo) são lidas numa thread e chegam por WM_DOCKSTACK.
+// ---- Downloads "as a Stack" (the Mac default): in the Dock, the newest files stacked instead of the folder.
+// The images (thumbnail or file icon) are read in a thread and arrive via WM_DOCKSTACK.
 const UINT WM_DOCKSTACK = WM_APP + 43;
 struct StackImg { std::wstring path; UINT w = 0, h = 0; std::vector<BYTE> px; ID2D1Bitmap* bmp = nullptr; };
 std::vector<StackImg> g_stack, g_stackNew;
@@ -632,10 +632,10 @@ void RefreshStack(int px) {
     }).detach();
 }
 
-// desenha a pilha no lugar do ícone (de trás para a frente: o mais novo por cima, um pouco girado cada um).
-// false = nada para desenhar (pasta vazia ou ainda carregando): fica a pasta
+// draws the stack in place of the icon (back to front: the newest on top, each one slightly rotated).
+// false = nothing to draw (empty folder or still loading): the folder stays
 bool DrawStack(ID2D1DeviceContext* rt, D2D1_RECT_F ir) {
-    static std::wstring stackStyle;  // Tahoe: os arquivos da pilha também seguem o estilo dos ícones (Transparente/Tingido = vidro)
+    static std::wstring stackStyle;  // Tahoe: the stack files also follow the icon style (Transparent/Tinted = glass)
     std::wstring st = ui::IconStyle();
     if (g_stackRt != rt || st != stackStyle) { for (auto& s : g_stack) if (s.bmp) { s.bmp->Release(); s.bmp = nullptr; } g_stackRt = rt; stackStyle = st; }
     {
@@ -647,12 +647,12 @@ bool DrawStack(ID2D1DeviceContext* rt, D2D1_RECT_F ir) {
     }
     if (g_stack.empty()) return false;
     float cx = (ir.left + ir.right) / 2, cy = (ir.top + ir.bottom) / 2, side = (ir.right - ir.left) * 0.86f;
-    static const float rot[3] = { 0.f, -7.f, 6.f };  // o de cima reto, os de baixo tortos (como os papéis do Mac)
+    static const float rot[3] = { 0.f, -7.f, 6.f };  // the top one straight, the ones below crooked (like the Mac papers)
     D2D1_MATRIX_3X2_F old; rt->GetTransform(&old);
     for (int i = (int)g_stack.size() - 1; i >= 0; i--) {
         auto& s = g_stack[i];
-        if (!s.bmp && !s.px.empty()) {  // os pixels originais ficam (o estilo pode mudar e o desenho é refeito)
-            s.bmp = ui::Bitmap(rt, s.w, s.h, s.px);  // os arquivos da pilha não seguem o estilo (são da pasta Downloads)
+        if (!s.bmp && !s.px.empty()) {  // the original pixels stay (the style can change and the drawing is redone)
+            s.bmp = ui::Bitmap(rt, s.w, s.h, s.px);  // the stack files don't follow the style (they're from the Downloads folder)
         }
         if (!s.bmp) continue;
         D2D1_SIZE_F sz = s.bmp->GetSize();
@@ -665,8 +665,8 @@ bool DrawStack(ID2D1DeviceContext* rt, D2D1_RECT_F ir) {
     return true;
 }
 
-// O ícone já é um quadrado arredondado cheio (formato dos ícones do Mac)? Olha a caixa do desenho: quase quadrada e
-// opaca no meio de cada lado e no centro. Logotipos soltos (onda, círculo, letra) não passam.
+// Is the icon already a full rounded square (the shape of Mac icons)? It looks at the drawing's bounding box: nearly square and
+// opaque at the middle of each side and at the center. Loose logos (wave, circle, letter) don't pass.
 bool IsTileShaped(UINT w, UINT h, const std::vector<BYTE>& px) {
     if (!w || !h || px.size() < (size_t)w * h * 4) return true;
     int x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -680,25 +680,25 @@ bool IsTileShaped(UINT w, UINT h, const std::vector<BYTE>& px) {
     return true;
 }
 
-// ícone quadrado cheio de cantos vivos (Buzz, Affinity, capas de jogos): passava como "já no formato" e
-// aparecia como um quadrado reto no meio dos ícones arredondados. Os cantos opacos da caixa do desenho denunciam;
-// aí recorta pelo mesmo quadrado arredondado do Jail (raio 22,5%), com a borda suavizada.
+// a full square icon with sharp corners (Buzz, Affinity, game covers): it passed as "already in shape" and
+// appeared as a straight square among the rounded icons. The opaque corners of the drawing's bounding box give it away;
+// then it crops it by the same rounded square as Jail (radius 22.5%), with a smoothed edge.
 void ArredondaCantos(UINT w, UINT h, std::vector<BYTE>& px) {
     int x0 = w, y0 = h, x1 = -1, y1 = -1;
     for (UINT y = 0; y < h; y++) for (UINT x = 0; x < w; x++) if (px[((size_t)y * w + x) * 4 + 3] > 40) { x0 = std::min<int>(x0, x); x1 = std::max<int>(x1, x); y0 = std::min<int>(y0, y); y1 = std::max<int>(y1, y); }
     if (x1 < 0) return;
     float bw = float(x1 - x0 + 1), bh = float(y1 - y0 + 1), r = std::min(bw, bh) * 0.225f;
     auto A = [&](int x, int y) { return px[((size_t)y * w + x) * 4 + 3]; };
-    int d = std::max(1, (int)(std::min(bw, bh) * 0.02f));  // um pouco para dentro do canto (borda serrilhada do ícone)
+    int d = std::max(1, (int)(std::min(bw, bh) * 0.02f));  // a bit inside the corner (jagged edge of the icon)
     int vivos = (A(x0 + d, y0 + d) > 200) + (A(x1 - d, y0 + d) > 200) + (A(x0 + d, y1 - d) > 200) + (A(x1 - d, y1 - d) > 200);
-    if (vivos < 3) return;  // já arredondado (ou de formato próprio)
+    if (vivos < 3) return;  // already rounded (or of its own shape)
     float cx = x0 + bw / 2, cy = y0 + bh / 2;
     for (UINT y = 0; y < h; y++) for (UINT x = 0; x < w; x++) {
         float qx = std::max(std::fabs(x + 0.5f - cx) - (bw / 2 - r), 0.f), qy = std::max(std::fabs(y + 0.5f - cy) - (bh / 2 - r), 0.f);
         float cov = std::clamp(0.5f - (std::sqrt(qx * qx + qy * qy) - r), 0.f, 1.f);
         if (cov >= 1) continue;
         BYTE* o = &px[((size_t)y * w + x) * 4];
-        for (int c = 0; c < 4; c++) o[c] = (BYTE)std::lround(o[c] * cov);  // pré-multiplicado: tudo junto
+        for (int c = 0; c < 4; c++) o[c] = (BYTE)std::lround(o[c] * cov);  // premultiplied: all together
     }
 }
 
@@ -710,19 +710,19 @@ void dock::Cela(UINT w, UINT h, std::vector<BYTE>& px) {
     px = Jail(w, h, px, ui::IconStyle() == L"escuro");
 }
 namespace {
-// Tahoe: ícone fora do formato vai para dentro de um quadrado arredondado cinza (como o macOS 26 faz com os apps
-// que não foram atualizados). O desenho fica a 70% no meio. Pixels BGRA pré-multiplicados.
+// Tahoe: an out-of-shape icon goes inside a gray rounded square (as macOS 26 does with apps
+// that haven't been updated). The drawing stands at 70% in the middle. Premultiplied BGRA pixels.
 std::vector<BYTE> Jail(UINT w, UINT h, const std::vector<BYTE>& src, bool dark) {
     std::vector<BYTE> out((size_t)w * h * 4, 0);
     float W = (float)w, Hh = (float)h, r = W * 0.225f;
     for (UINT y = 0; y < h; y++) for (UINT x = 0; x < w; x++) {
-        // cobertura do quadrado arredondado (borda suavizada por distância)
+        // coverage of the rounded square (edge smoothed by distance)
         float px = x + 0.5f, py = y + 0.5f;
         float qx = std::max(std::fabs(px - W / 2) - (W / 2 - r), 0.f), qy = std::max(std::fabs(py - Hh / 2) - (Hh / 2 - r), 0.f);
         float d = std::sqrt(qx * qx + qy * qy) - r;
         float cov = std::clamp(0.5f - d, 0.f, 1.f);
         if (cov <= 0) continue;
-        float t = py / Hh;  // degradê de cima para baixo
+        float t = py / Hh;  // top-to-bottom gradient
         float c = dark ? (0.30f - 0.08f * t) : (0.96f - 0.10f * t);
         BYTE v = (BYTE)std::lround(c * 255 * cov), al = (BYTE)std::lround(255 * cov);
         BYTE* o = &out[((size_t)y * w + x) * 4];
@@ -730,7 +730,7 @@ std::vector<BYTE> Jail(UINT w, UINT h, const std::vector<BYTE>& src, bool dark) 
     }
     float s = 0.70f, ox = W * (1 - s) / 2, oy = Hh * (1 - s) / 2;
     for (UINT y = 0; y < h; y++) for (UINT x = 0; x < w; x++) {
-        // amostra bilinear do ícone reduzido
+        // bilinear sample of the shrunken icon
         float sx = (x + 0.5f - ox) / s - 0.5f, sy = (y + 0.5f - oy) / s - 0.5f;
         if (sx < -1 || sy < -1 || sx > W || sy > Hh) continue;
         int ix = (int)std::floor(sx), iy = (int)std::floor(sy);
@@ -750,14 +750,14 @@ std::vector<BYTE> Jail(UINT w, UINT h, const std::vector<BYTE>& src, bool dark) 
     return out;
 }
 
-// Menus abertos ficam por cima do Dock, como no Mac. Dock e menus são "sempre por cima" e vence quem subiu por último:
-// trazer o Dock para cima (Raise, troca de tamanho da faixa) passava por cima de um menu aberto perto dele (o menu
-// da mesa aberto embaixo, com os pontinhos do Dock por cima da borda dele; print do dono, 20/11/2026). Depois de
-// subir o Dock, os menus do Shell que estão na tela sobem de novo, na mesma ordem (submenu por cima do menu).
+// Open menus stay on top of the Dock, like on the Mac. Dock and menus are "always on top" and whoever rose last wins:
+// raising the Dock (Raise, strip resizing) passed over an open menu near it (the desktop menu
+// open at the bottom, with the Dock dots over its edge; owner's screenshot, 20/11/2026). After
+// raising the Dock, the Shell menus that are on screen rise again, in the same order (submenu on top of the menu).
 void MenusPorCima() {
-    std::vector<HWND> menus;  // de cima para baixo
+    std::vector<HWND> menus;  // top to bottom
     for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) {
-        if (!(GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) break;  // acabou a faixa das janelas "sempre por cima"
+        if (!(GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) break;  // the band of "always on top" windows has ended
         DWORD pid = 0; GetWindowThreadProcessId(w, &pid);
         if (pid != GetCurrentProcessId() || !IsWindowVisible(w)) continue;
         wchar_t c[32] = {}; GetClassNameW(w, c, 32);
@@ -795,17 +795,17 @@ void KeepMagnifiedOnTop() {
     }
 }
 
-// Ícone próprio do usuário (Ajustes > Personalizar o Dock > Ícones próprios): um PNG em %APPDATA%\Shell\icones-dock com o
-// nome do .exe (chrome.png, discord.png) ou o nome do app como aparece no Dock (Google Chrome.png). Vale como os do
-// pacote do Mac (o desenho já tem a margem). Vazio = sem ícone próprio.
-// Desde a build-18 também pelo botão direito no app > Opções > Alterar Ícone… (apps.cpp, vale no Launchpad e no Alt+Tab).
+// The user's own icon (Settings > Customize the Dock > Custom icons): a PNG in %APPDATA%\Shell\icones-dock with the
+// name of the .exe (chrome.png, discord.png) or the app name as it appears in the Dock (Google Chrome.png). It works like the Mac
+// bundle ones (the drawing already has the margin). Empty = no custom icon.
+// Since build-18 also via right-click on the app > Options > Change Icon… (apps.cpp, works in the Launchpad and in Alt+Tab).
 std::wstring IconName(const App& a) { return a.finder ? L"Finder" : a.name; }
 std::wstring IconExe(const App& a) { return a.finder ? L"" : a.exe.empty() ? a.id : a.exe; }
 std::wstring CustomIconPath(const App& a) { return apps::CustomIcon(IconName(a), IconExe(a)); }
-std::map<std::wstring, bool> g_customIcon;  // app -> tem ícone próprio (desenhado como os do pacote)
+std::map<std::wstring, bool> g_customIcon;  // app -> has a custom icon (drawn like the bundle ones)
 
-// O ícone próprio do Launchpad no Dock (pedido no Discord, 24/11/2026): Launchpad.png na pasta dos ícones próprios,
-// escolhido pelo botão direito > Alterar Ícone…; nullptr = o do pacote
+// The Launchpad's own icon in the Dock (requested on Discord, 24/11/2026): Launchpad.png in the custom icons folder,
+// chosen via right-click > Change Icon…; nullptr = the bundle one
 ID2D1Bitmap* LaunchpadProprio(ID2D1RenderTarget* rt) {
     if (View().bmpRt != rt) { for (auto& [k, b] : View().bmps) if (b) b->Release(); View().bmps.clear(); View().bmpRt = rt; }
     auto ck = View().bmps.find(L"proprio:launchpad");
@@ -844,12 +844,12 @@ ID2D1Bitmap* IconBitmap(ID2D1RenderTarget* rt, App& a) {
             }
         }
     }
-    // O cache é por id, mas o App pode ser novo (o app fechou e abriu de novo rapidinho: a lista dos abertos recria a
-    // entrada com a.mac = false e sem ícone). Sem reler, o desenho do pacote (que tem margem) saía na medida dos ícones
-    // do Windows (ART_WIN) e o ícone ficava pequeno até o próximo recarregar (issue #8). EnsureIcon antes acerta o a.mac.
-    if (a.icon.empty()) apps::EnsureIcon(a, (int)std::lround(std::min(256.f, g_large * Sc())));  // só a 1ª vez (ícone do Windows pequeno releria a cada quadro)
+    // The cache is by id, but the App can be new (the app closed and reopened very quickly: the list of open ones recreates the
+    // entry with a.mac = false and without an icon). Without re-reading, the bundle drawing (which has a margin) came out at the size of the Windows
+    // icons (ART_WIN) and the icon stayed small until the next reload (issue #8). EnsureIcon sets a.mac correctly beforehand.
+    if (a.icon.empty()) apps::EnsureIcon(a, (int)std::lround(std::min(256.f, g_large * Sc())));  // only the 1st time (a small Windows icon would re-read every frame)
     bool jail = TAHOE_DOCK && !a.mac && !a.finder && shell::Setting(L"dock_icones_cinza", L"1") == L"1";
-    std::wstring st = ui::IconStyle(), key = ui::IconStyleKey() + (jail ? L"|j:" : L":") + a.id;  // Tahoe: estilo dos ícones (Escuro, Transparente, Tingido)
+    std::wstring st = ui::IconStyle(), key = ui::IconStyleKey() + (jail ? L"|j:" : L":") + a.id;  // Tahoe: icon style (Dark, Transparent, Tinted)
     auto it = View().bmps.find(key);
     if (it != View().bmps.end()) return it->second;
     ID2D1Bitmap* b = nullptr;
@@ -861,43 +861,43 @@ ID2D1Bitmap* IconBitmap(ID2D1RenderTarget* rt, App& a) {
     return b;
 }
 
-// pulo do Mac: cada salto é uma parábola (sobe freando e desce acelerando, como a gravidade)
+// the Mac bounce: each hop is a parabola (rises decelerating and falls accelerating, like gravity)
 float BounceOffset(const App& a) {
     double now = anim::Tick();
     auto hop = [](double ms, float period) { float u = (float)std::fmod(ms / period, 1.0); return 4 * u * (1 - u); };
     if (a.launchedAt && now - a.launchedAt < 8000 && shell::Setting(L"animar_abertura", L"1") == L"1")
         return -hop(now - a.launchedAt, 620) * View().tile * 0.5f;
-    if (a.attentionAt && now - a.attentionAt < 1860)  // pedindo atenção: três pulos mais altos
+    if (a.attentionAt && now - a.attentionAt < 1860)  // asking for attention: three higher hops
         return -hop(now - a.attentionAt, 620) * View().tile * 0.65f;
-    auto n = g_nudge.find(a.id);  // notificação nova: um pulo só
+    auto n = g_nudge.find(a.id);  // new notification: just one hop
     if (n != g_nudge.end() && now - n->second < 620) return -hop(now - n->second, 620) * View().tile * 0.45f;
     return 0;
 }
 
-// Ocultação inteligente: a janela em foco (ou um diálogo dela) cobre a área do Dock à mostra?
-// Como a "ocultação inteligente" dos docks do Windows: janela maximizada ou arrastada até embaixo esconde o Dock.
+// Smart auto-hide: does the focused window (or a dialog of it) cover the visible Dock area?
+// Like the "smart auto-hide" of Windows docks: a maximized window or one dragged to the bottom hides the Dock.
 bool WindowOverDock() {
     RECT dk = ToScreenRect({ View().bg.left, WinH() - (View().tile + PAD_TOP + PAD_BOTTOM + MARGIN), View().bg.right, WinH() });
     if (dk.right <= dk.left) return false;
-    // só o app em foco conta (issue #38: "só a que tem o foco"): a janela da frente e as janelas do mesmo dono (os
-    // diálogos dela). Uma janela de trás encostando no Dock não o esconde mais; a mesa ou o WacOS na frente o mostram.
+    // only the focused app counts (issue #38: "only the one that has the focus"): the front window and the windows of the same owner (its
+    // dialogs). A window behind touching the Dock no longer hides it; the desktop or WacOS in front show it.
     HWND fg = GetForegroundWindow();
     HWND fgRoot = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr;
-    // A mesa em foco (clicou na área de trabalho): o Dock aparece, como antes, a não ser que um app acabou de abrir.
+    // The desktop in focus (clicked on the desktop area): the Dock appears, as before, unless an app has just opened.
     bool mesaNaFrente = false;
     if (fgRoot) { wchar_t cls[64] = {}; GetClassNameW(fgRoot, cls, 64); mesaNaFrente = mesa::IsDeskClass(cls); }
-    // issue #64: o Chrome aberto pelo Dock aparecia por cima sem receber o foco (o Windows não deixa um app tirar o foco
-    // de outro, e o foco ficava na mesa ou no app de antes), e o Dock continuava por cima dele até clicar no Chrome. Vale
-    // a janela de app mais à frente na tela, que é a do foco quase sempre; uma de trás continua sem contar (issue #38).
+    // issue #64: Chrome opened from the Dock appeared on top without receiving focus (Windows doesn't let one app take focus
+    // from another, and the focus stayed on the desktop or on the previous app), and the Dock stayed on top of it until you clicked Chrome. The
+    // app window furthest forward on screen counts, which is the focused one almost always; one behind still doesn't count (issue #38).
     {
         HWND top = nullptr;
         for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
             if (!IsWindowVisible(h) || IsIconic(h) || apps::IsShellWindow(h) || shell::Nossa(h) || !apps::IsAppWindow(h)) continue;
             DWORD cl = 0; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof(cl)); if (cl) continue;
-            if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) continue;  // "sempre por cima" (players, utilitários)
+            if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOPMOST) continue;  // "always on top" (players, utilities)
             top = h; break;
         }
-        if (top && mesaNaFrente) {  // na mesa: só um app aberto agora há pouco (o Chrome que acabou de abrir pelo Dock)
+        if (top && mesaNaFrente) {  // on the desktop: only an app opened just now (the Chrome that just opened from the Dock)
             App* a = apps::OfWindow(top);
             if (!a || !a->abertoEm || GetTickCount() - a->abertoEm > 15000) top = nullptr;
         }
@@ -909,10 +909,10 @@ bool WindowOverDock() {
     EnumWindows([](HWND h, LPARAM p) -> BOOL {
         auto* c = (C*)p;
         if (!IsWindowVisible(h) || IsIconic(h) || apps::IsShellWindow(h) || shell::Nossa(h)) return TRUE;
-        if (GetAncestor(h, GA_ROOTOWNER) != c->raiz) return TRUE;  // de outro app (ou de trás)
+        if (GetAncestor(h, GA_ROOTOWNER) != c->raiz) return TRUE;  // of another app (or from behind)
         LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
         bool app = apps::IsAppWindow(h);
-        // diálogo de um app (janela com dona) também conta; menus, dicas e camadas transparentes não
+        // a dialog of an app (a window with an owner) also counts; menus, tips, and transparent layers don't
         if (!app && (!GetWindow(h, GW_OWNER) || (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)))) return TRUE;
         if (!app) { DWORD cl = 0; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof(cl)); if (cl) return TRUE; }
         RECT r; if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(h, &r);
@@ -922,12 +922,12 @@ bool WindowOverDock() {
     return c.hit;
 }
 
-// Esconder agora? Sempre (ocultação comum) ou só com janela por cima (inteligente); o mouse na borda de baixo mostra.
+// Hide now? Always (regular auto-hide) or only with a window on top (smart); the mouse at the bottom edge shows it.
 bool WantHidden() {
     POINT c; GetCursorPos(&c);
     RECT mon = Monitor();
     float sc = Sc();
-    // distância do ponteiro até a borda do Dock (embaixo, a de baixo; dos lados, a esquerda ou a direita)
+    // distance from the pointer to the Dock's edge (at the bottom, the bottom one; on the sides, the left or right one)
     bool along = Vert() ? c.y >= mon.top && c.y < mon.bottom : c.x >= mon.left && c.x < mon.right;
     LONG dist = Pos() == 1 ? c.x - mon.left : Pos() == 2 ? mon.right - 1 - c.x : mon.bottom - 1 - c.y;
     bool nearEdge = along && dist >= 0 && (dist <= 1 || (View().reveal > 0.5f && dist < (LONG)((View().bg.bottom - View().bg.top + 30) * sc)));
@@ -940,7 +940,7 @@ bool Animating() {
     for (auto& [id, t] : g_nudge) if (GetTickCount() - t < 640) return true;
     { double nw = anim::Now(); for (auto& gh : View().ghosts) if (nw - gh.t0 < SLOT_MS + 20) return true; for (auto& [id, t] : View().appIn) if (nw - t < SLOT_MS + 20) return true; }
     if ((View().poof.t0 > 0 && anim::Now() - View().poof.t0 < POOF_MS)) return true;
-    if (g_magnify && ((View().mouseX >= 0 && View().magAmt < 0.999f) || (View().mouseX < 0 && View().magAmt > 0.001f))) return true;  // ampliação entrando/saindo
+    if (g_magnify && ((View().mouseX >= 0 && View().magAmt < 0.999f) || (View().mouseX < 0 && View().magAmt > 0.001f))) return true;  // magnification entering/leaving
     for (auto& it : View().items) if (it.kind == I_MINWIN && (it.leaving || SlotFactor(it) < 0.999f || genio::Busy(it.win))) return true;
     return View().dragging || (g_autohide && ((View().hidden && View().reveal > 0) || (!View().hidden && View().reveal < 1)));
 }
@@ -951,7 +951,7 @@ std::wstring Label(const Item& it) {
     if (it.kind == I_MINWIN) { wchar_t t[200] = {}; GetWindowTextW(it.win, t, 200); return t[0] ? t : apps::NomeVisivel(IconName(apps::list[it.app]), IconExe(apps::list[it.app])); }
     if (it.kind == I_DOWNLOADS) return L"Downloads";
     if (it.kind == I_FOLDER && it.folder >= 0 && it.folder < (int)g_folders.size()) return FolderName(g_folders[it.folder]);
-    if (it.kind == I_LAUNCHPAD) return LEO_DOCK ? Tr(L"Aplicativos") : L"Launchpad";  // Leopard: a pasta Aplicativos
+    if (it.kind == I_LAUNCHPAD) return LEO_DOCK ? Tr(L"Aplicativos") : L"Launchpad";  // Leopard: the Applications folder
     if (it.kind == I_TRASH) return Tr(L"Lixeira");
     return L"";
 }
@@ -959,21 +959,21 @@ std::wstring Label(const Item& it) {
 
 void PaintBack() {
     float sc = Sc();
-    RECT bgs = ToScreenRect(View().bg);  // dos lados o fundo fica em pé (mais alto que largo)
+    RECT bgs = ToScreenRect(View().bg);  // on the sides the background is upright (taller than wide)
     int x = bgs.left, y = bgs.top, w = bgs.right - bgs.left, h = bgs.bottom - bgs.top;
-    if (View().reveal <= 0.01f || LEO_DOCK) { ShowWindow(View().back, SW_HIDE); View().lastBg = {}; return; }  // Leopard: sem vidro atrás (a prateleira é desenhada com os ícones)
-    if (!memcmp(&View().bg, &View().lastBg, sizeof(View().bg)) && IsWindowVisible(View().back)) return;  // nada mudou
+    if (View().reveal <= 0.01f || LEO_DOCK) { ShowWindow(View().back, SW_HIDE); View().lastBg = {}; return; }  // Leopard: no glass behind (the shelf is drawn with the icons)
+    if (!memcmp(&View().bg, &View().lastBg, sizeof(View().bg)) && IsWindowVisible(View().back)) return;  // nothing changed
     View().lastBg = View().bg;
     float rad = DOCK_RADIUS;
     bool dark = ui::Dark();
-    if (View().glass) {  // vidro da Composição: recorte com a mesma curva do Dock
+    if (View().glass) {  // Composition glass: clipping with the same curve as the Dock
         SetWindowPos(View().back, View().thumbWnd ? View().thumbWnd : View().icons, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         D2D1_COLOR_F tint = dark ? D2D1::ColorF(0.13f, 0.14f, 0.15f, 0.50f) : D2D1::ColorF(0.98f, 0.98f, 0.99f, 0.38f);
-        // Tahoe: cor do vidro medida na tela (guia macOS26-Theme-Reference, seções 52 e 60): saída ≈ 0,61 × fundo + 0,11
-        // no escuro (39 % de um cinza 0,28 por cima do fundo desfocado); no claro a média sobe ~0,11 (cinza 0,56)
+        // Tahoe: glass color measured on screen (macOS26-Theme-Reference guide, sections 52 and 60): output ≈ 0.61 × background + 0.11
+        // in the dark (39 % of a gray 0.28 over the blurred background); in the light the average rises ~0.11 (gray 0.56)
         if (TAHOE_DOCK) tint = dark ? D2D1::ColorF(0.28f, 0.28f, 0.29f, 0.39f) : D2D1::ColorF(0.56f, 0.56f, 0.57f, 0.39f);
-        // (16-17/11/2026: a tinta preta do Dock foi desfeita a pedido; o filtro do Transparente é só nos ícones)
-        // Personalizar o Dock: cor (clara, escura ou a de destaque) e quanto a tinta cobre o desfoque
+        // (16-17/11/2026: the Dock's black tint was reverted by request; the Transparent filter is only on the icons)
+        // Customize the Dock: color (light, dark, or the accent one) and how much the tint covers the blur
         if (g_vidroCor == 1) tint = D2D1::ColorF(0.97f, 0.97f, 0.98f, tint.a);
         else if (g_vidroCor == 2) tint = D2D1::ColorF(0.10f, 0.10f, 0.11f, tint.a);
         else if (g_vidroCor == 3) { D2D1_COLOR_F ac = ui::Accent(); tint = D2D1::ColorF(ac.r, ac.g, ac.b, tint.a); }
@@ -981,7 +981,7 @@ void PaintBack() {
         backdrop::Set(View().back, (float)w, (float)h, rad * sc, tint);
         return;
     }
-    // Sem a Composição: acrílico com o canto de 8 do DWM, encolhido para caber dentro da curva.
+    // Without Composition: acrylic with the DWM's 8 corner, shrunk to fit inside the curve.
     int in = rad > 8 ? (int)std::ceil((rad - 8) * sc * 0.293f) + 1 : 0;
     x += in; y += in; w -= 2 * in; h -= 2 * in;
     SetWindowPos(View().back, View().thumbWnd ? View().thumbWnd : View().icons, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -999,8 +999,8 @@ void PaintBack() {
     ui::End(View().sb, false);
 }
 
-// onde fica a miniatura de uma janela minimizada (pt, na janela dos ícones, já em pé): cabe num
-// quadrado de 92% do ícone, com a proporção da janela, assentada no pé dos ícones
+// where a minimized window's thumbnail goes (pt, in the icon window, already upright): it fits in a
+// square of 92% of the icon, with the window's aspect ratio, resting on the foot of the icons
 D2D1_RECT_F MinThumbRect(const Item& it, float baseline) {
     float box = it.size * 0.92f;
     float ww = 16, wh = 10;
@@ -1014,7 +1014,7 @@ D2D1_RECT_F MinThumbRect(const Item& it, float baseline) {
     return { c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2 };
 }
 
-// miniaturas do DWM das minimizadas, na janela própria entre o fundo e a dos ícones
+// DWM thumbnails of the minimized windows, in the own window between the background and the icon one
 void UpdateThumbs(float baseline) {
     if (!View().thumbWnd) return;
     float sc = Sc();
@@ -1023,7 +1023,7 @@ void UpdateThumbs(float baseline) {
     bool show = !View().fullscreen && View().reveal > 0.5f;
     for (auto& it : View().items) {
         if (it.kind != I_MINWIN) continue;
-        if (!SlotSettled(it)) {  // chegando ou saindo: sem miniatura aqui
+        if (!SlotSettled(it)) {  // arriving or leaving: no thumbnail here
             auto f = View().thumbs.find(it.win);
             if (f != View().thumbs.end()) { DWM_THUMBNAIL_PROPERTIES tp{}; tp.dwFlags = DWM_TNP_VISIBLE; tp.fVisible = FALSE; DwmUpdateThumbnailProperties(f->second, &tp); }
             continue;
@@ -1034,8 +1034,8 @@ void UpdateThumbs(float baseline) {
         rects.push_back({ &it, px });
     }
     if (rects.empty() || !show) { ShowWindow(View().thumbWnd, SW_HIDE); return; }
-    // Mantém a faixa estável para o DWM e recorta somente a região das miniaturas.
-    // HTTRANSPARENT sozinho não passa cliques a processos atrás do Dock.
+    // Keeps the strip stable for the DWM and clips only the thumbnail region.
+    // HTTRANSPARENT alone doesn't pass clicks to processes behind the Dock.
     RECT current{};
     GetWindowRect(View().thumbWnd, &current);
     if (!IsWindowVisible(View().thumbWnd) || !EqualRect(&current, &strip)) {
@@ -1078,13 +1078,13 @@ void UpdateThumbs(float baseline) {
     }
 }
 
-// ---- Badge vermelho (número de avisos), como no Mac
-// O Windows não deixa ler o número que os apps põem na barra de tarefas (o ícone extra do Discord). Vem de:
-//  - notificações do Windows do app (Central de Notificações) que chegaram depois da última vez que ele
-//    esteve na frente: abriu o app, o número some;
-//  - "(3)" no começo do título da janela (WhatsApp Web, Gmail e afins).
-std::map<std::wstring, long long> g_seen;  // id do app -> quando esteve na frente pela última vez (FILETIME)
-long long g_shellStart;                    // avisos de antes de o Shell abrir não contam
+// ---- Red badge (number of alerts), like on the Mac
+// Windows doesn't let you read the number that apps put in the taskbar (Discord's extra icon). It comes from:
+//  - the app's Windows notifications (Notification Center) that arrived after the last time it
+//    was in front: opened the app, the number goes away;
+//  - "(3)" at the start of the window title (WhatsApp Web, Gmail and the like).
+std::map<std::wstring, long long> g_seen;  // app id -> when it was last in front (FILETIME)
+long long g_shellStart;                    // alerts from before the Shell opened don't count
 HWINEVENTHOOK g_fgHook;
 
 long long NowFt() { FILETIME f; GetSystemTimeAsFileTime(&f); return ((long long)f.dwHighDateTime << 32) | f.dwLowDateTime; }
@@ -1124,22 +1124,22 @@ int BadgeCount(const App& a) {
     return std::max(title, toasts);
 }
 
-// ib: o corpo visível do ícone (sem a margem dos PNGs do pacote)
+// ib: the visible body of the icon (without the margin of the bundle PNGs)
 void DrawBadge(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, D2D1_RECT_F ib, int n) {
     float body = ib.right - ib.left;
     float cx = (ib.left + ib.right) / 2, cy = (ib.top + ib.bottom) / 2;
-    // medidas da referência do Mac (ícone do Mensagens): círculo de ~44% do ícone, passando ~13% da borda
-    // para a direita e ~10% para cima; número fino, ~55% do círculo
+    // measurements from the Mac reference (Messages icon): circle of ~44% of the icon, passing ~13% of the edge
+    // to the right and ~10% up; thin number, ~55% of the circle
     float d = body * 0.44f;
     std::wstring t = n > 99 ? L"99+" : std::to_wstring(n);
     IDWriteTextFormat* tf = ui::Format(d * 0.60f, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_CENTER);
     float tw = tf ? ui::TextWidth(tf, t) : d * 0.5f;
     float w = std::max(d, tw + d * 0.55f);
-    float bx = cx + body / 2 + body * 0.13f - w / 2, by = cy - body / 2 - body * 0.10f + d / 2;  // borda direita e topo passando do ícone
+    float bx = cx + body / 2 + body * 0.13f - w / 2, by = cy - body / 2 - body * 0.10f + d / 2;  // right edge and top going past the icon
     D2D1_RECT_F r{ bx - w / 2, by - d / 2, bx + w / 2, by + d / 2 };
-    br->SetColor(D2D1::ColorF(0, 0, 0, 0.18f));  // sombrinha
+    br->SetColor(D2D1::ColorF(0, 0, 0, 0.18f));  // little shadow
     rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top + d * 0.04f, r.right, r.bottom + d * 0.06f), d / 2, d / 2), br);
-    br->SetColor(D2D1::ColorF(1.0f, 0.231f, 0.188f));  // vermelho do sistema (#FF3B30)
+    br->SetColor(D2D1::ColorF(1.0f, 0.231f, 0.188f));  // system red (#FF3B30)
     rt->FillRoundedRectangle(D2D1::RoundedRect(r, d / 2, d / 2), br);
     if (tf) {
         tf->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -1160,10 +1160,10 @@ void CALLBACK FgEvent(HWINEVENTHOOK, DWORD, HWND h, LONG obj, LONG, DWORD, DWORD
     }
 }
 
-// Issue #357: o ícone do Calendário mostra o dia de hoje, como no Mac (o PNG do pacote traz uma data fixa). Por cima
-// do corpo do ícone (80% do desenho do pacote): o fundo branco, o dia da semana em vermelho e o número grande.
+// Issue #357: the Calendar icon shows today's date, like on the Mac (the bundle PNG has a fixed date). On top of
+// the icon body (80% of the bundle drawing): the white background, the weekday in red, and the big number.
 bool IsCalendarApp(const App& a) {
-    if (g_customIcon[a.id]) return false;  // ícone escolhido pela pessoa fica como está
+    if (g_customIcon[a.id]) return false;  // an icon chosen by the person stays as it is
     const std::wstring& e = a.exe;
     static const std::wstring nome = [] { std::wstring n = EXE_CALENDAR; for (auto& c : n) c = towlower(c); return n; }();
     return e.size() >= nome.size() && e.compare(e.size() - nome.size(), nome.size(), nome) == 0;
@@ -1191,8 +1191,8 @@ void DrawCalendarDate(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, D2D1_RECT
     rt->SetTransform(antes);
 }
 
-// A etiqueta com o nome (pt, na janela dos ícones, sempre em pé): embaixo, acima do ícone com a setinha para baixo;
-// dos lados, ao lado do ícone com a setinha apontando para ele (como no Mac com o Dock à esquerda ou à direita).
+// The name label (pt, in the icon window, always upright): at the bottom, above the icon with the little arrow pointing down;
+// on the sides, beside the icon with the little arrow pointing at it (like on the Mac with the Dock on the left or right).
 struct LabelBox { D2D1_RECT_F r{}; D2D1_POINT_2F tri[3]{}; std::wstring t; };
 bool LabelGeom(int lab, LabelBox& L) {
     if (!g_rotulos || lab < 0 || lab >= (int)View().items.size() || View().items[lab].kind == I_SEP || View().reveal <= 0.9f) return false;
@@ -1207,14 +1207,14 @@ bool LabelGeom(int lab, LabelBox& L) {
         L.tri[0] = { cx - 7, ab }; L.tri[1] = { cx, ab + 7 }; L.tri[2] = { cx + 7, ab };
         return true;
     }
-    const float MAXW = 250;  // a janela lateral tem ~280 pt para a etiqueta: título comprido ganha "…"
+    const float MAXW = 250;  // the side window has ~280 pt for the label: a long title gets "…"
     if (tw > MAXW) {
         while (L.t.size() > 1 && ui::TextWidth(g_tfLabel, L.t + L"…") + 22 > MAXW) L.t.pop_back();
         L.t += L"…";
         tw = ui::TextWidth(g_tfLabel, L.t) + 22;
     }
     D2D1_POINT_2F tip = ToWin(it.cx, baseline - it.size - 7.5f);
-    float s = Pos() == 1 ? 1.f : -1.f;  // para dentro da tela
+    float s = Pos() == 1 ? 1.f : -1.f;  // toward the inside of the screen
     float ab = tip.x + s * 7;
     L.r = s > 0 ? D2D1::RectF(ab - 0.5f, tip.y - th / 2, ab - 0.5f + tw, tip.y + th / 2) : D2D1::RectF(ab + 0.5f - tw, tip.y - th / 2, ab + 0.5f, tip.y + th / 2);
     L.tri[0] = { ab, tip.y - 7 }; L.tri[1] = tip; L.tri[2] = { ab, tip.y + 7 };
@@ -1238,15 +1238,15 @@ void Paint() {
     RECT strip = Strip();
     int W = strip.right - strip.left, H = strip.bottom - strip.top;
     if (W <= 0 || H <= 0) return;
-    // Janela justa no Dock; inteira (espaço para a etiqueta e a ampliação) só com o mouse em cima ou
-    // animando, assim o resto da faixa de baixo da tela continua clicável.
+    // Tight window on the Dock; full (space for the label and magnification) only with the mouse over it or
+    // animating, so the rest of the bottom strip of the screen stays clickable.
     bool active = View().mouseX >= 0 || View().dragging || View().resizing || View().press >= 0 || View().dropHit >= 0 || Animating();
     LabelBox lbox;
     bool hasLabel = LabelGeom(View().dragging ? -1 : View().hover, lbox);
     D2D1_RECT_F bgw = RectToWin(View().bg);
     RECT want{ (LONG)std::floor(bgw.left * sc) - 2, (LONG)std::floor(bgw.top * sc) - 2, (LONG)std::ceil(bgw.right * sc) + 2, (LONG)std::ceil(bgw.bottom * sc) + 2 };
-    {   // o vidro do Dock (px da janela, 16 bits cada: esquerda, topo, direita, baixo) para os menus não passarem por
-        // cima dele (src\menu\context_menu.cpp OpenLevel)
+    {   // the Dock glass (window px, 16 bits each: left, top, right, bottom) so the menus don't pass over
+        // it (src\menu\context_menu.cpp OpenLevel)
         auto u16 = [](LONG v) { return (ULONG_PTR)(std::clamp<LONG>(v, 0, 0xFFFF)); };
         ULONG_PTR pk = u16(want.left) | (u16(want.top) << 16);
         if (sizeof(ULONG_PTR) >= 8) pk |= ((ULONG_PTR)u16(want.right) << 16 << 16) | ((ULONG_PTR)u16(want.bottom) << 16 << 16 << 16);
@@ -1255,8 +1255,8 @@ void Paint() {
     bool poofing = View().poof.t0 > 0 && anim::Now() - View().poof.t0 < POOF_MS;
     if (active && (!Vert() || View().dragging || View().resizing || poofing)) want = RECT{ 0, 0, W, H };
     else if (active) {
-        // dos lados a janela é larga (cabe a etiqueta): só a coluna dos ícones (com a ampliação e o pulo) e a
-        // etiqueta recebem o mouse; o resto continua clicável para as janelas atrás
+        // on the sides the window is wide (the label fits): only the icon column (with magnification and the bounce) and the
+        // label receive the mouse; the rest stays clickable for the windows behind
         float head = std::max(g_magnify ? g_large - View().tile : 0.f, View().tile * 0.7f) + 8;
         D2D1_RECT_F a = RectToWin({ 0, View().bg.top - head, AxisLen(), WinH() });
         if (hasLabel) { a.left = std::min(a.left, lbox.r.left - 2); a.right = std::max(a.right, lbox.r.right + 2); }
@@ -1266,11 +1266,11 @@ void Paint() {
     want.top = std::max<LONG>(want.top, 0); want.bottom = std::min<LONG>(want.bottom, H);
     if (want.bottom <= want.top) want.bottom = want.top + 1;
     if (want.right <= want.left) want.right = want.left + 1;
-    // A imagem tem sempre o tamanho da faixa inteira (nunca é recriada, então nada pisca); só a
-    // janela muda de tamanho e o conteúdo é deslocado para casar.
+    // The image always has the size of the whole strip (it is never recreated, so nothing flickers); only the
+    // window changes size and the content is offset to match.
     auto* rt = ui::GpuBegin(View().gi, W, H, sc);
     if (!rt) return;
-    // desenho do Dock no sistema dele (dockT: dos lados, girado); ícones, números e etiquetas em pé (base)
+    // Dock drawing in its own system (dockT: on the sides, rotated); icons, numbers, and labels upright (base)
     D2D1_MATRIX_3X2_F base; rt->GetTransform(&base);
     D2D1_MATRIX_3X2_F dockT = DockMatrix() * base;
     rt->SetTransform(dockT);
@@ -1279,14 +1279,14 @@ void Paint() {
     ID2D1SolidColorBrush* br = nullptr;
     rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.004f), &br);
     float rad = DOCK_RADIUS;
-    // quase transparente: só para o fundo do Dock receber o clique
+    // almost transparent: only so the Dock background receives the click
     rt->FillRoundedRectangle(D2D1::RoundedRect(View().bg, rad, rad), br);
     float px = 1 / sc;
-    // bordas do vidro (como no Sequoia): 1 px escuro por fora, 1 px claro logo por dentro
-    // (com o Liquid Glass quem desenha o contorno especular é o próprio vidro, em backdrop.cpp)
-    // Leopard: a prateleira de vidro em perspectiva. O tampo vai do fundo (mais estreito, acima do pé dos ícones) até a
-    // borda da frente; a frente é uma faixa mais escura. Medidas tiradas das capturas do 10.5 (ícone de 48): tampo de
-    // ~0,43 ícone de fundo, frente de ~0,07, os lados recolhem ~0,9 da profundidade.
+    // glass edges (like in Sequoia): 1 dark px outside, 1 light px just inside
+    // (with Liquid Glass, the specular outline is drawn by the glass itself, in backdrop.cpp)
+    // Leopard: the glass shelf in perspective. The top goes from the back (narrower, above the foot of the icons) to the
+    // front edge; the front is a darker strip. Measurements taken from the 10.5 screenshots (48 icon): back depth of
+    // ~0.43 icon, front of ~0.07, the sides recede ~0.9 of the depth.
     const bool leo = LEO_DOCK;
     float leoBack = 0, leoFront = 0, leoIn = 0;
     ID2D1PathGeometry* shelf = nullptr;
@@ -1311,27 +1311,27 @@ void Paint() {
             }
         }
         if (fac) fac->Release();
-        // tampo (captura do 10.5 sobre o fundo cinza: ~80 vira ~125 atrás e ~150 na frente): vidro TRANSLÚCIDO — o
-        // papel de parede aparece através dele —, um véu branco fraco, um pouco mais forte junto da borda de trás
+        // top (10.5 screenshot over the gray background: ~80 becomes ~125 at the back and ~150 at the front): TRANSLUCENT glass — the
+        // wallpaper shows through it —, a faint white veil, a bit stronger near the back edge
         if (shelf) lin({ 0, leoBack }, { 0, leoFront }, { { 0, D2D1::ColorF(1, 1, 1, 0.36f) }, { 0.08f, D2D1::ColorF(0.96f, 0.96f, 0.98f, 0.24f) }, { 0.45f, D2D1::ColorF(0.92f, 0.92f, 0.95f, 0.20f) }, { 1, D2D1::ColorF(0.95f, 0.95f, 0.97f, 0.30f) } },
                        [&](ID2D1Brush* b) { rt->FillGeometry(shelf, b); });
-        // frente: a borda fina do vidro — um fio escuro e, embaixo, o fio claro
-        // a borda da frente do vidro: a quina clara e brilhante (o fio branco forte) e a face fina embaixo, mais clara que o tampo
+        // front: the thin edge of the glass — a dark line and, below, the light line
+        // the front edge of the glass: the bright, light corner (the strong white line) and the thin face below, lighter than the top
         br->SetColor(D2D1::ColorF(1, 1, 1, 0.92f));
         rt->FillRectangle(D2D1::RectF(View().bg.left, leoFront, View().bg.right, leoFront + px), br);
         lin({ 0, leoFront + px }, { 0, View().bg.bottom }, { { 0, D2D1::ColorF(0.86f, 0.86f, 0.88f, 0.80f) }, { 1, D2D1::ColorF(0.62f, 0.62f, 0.65f, 0.80f) } },
             [&](ID2D1Brush* b) { rt->FillRectangle(D2D1::RectF(View().bg.left, leoFront + px, View().bg.right, View().bg.bottom), b); });
-        br->SetColor(D2D1::ColorF(1, 1, 1, 0.70f));  // a borda do fundo (o fio de luz atrás dos ícones) e os lados
+        br->SetColor(D2D1::ColorF(1, 1, 1, 0.70f));  // the back edge (the light line behind the icons) and the sides
         rt->DrawLine({ View().bg.left + leoIn, leoBack }, { View().bg.right - leoIn, leoBack }, br, px);
         br->SetColor(D2D1::ColorF(1, 1, 1, 0.35f));
         rt->DrawLine({ View().bg.left + leoIn, leoBack }, { View().bg.left, leoFront }, br, px);
         rt->DrawLine({ View().bg.right - leoIn, leoBack }, { View().bg.right, leoFront }, br, px);
     }
-    // reflexo no tampo da prateleira (Leopard): o desenho do ícone espelhado no pé dele, recortado pelo tampo e sumindo
-    // para a frente
+    // reflection on the shelf top (Leopard): the icon drawing mirrored at its foot, clipped by the top and fading
+    // toward the front
     auto reflect = [&](float baseY, auto draw) {
         if (!leo || !shelf) return;
-        D2D1_GRADIENT_STOP st[2] = { { 0, D2D1::ColorF(1, 1, 1, 0.30f) }, { 1, D2D1::ColorF(1, 1, 1, 0) } };  // reflexo sutil e curto (captura do 10.5)
+        D2D1_GRADIENT_STOP st[2] = { { 0, D2D1::ColorF(1, 1, 1, 0.30f) }, { 1, D2D1::ColorF(1, 1, 1, 0) } };  // subtle, short reflection (10.5 screenshot)
         ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
         if (SUCCEEDED(rt->CreateGradientStopCollection(st, 2, &gs)) &&
             SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ 0, baseY }, { 0, baseY + View().tile * 0.42f }), gs, &lb))) {
@@ -1352,14 +1352,14 @@ void Paint() {
     rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(View().bg.left + px * 1.5f, View().bg.top + px * 1.5f, View().bg.right - px * 1.5f, View().bg.bottom - px * 1.5f), rad - px * 1.5f, rad - px * 1.5f), br, px);
     }
 
-    float baseline = View().bg.top + PAD_TOP + View().tile;  // pé dos ícones
+    float baseline = View().bg.top + PAD_TOP + View().tile;  // foot of the icons
     for (int i = 0; i < (int)View().items.size(); i++) {
         auto& it = View().items[i];
         if (it.kind == I_SEP && leo) {
-            // Leopard: a "faixa de pedestres" do 10.5 — barrinhas brancas horizontais empilhadas do fundo até a frente,
-            // em perspectiva (mais largas e mais altas na frente), seguindo a fuga do tampo
+            // Leopard: the 10.5 "crosswalk" — short white horizontal bars stacked from the back to the front,
+            // in perspective (wider and taller at the front), following the vanishing point of the top
             float w = View().bg.right - View().bg.left, t = w > 0 ? (it.cx - View().bg.left) / w : 0.5f;
-            float bx = it.cx + (View().bg.left + leoIn + t * (w - 2 * leoIn) - it.cx) * 0.35f;  // a captura mostra a coluna quase em pé (só um pouco de fuga)
+            float bx = it.cx + (View().bg.left + leoIn + t * (w - 2 * leoIn) - it.cx) * 0.35f;  // the screenshot shows the column almost upright (just a little vanishing)
             const int N = 7;
             for (int d = 0; d < N; d++) {
                 float a = (d + 0.15f) / N, b2 = (d + 0.62f) / N;
@@ -1374,7 +1374,7 @@ void Paint() {
                         s2->BeginFigure({ xa - ha, ya }, D2D1_FIGURE_BEGIN_FILLED);
                         s2->AddLine({ xa + ha, ya }); s2->AddLine({ xb + hb, yb }); s2->AddLine({ xb - hb, yb });
                         s2->EndFigure(D2D1_FIGURE_END_CLOSED); s2->Close(); s2->Release();
-                        br->SetColor(D2D1::ColorF(0.86f, 0.86f, 0.88f, 0.28f + 0.22f * a));  // cinza discreto (fotos de referência do usuário)
+                        br->SetColor(D2D1::ColorF(0.86f, 0.86f, 0.88f, 0.28f + 0.22f * a));  // discreet gray (user's reference photos)
                         rt->FillGeometry(g2, br);
                     }
                     g2->Release();
@@ -1389,16 +1389,16 @@ void Paint() {
             rt->DrawLine({ it.cx, cy - h / 2 }, { it.cx, cy + h / 2 }, br, 1);
             continue;
         }
-        if (View().dragging && i == View().press && it.kind == I_APP) continue;  // está na mão do usuário
+        if (View().dragging && i == View().press && it.kind == I_APP) continue;  // it's in the user's hand
         if (it.kind == I_MINWIN) {
-            if (!SlotSettled(it)) continue;  // chegando ou saindo: o gênio está desenhando a janela
+            if (!SlotSettled(it)) continue;  // arriving or leaving: the genie is drawing the window
             float s2 = it.size, box = s2 * 0.92f;
             D2D1_RECT_F tr = MinThumbRect(it, baseline);
             (void)box;
             App& a = apps::list[it.app];
-            float bs = s2 * 0.40f;  // ícone do app, no canto de baixo à direita
+            float bs = s2 * 0.40f;  // app icon, in the bottom-right corner
             D2D1_RECT_F br2{ tr.right - bs * 0.78f, tr.bottom - bs * 0.78f, tr.right + bs * 0.22f, tr.bottom + bs * 0.22f };
-            rt->SetTransform(base);  // a miniatura e o ícone do app ficam em pé
+            rt->SetTransform(base);  // the thumbnail and the app icon are upright
             if (a.finder) ui::DrawFolder(rt, br2, 0xE8B7);
             else if (ID2D1Bitmap* b = IconBitmap(rt, a)) {
                 float art2 = (br2.right - br2.left) * (a.mac ? ART_PACK : ART_WIN);
@@ -1409,7 +1409,7 @@ void Paint() {
             continue;
         }
         float s = it.size * AppFactor(it);
-        if (it.kind == I_GHOST) {  // saindo: encolhe junto com o espaço
+        if (it.kind == I_GHOST) {  // leaving: shrinks along with the space
             if (it.ghost < 0 || it.ghost >= (int)View().ghosts.size() || s < 1) continue;
             auto& gh = View().ghosts[it.ghost];
             auto f = View().bmps.find(gh.id);
@@ -1424,11 +1424,11 @@ void Paint() {
         ID2D1Bitmap* b = nullptr;
         bool mac = false;
         if (it.kind == I_APP) { b = IconBitmap(rt, apps::list[it.app]); mac = apps::list[it.app].mac || g_customIcon[apps::list[it.app].id]; }
-        else if (it.kind == I_DOWNLOADS && StackMode()) {  // Downloads como Pilha: os arquivos mais novos empilhados
+        else if (it.kind == I_DOWNLOADS && StackMode()) {  // Downloads as a Stack: the newest files stacked
             RefreshStack((int)std::lround(std::min(256.f, g_large * Sc())));
             float art = s * ART_WIN;
             D2D1_RECT_F sr{ it.cx - art / 2, baseline - (s + art) / 2, it.cx + art / 2, baseline - (s - art) / 2 };
-            reflect(sr.bottom, [&] { DrawStack(rt, sr); });  // Leopard: a pilha também se reflete na prateleira
+            reflect(sr.bottom, [&] { DrawStack(rt, sr); });  // Leopard: the stack also reflects on the shelf
             rt->SetTransform(base);
             bool drew = DrawStack(rt, Up(sr));
             rt->SetTransform(dockT);
@@ -1437,38 +1437,38 @@ void Paint() {
         }
         else if (it.kind == I_LAUNCHPAD && !LEO_DOCK && (b = LaunchpadProprio(rt)) != nullptr) mac = true;
         else { b = PackBitmap(rt, it.kind == I_LAUNCHPAD ? L"Launchpad" : it.kind == I_DOWNLOADS ? L"folder downloads" : it.kind == I_FOLDER && it.folder >= 0 && it.folder < (int)g_folders.size() ? FolderIcon(g_folders[it.folder]) : g_trashFull ? L"trashfull@2x" : L"trashempty@2x"); mac = b != nullptr; }
-        // ícones do pacote do Sequoia já têm a margem do Mac; os do Windows (recortados) ficam com o mesmo corpo visual
+        // Sequoia bundle icons already have the Mac margin; the Windows ones (cropped) keep the same visual body
         float art = s * (mac ? ART_PACK : ART_WIN);
         D2D1_RECT_F ir{ it.cx - art / 2, baseline - (s + art) / 2 + dy, it.cx + art / 2, baseline - (s - art) / 2 + dy };
-        if (b) reflect(baseline + dy, [&] {  // espelha no pé do desenho (o PNG do pacote tem margem embaixo)
+        if (b) reflect(baseline + dy, [&] {  // mirrors at the foot of the drawing (the bundle PNG has a margin at the bottom)
             rt->DrawBitmap(b, ir, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC); });
-        {   // o ícone, o número e o escurecido do clique em pé (dos lados o Dock gira, os ícones não)
+        {   // the icon, the number, and the click darkening upright (on the sides the Dock rotates, the icons don't)
             D2D1_RECT_F iw = Up(ir);
             rt->SetTransform(base);
-            if (b) rt->DrawBitmap(b, iw, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);  // reduz 256 px sem serrilhar
+            if (b) rt->DrawBitmap(b, iw, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);  // downsizes 256 px without jagged edges
             else if (it.kind == I_APP) { if (apps::list[it.app].finder) ui::DrawFolder(rt, iw, 0xE8B7); }
             else if (it.kind == I_DOWNLOADS) ui::DrawFolder(rt, iw, 0xE896);
             else if (it.kind == I_FOLDER) ui::DrawFolder(rt, iw, 0xE8B7);
             else if (it.kind == I_TRASH) ui::DrawTrash(rt, iw, g_trashFull);
-            // issue #357: a data de hoje por cima do ícone do Calendário (depois da escolha do desenho acima: no meio dela,
-            // a pasta de reserva era desenhada por cima do Finder, dos Downloads e da Lixeira)
+            // issue #357: today's date on top of the Calendar icon (after choosing the drawing above: in the middle of it,
+            // the fallback folder was drawn on top of Finder, Downloads, and the Trash)
             if (b && mac && !leo && it.kind == I_APP && IsCalendarApp(apps::list[it.app])) DrawCalendarDate(rt, br, iw);
             if (it.kind == I_APP) if (int n = BadgeCount(apps::list[it.app])) {
-                float m = mac ? (iw.right - iw.left) * 0.10f : 0;  // PNG do pacote: corpo = 80% do desenho
+                float m = mac ? (iw.right - iw.left) * 0.10f : 0;  // bundle PNG: body = 80% of the drawing
                 DrawBadge(rt, br, D2D1::RectF(iw.left + m, iw.top + m, iw.right - m, iw.bottom - m), n);
             }
-            if ((i == View().press && !View().dragging && GetKeyState(VK_LBUTTON) < 0) || i == View().dropHit) {  // pressionado: escurece
+            if ((i == View().press && !View().dragging && GetKeyState(VK_LBUTTON) < 0) || i == View().dropHit) {  // pressed: darkens
                 br->SetColor(D2D1::ColorF(0, 0, 0, i == View().dropHit ? 0.25f : 0.35f));
                 rt->FillRoundedRectangle(D2D1::RoundedRect(iw, art * 0.22f, art * 0.22f), br);
             }
             rt->SetTransform(dockT);
         }
-        // ponto de app aberto; o Finder, como no Mac, está sempre aberto
+        // open-app dot; Finder, like on the Mac, is always open
         if (it.kind == I_APP && (!apps::list[it.app].wins.empty() || apps::list[it.app].finder) && shell::Setting(L"indicadores", L"1") == L"1") {
             if (leo) {
-                // Leopard: a luz azul do app aberto, acesa no tampo junto da borda da frente (miolo branco e o brilho
-                // azul-ciano espalhado para os lados)
-                // medido: miolo (247,252,255) de ~2 px, halo (141,173,223) de ~6 px, a ~0,13 ícone da borda de baixo
+                // Leopard: the blue light of the open app, lit on the top next to the front edge (white core and the
+                // cyan-blue glow spread to the sides)
+                // measured: core (247,252,255) of ~2 px, halo (141,173,223) of ~6 px, at ~0.13 icon from the bottom edge
                 D2D1_POINT_2F lc{ it.cx, View().bg.bottom - View().tile * 0.13f };
                 float rx = std::max(3.f, View().tile * 0.14f), ry = std::max(1.5f, View().tile * 0.06f);
                 D2D1_GRADIENT_STOP st[3] = { { 0, D2D1::ColorF(1, 1, 1, 1) }, { 0.32f, D2D1::ColorF(0.72f, 0.87f, 1, 0.95f) }, { 1, D2D1::ColorF(0.40f, 0.58f, 0.92f, 0) } };
@@ -1479,12 +1479,12 @@ void Paint() {
                 if (rb) rb->Release();
                 if (gs) gs->Release();
             } else {
-            bool tahoe = TAHOE_DOCK;  // Tahoe: ponto pequeno, um pouco acima da borda; escuro no claro, claro no escuro
+            bool tahoe = TAHOE_DOCK;  // Tahoe: small dot, a bit above the edge; dark on light, light on dark
             if (tahoe) br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.85f) : D2D1::ColorF(0.05f, 0.07f, 0.20f, 0.85f));
             else br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.55f) : D2D1::ColorF(0, 0, 0, 0.50f));
             float dr = std::max(1.25f, View().tile * (tahoe ? 0.028f : 0.034f));
             float dy = View().bg.bottom - View().tile * (tahoe ? 0.088f : 0.068f);
-            if (g_indicador == 1) {  // traço (Personalizar o Dock): uma barrinha arredondada de ~1/3 do ícone
+            if (g_indicador == 1) {  // bar (Customize the Dock): a rounded little bar of ~1/3 of the icon
                 float hw = View().tile * 0.16f;
                 rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(it.cx - hw, dy - dr * 0.8f, it.cx + hw, dy + dr * 0.8f), dr * 0.8f, dr * 0.8f), br);
             } else rt->FillEllipse(D2D1::Ellipse({ it.cx, dy }, dr, dr), br);
@@ -1492,7 +1492,7 @@ void Paint() {
         }
     }
 
-    if (View().poof.t0 > 0 && anim::Now() - View().poof.t0 < POOF_MS) {  // o "puf": bolinhas de fumaça que se abrem e somem
+    if (View().poof.t0 > 0 && anim::Now() - View().poof.t0 < POOF_MS) {  // the "poof": little smoke balls that open and vanish
         float u = (float)((anim::Now() - View().poof.t0) / POOF_MS), e = 1 - (1 - u) * (1 - u);
         float R = View().tile * (0.30f + 0.55f * e), alpha = (1 - u) * (1 - u);
         const int N = 7;
@@ -1509,13 +1509,13 @@ void Paint() {
         rt->FillEllipse(D2D1::Ellipse({ View().poof.x, View().poof.y }, R * 0.55f, R * 0.5f), br);
     }
 
-    // etiqueta com o nome, acima do ícone (dos lados, ao lado dele); em pé, nas coordenadas da janela
+    // the name label, above the icon (on the sides, beside it); upright, in the window coordinates
     rt->SetTransform(base);
     if (hasLabel) {
         const std::wstring& t = lbox.t;
         float th = 26;
         D2D1_RECT_F r = lbox.r;
-        if (leo) {  // Leopard: o nome numa pílula preta translúcida com texto branco, sem setinha
+        if (leo) {  // Leopard: the name in a translucent black pill with white text, without the little arrow
             float rr2 = th / 2 - 2;
             D2D1_RECT_F q{ r.left, r.top + 2, r.right, r.bottom - 2 };
             br->SetColor(D2D1::ColorF(0, 0, 0, 0.62f));
@@ -1525,7 +1525,7 @@ void Paint() {
             br->SetColor(D2D1::ColorF(1, 1, 1, 0.97f));
             rt->DrawTextW(t.c_str(), (UINT32)t.size(), g_tfLabel, r, br);
         } else {
-        // Une a caixa e a seta para desenhar apenas o contorno externo.
+        // Joins the box and the arrow to draw only the outer outline.
         const D2D1_POINT_2F* tip = lbox.tri;
         const auto box = D2D1::RoundedRect(r, 6, 6);
         Microsoft::WRL::ComPtr<ID2D1Factory> factory;
@@ -1556,11 +1556,11 @@ void Paint() {
         rt->DrawTextW(t.c_str(), (UINT32)t.size(), g_tfLabel, r, br);
         }
     }
-    // ícone sendo arrastado
+    // icon being dragged
     if (View().dragging && View().press >= 0 && View().items[View().press].kind == I_APP) {
         App& a = apps::list[View().items[View().press].app];
         POINT c; GetCursorPos(&c);
-        float mx = (c.x - strip.left) / sc, my = (c.y - strip.top) / sc;  // na janela (em pé)
+        float mx = (c.x - strip.left) / sc, my = (c.y - strip.top) / sc;  // in the window (upright)
         float art = View().tile * (a.mac ? ART_PACK : ART_WIN);
         D2D1_RECT_F ir{ mx - art / 2, my - art / 2, mx + art / 2, my + art / 2 };
         if (a.finder) ui::DrawFolder(rt, ir, L'');
@@ -1579,9 +1579,9 @@ void Paint() {
     if (shelf) shelf->Release();
     ui::GpuEnd(View().gi);
     if (moved) {
-        // A janela fica sempre com a faixa inteira e o desenho sem deslocar; só a região (onde ela recebe o
-        // mouse) muda. Antes a janela mudava de tamanho e o desenho era deslocado junto, mas as duas coisas
-        // chegavam à tela em quadros diferentes: os ícones sumiam por um quadro ao passar o mouse (piscava).
+        // The window always keeps the whole strip and the drawing without offsetting; only the region (where it receives the
+        // mouse) changes. Before, the window changed size and the drawing was offset along with it, but the two things
+        // reached the screen in different frames: the icons vanished for a frame when moving the mouse (flicker).
         bool first = IsRectEmpty(&View().win);
         View().win = want;
         SetWindowRgn(View().icons, CreateRectRgn(want.left, want.top, want.right, want.bottom), TRUE);
@@ -1593,7 +1593,7 @@ void Paint() {
         }
     }
     PaintBack();
-    UpdateThumbs(View().bg.top + PAD_TOP + View().tile);  // depois do fundo: fica entre ele e os ícones
+    UpdateThumbs(View().bg.top + PAD_TOP + View().tile);  // after the background: it goes between it and the icons
     KeepMagnifiedOnTop();
 }
 
@@ -1612,7 +1612,7 @@ int HitTest(float x, float y) {
     return -1;
 }
 
-// ---- menus de botão direito
+// ---- right-click menus
 void OpenFinder(const std::wstring& args) {
     if (shell::nativo) { shell::AbrirFinder(args); return; }
     for (auto& a : apps::list) if (a.finder) { shell::Abrir(L"open", a.launch.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL); return; }
@@ -1624,24 +1624,24 @@ ctxmenu::Item MI(const std::wstring& l, int id, bool checked = false, bool disab
 ctxmenu::Item MSep() { ctxmenu::Item i; i.separator = true; return i; }
 
 int ShowMenu(int itemIndex, const std::vector<ctxmenu::Item>& items) {
-    ctxmenu::PlainNext();  // o menu do Dock no Mac não tem ícones (nem no Tahoe)
+    ctxmenu::PlainNext();  // the Dock menu on the Mac has no icons (not even in Tahoe)
     float sc = Sc();
     POINT pt = ToScreen(View().items[itemIndex].cx, View().bg.top - 8);
     if (!Vert()) {
-        // embaixo: o menu abre para cima, centrado no ícone, com a borda de baixo a 8 pt do Dock (como no Mac). A altura
-        // de verdade vem do próprio menu (antes: 22 pt por linha contando os separadores, e o menu ficava alto demais)
+        // at the bottom: the menu opens upward, centered on the icon, with the bottom edge 8 pt from the Dock (like on the Mac). The real
+        // height comes from the menu itself (before: 22 pt per line counting the separators, and the menu got too tall)
         ctxmenu::AboveNext();
-    } else  // dos lados: ao lado do ícone, centrado nele (à direita o menu vira para a esquerda sozinho: não cabe)
+    } else  // from the sides: next to the icon, centered on it (on the right the menu flips to the left by itself: it doesn't fit)
         pt.y -= (LONG)std::lround((items.size() * 22 * sc + 12 * sc) / 2);
-    ShowWindow(g_owner, SW_SHOWNA);  // escondida fora do menu: visível, recebia o foco ao minimizar a janela da frente (#199)
+    ShowWindow(g_owner, SW_SHOWNA);  // hidden outside the menu: when visible, it received focus when minimizing the front window (#199)
     SetForegroundWindow(g_owner);
     int id = ctxmenu::ShowItems(g_owner, pt, items);
     ShowWindow(g_owner, SW_HIDE);
     return id;
 }
 
-// Os mais novos de Downloads (Data de Adição), para o menu do ícone quando a Pilha está desligada. A leitura é a do
-// navegador compartilhado, a mesma do painel e do Finder.
+// The newest in Downloads (Date Added), for the icon menu when the Stack is off. The reading uses the
+// shared browser, the same as the panel and Finder.
 std::vector<std::wstring> LatestDownloads(int n) {
     std::vector<std::wstring> out;
     std::wstring d;
@@ -1659,13 +1659,13 @@ std::vector<std::wstring> LatestDownloads(int n) {
     return out;
 }
 
-// o .exe e a identidade (AUMID) de um app do Dock, para achar as listas de atalhos dele
+// the .exe and the identity (AUMID) of a Dock app, to find its shortcut lists
 void JumpIds(const App& a, std::wstring& exe, std::wstring& aumid) {
     exe.clear(); aumid.clear();
     for (const std::wstring* c : { &a.exe, &a.launch }) {
         if (c->size() > 4 && !_wcsicmp(c->c_str() + c->size() - 4, L".exe") && c->rfind(L"aumid:", 0) != 0) { exe = *c; break; }
     }
-    if (exe.empty() && !a.wins.empty()) {  // pelo processo da janela
+    if (exe.empty() && !a.wins.empty()) {  // via the window's process
         DWORD pid = 0; GetWindowThreadProcessId(a.wins[0].hwnd, &pid);
         if (HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
             wchar_t p[MAX_PATH]; DWORD n = MAX_PATH;
@@ -1680,13 +1680,13 @@ void JumpIds(const App& a, std::wstring& exe, std::wstring& aumid) {
 
 void ContextMenu(int i) {
     auto& it = View().items[i];
-    if (it.kind == I_DOWNLOADS) {  // como no Mac: ordenar, ver como (Leque, Grade, Lista) e abrir a pasta
+    if (it.kind == I_DOWNLOADS) {  // like on the Mac: sort, view as (Fan, Grid, List) and open the folder
         pilhas::Menu(ToScreen(it.cx, View().bg.top - 4));
-        g_stackAt = 0; g_stackPaths.clear();  // ordem ou "Exibir como" podem ter mudado
+        g_stackAt = 0; g_stackPaths.clear();  // order or "View as" may have changed
         Paint();
         return;
     }
-    if (it.kind == I_LAUNCHPAD) {  // como no Mac (Abrir, Opções); e o ícone próprio, pedido no Discord
+    if (it.kind == I_LAUNCHPAD) {  // like on the Mac (Open, Options); and the custom icon, requested on Discord
         if (LEO_DOCK) return;
         bool proprio = !apps::CustomIcon(L"Launchpad", L"").empty();
         ctxmenu::Item opts = MI(Tr(L"Opções"), 0);
@@ -1701,7 +1701,7 @@ void ContextMenu(int i) {
         else if (id == 4) { shell::SetSetting(L"dock_launchpad", L"0"); dock::ReloadSettings(); }
         return;
     }
-    if (it.kind == I_FOLDER) {  // pasta do usuário: abrir no painel, abrir no Finder, tirar do Dock (issue #108)
+    if (it.kind == I_FOLDER) {  // user folder: open in the panel, open in Finder, remove from the Dock (issue #108)
         if (it.folder < 0 || it.folder >= (int)g_folders.size()) return;
         int id = ShowMenu(i, { MI(Tr(L"Abrir"), 1), MI(Tr(L"Abrir no Finder"), 2), MSep(), MI(Tr(L"Remover do Dock"), 3) });
         if (id == 1) pilhas::ShowFolder(ToScreen(it.cx, View().bg.top - 4), g_folders[it.folder]);
@@ -1711,8 +1711,8 @@ void ContextMenu(int i) {
     }
     if (it.kind == I_TRASH) {
         int id = ShowMenu(i, { MI(Tr(L"Abrir"), 1), MSep(), MI(Tr(L"Esvaziar Lixeira…"), 2, false, !g_trashFull) });
-        if (id == 1) OpenFinder(L"shell:RecycleBinFolder");  // a Lixeira no Finder
-        if (id == 2)  // como no Mac: o alerta antes, depois esvazia sem a pergunta do Windows, com o som
+        if (id == 1) OpenFinder(L"shell:RecycleBinFolder");  // the Trash in Finder
+        if (id == 2)  // like on the Mac: the alert first, then empties without the Windows prompt, with the sound
             alertas::Confirm(Tr(L"Tem certeza de que deseja apagar permanentemente os itens da Lixeira?"), Tr(L"Você não pode desfazer esta ação."), Tr(L"Esvaziar Lixeira"), [] {
                 SHEmptyRecycleBinW(nullptr, nullptr, SHERB_NOCONFIRMATION | SHERB_NOSOUND);
                 shell::Sound(L"empty_trash");
@@ -1724,7 +1724,7 @@ void ContextMenu(int i) {
     std::vector<ctxmenu::Item> m;
     for (int k = 0; k < (int)a.wins.size() && k < 15; k++) m.push_back(MI(a.wins[k].title, 3000 + k));
     if (!m.empty()) m.push_back(MSep());
-    // do próprio app, como no Mac: recentes (projetos do Ableton...) e tarefas ("Nova janela" do Chrome...)
+    // from the app itself, like on the Mac: recent (Ableton projects...) and tasks (Chrome's "New window"...)
     std::vector<atalhos::Item> jl;
     atalhos::Media media;
     std::wstring mExe, mAumid;
@@ -1735,7 +1735,7 @@ void ContextMenu(int i) {
         auto tasks = atalhos::Tasks(exe);
         media = atalhos::MediaOf(exe, aumid);
         mExe = exe; mAumid = aumid;
-        if (media.has) {  // tocando agora (Spotify e afins), como no Dock do Mac
+        if (media.has) {  // now playing (Spotify and the like), like in the Mac Dock
             std::wstring now = media.title;
             if (!media.artist.empty()) now += L" \u2014 " + media.artist;
             if (!now.empty()) m.push_back(MI(now, 0, false, true));
@@ -1757,16 +1757,16 @@ void ContextMenu(int i) {
     if (a.finder) { m.push_back(MI(Tr(L"Nova Janela do Finder"), 20)); m.push_back(MI(Tr(L"Buscar…"), 21)); m.push_back(MSep()); }
     ctxmenu::Item opts = MI(Tr(L"Opções"), 0);
     if (!a.finder) {
-        if (a.pinned || (a.recent && a.wins.empty())) opts.sub.push_back(MI(Tr(L"Remover do Dock"), 17));  // fixos e recentes, como no Mac
+        if (a.pinned || (a.recent && a.wins.empty())) opts.sub.push_back(MI(Tr(L"Remover do Dock"), 17));  // pinned and recent, like on the Mac
         if (!a.pinned || !a.wins.empty()) opts.sub.push_back(MI(Tr(L"Manter no Dock"), 10, a.pinned));
-    } else opts.sub.push_back(MI(Tr(L"Manter no Dock"), 23, g_mostraFinder));  // issue #65: o Finder pode sair do Dock
+    } else opts.sub.push_back(MI(Tr(L"Manter no Dock"), 23, g_mostraFinder));  // issue #65: Finder can leave the Dock
     opts.sub.push_back(MI(Tr(L"Abrir ao Iniciar Sessão"), 11, apps::OpenAtLogin(a)));
     opts.sub.push_back(MI(Tr(L"Mostrar no Finder"), 12));
-    // ícone próprio (pedido do Reddit, 20/11/2026): escolher uma imagem ou voltar ao original
+    // custom icon (Reddit request, 20/11/2026): choose an image or go back to the original
     opts.sub.push_back(MSep());
     opts.sub.push_back(MI(Tr(L"Alterar Ícone…"), 18));
     if (!CustomIconPath(a).empty()) opts.sub.push_back(MI(Tr(L"Restaurar Ícone Original"), 19));
-    if (!a.finder) opts.sub.push_back(MI(Tr(L"Renomear…"), 22));  // pedido no Discord
+    if (!a.finder) opts.sub.push_back(MI(Tr(L"Renomear…"), 22));  // requested on Discord
     m.push_back(opts);
     m.push_back(MSep());
     if (!a.wins.empty()) {
@@ -1782,7 +1782,7 @@ void ContextMenu(int i) {
     case 10: apps::SetPinned(*ap, !ap->pinned); dock::Update(); break;
     case 17:
         if (ap->pinned) apps::SetPinned(*ap, false);
-        else apps::ForgetRecent(ap->id);  // recente: sai da lista de recentes
+        else apps::ForgetRecent(ap->id);  // recent: leaves the recent list
         dock::Update();
         break;
     case 11: apps::SetOpenAtLogin(*ap, !apps::OpenAtLogin(*ap)); break;
@@ -1791,7 +1791,7 @@ void ContextMenu(int i) {
     case 22: apps::Renomear(IconName(*ap), IconExe(*ap)); break;
     case 23: shell::SetSetting(L"dock_finder", g_mostraFinder ? L"0" : L"1"); dock::ReloadSettings(); break;
     case 19: apps::RestoreIcon(IconName(*ap), IconExe(*ap)); break;
-    case 13: missioncontrol::ToggleApp(apps::ExposeId(ap->id, ap->exe), ap->name); break;  // como no Mac: o Exposé do app
+    case 13: missioncontrol::ToggleApp(apps::ExposeId(ap->id, ap->exe), ap->name); break;  // like on the Mac: the app's Exposé
     case 14: apps::Hide(*ap); break;
     case 15: apps::Quit(*ap); break;
     case 16: apps::Launch(*ap); dock::Update(); break;
@@ -1807,7 +1807,7 @@ void ContextMenu(int i) {
     }
 }
 
-// Adicionar uma pasta ao Dock pelo menu de contexto do fundo (até aqui só dava para editar dock-pastas.txt)
+// Add a folder to the Dock via the background context menu (until now you could only edit dock-pastas.txt)
 void AddFolderToDock() {
     IFileOpenDialog* d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
@@ -1839,9 +1839,9 @@ void AddFolderToDock() {
 
 void BackgroundMenu() {
     POINT c; GetCursorPos(&c);
-    ShowWindow(g_owner, SW_SHOWNA);  // escondida fora do menu: visível, recebia o foco ao minimizar a janela da frente (#199)
+    ShowWindow(g_owner, SW_SHOWNA);  // hidden outside the menu: when visible, it received focus when minimizing the front window (#199)
     SetForegroundWindow(g_owner);
-    if (!Vert()) { c.y = ToScreen(0, View().bg.top - 8).y; ctxmenu::AboveNext(); }  // como o menu dos ícones: logo acima do Dock
+    if (!Vert()) { c.y = ToScreen(0, View().bg.top - 8).y; ctxmenu::AboveNext(); }  // like the icon menu: just above the Dock
     std::wstring tema = shell::Setting(L"tema", L"auto");
     int id = ctxmenu::ShowItems(g_owner, c, { MI(Tr(L"Ativar Ocultação"), 1, g_autohide && !g_smart), MI(Tr(L"Ocultação Inteligente"), 7, g_smart),
                                                MI(Tr(L"Ativar Ampliação"), 2, g_magnify), MSep(),
@@ -1868,7 +1868,7 @@ void BackgroundMenu() {
     Paint();
 }
 
-// o quadrado do ícone de um item na tela (sem ampliação: a posição de descanso)
+// the square of an item's icon on screen (without magnification: the resting position)
 RECT IconSlotRect(const Item& it) {
     float s = View().tile, top = View().bg.top + PAD_TOP;
     return ToScreenRect({ it.cx - s / 2, top, it.cx + s / 2, top + s });
@@ -1876,7 +1876,7 @@ RECT IconSlotRect(const Item& it) {
 
 void LeftClick(int i) {
     auto& it = View().items[i];
-    if (it.kind == I_MINWIN) {  // volta para a tela pelo funil (gênio ao contrário) e sai do Dock
+    if (it.kind == I_MINWIN) {  // back to the screen through the funnel (reverse genie) and leaves the Dock
         HWND h = it.win;
         float s = it.size, top = View().bg.top + PAD_TOP + View().tile - s;
         RECT from = ToScreenRect({ it.cx - s / 2, top, it.cx + s / 2, top + s });
@@ -1888,7 +1888,7 @@ void LeftClick(int i) {
     }
     if (it.kind == I_APP) {
         App& a = apps::list[it.app];
-        // O ícone também agrupa o Explorador, mas ele não substitui uma janela do Finder ao clicar.
+        // The icon also groups Explorer, but it does not replace a Finder window on click.
         if (a.finder && std::none_of(a.wins.begin(), a.wins.end(), [](const AppWin& win) {
                 wchar_t cls[32]{};
                 return GetClassNameW(win.hwnd, cls, _countof(cls)) && !wcscmp(cls, L"ArquivosJanela");
@@ -1897,22 +1897,22 @@ void LeftClick(int i) {
             ui::FrameClock(View().icons, WM_DOCKFRAME, true);
             return;
         }
-        // o app já está na frente: o clique oculta (as janelas somem e voltam no próximo clique)
+        // the app is already in front: the click hides it (the windows vanish and come back on the next click)
         HWND fg = GetForegroundWindow();
-        HWND fgDono = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr;  // diálogo ou janela de ferramenta do app: vale a dona
+        HWND fgDono = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr;  // dialog or app tool window: the owner counts
         bool front = false;
         for (auto& w : a.wins) if ((w.hwnd == fg || w.hwnd == fgDono) && !IsIconic(w.hwnd)) front = true;
-        // a janela da frente é do app mas não está na lista do Dock (janela sem título, a "barra própria" de alguns
-        // apps, outra janela do mesmo processo): também conta (issue #29: "clicar no ícone não minimiza")
+        // the front window belongs to the app but is not in the Dock list (untitled window, the "own bar" of some
+        // apps, another window of the same process): it counts too (issue #29: "clicking the icon doesn't minimize")
         if (!front && fg && !IsIconic(fg) && !apps::IsShellWindow(fg) && !a.wins.empty() && apps::OfWindow(fgDono ? fgDono : fg) == &a) front = true;
-        if (!front && !a.wins.empty() && !(fg && IsIconic(fg))) {  // diagnóstico: por que o clique ativa em vez de ocultar (só classes, sem títulos)
+        if (!front && !a.wins.empty() && !(fg && IsIconic(fg))) {  // diagnostic: why the click activates instead of hiding (classes only, no titles)
             wchar_t c1[64] = L"-", c2[64] = L"-";
             if (fg) GetClassNameW(fg, c1, 64);
             if (fgDono && fgDono != fg) GetClassNameW(fgDono, c2, 64);
             Log(L"dock: clique em %ls ativa (frente: %ls, dona %ls; %zu janelas do app)", a.name.c_str(), c1, c2, a.wins.size());
         }
         if (front && shell::Setting(L"dock_clique_oculta", L"1") == L"1") { apps::Hide(a); apps::Refresh(); BuildItems(); Paint(); return; }
-        if (g_minNoIcone && !a.wins.empty()) {  // minimizadas no ícone: tudo minimizado, a mais recente sai do ícone pelo funil
+        if (g_minNoIcone && !a.wins.empty()) {  // minimized to the icon: all minimized, the most recent leaves the icon through the funnel
             bool anyShown = false;
             for (auto& w : a.wins) if (!w.minimized && !apps::IsHidden(w.hwnd)) anyShown = true;
             HWND m = nullptr;
@@ -1921,12 +1921,12 @@ void LeftClick(int i) {
         }
         apps::Activate(a); ui::FrameClock(View().icons, WM_DOCKFRAME, true); return;
     }
-    if (it.kind == I_TRASH) { OpenFinder(L"shell:RecycleBinFolder"); return; }  // a Lixeira no Finder, não no Explorador
-    // a pasta abre no painel navegável (grade, com voltar); o Finder fica no botão direito e no menu do painel
+    if (it.kind == I_TRASH) { OpenFinder(L"shell:RecycleBinFolder"); return; }  // the Trash in Finder, not in Explorer
+    // the folder opens in the navigable panel (grid, with back); Finder stays on the right button and the panel menu
     if (it.kind == I_FOLDER) { if (it.folder >= 0 && it.folder < (int)g_folders.size()) pilhas::ShowFolder(ToScreen(it.cx, View().bg.top - 4), g_folders[it.folder]); return; }
-    if (it.kind == I_LAUNCHPAD && LEO_DOCK) { dock::OpenAppsStack(); return; }  // Leopard: a pasta Aplicativos como Pilha em Grade (10.5)
+    if (it.kind == I_LAUNCHPAD && LEO_DOCK) { dock::OpenAppsStack(); return; }  // Leopard: the Applications folder as a Grid Stack (10.5)
     if (it.kind == I_LAUNCHPAD) { launchpad::Toggle(); return; }
-    if (it.kind == I_DOWNLOADS && shell::Setting(L"pilhas", L"1") == L"1") {  // Pilha em grade, como no Mac
+    if (it.kind == I_DOWNLOADS && shell::Setting(L"pilhas", L"1") == L"1") {  // Grid Stack, like on the Mac
         pilhas::Show(ToScreen(it.cx, View().bg.top - 4));
         return;
     }
@@ -1943,7 +1943,7 @@ void LeftClick(int i) {
     }
 }
 
-// ---- soltar arquivos no Dock: na Lixeira apaga (com desfazer), num app abre com ele
+// ---- dropping files on the Dock: on the Trash it deletes (with undo), on an app it opens with it
 struct DockDrop : IDropTarget {
     DockView& view;
     explicit DockDrop(DockView& target) : view(target) {}
@@ -1958,7 +1958,7 @@ struct DockDrop : IDropTarget {
         D2D1_POINT_2F q = ScreenToLocal(POINT{ p.x, p.y });
         return HitTest(q.x, q.y);
     }
-    // só atalhos/programas arrastados: soltos nos apps (não na Lixeira nem nos Downloads), ficam fixos no Dock
+    // only dragged shortcuts/programs: dropped on apps (not on the Trash or Downloads), they get pinned to the Dock
     bool programs = false;
     static std::vector<std::wstring> Files(IDataObject* d) {
         std::vector<std::wstring> files;
@@ -1973,14 +1973,14 @@ struct DockDrop : IDropTarget {
         }
         return files;
     }
-    bool PinSpot(int i) {  // fora da Lixeira, dos Downloads e das janelas minimizadas
+    bool PinSpot(int i) {  // outside the Trash, Downloads and minimized windows
         if (!programs) return false;
         return i < 0 || View().items[i].kind == I_APP || View().items[i].kind == I_SEP || View().items[i].kind == I_LAUNCHPAD;
     }
     DWORD Effect(int i) {
         if (PinSpot(i)) return DROPEFFECT_LINK;
         if (i < 0) return DROPEFFECT_NONE;
-        if (View().items[i].kind == I_TRASH || View().items[i].kind == I_FOLDER) return DROPEFFECT_MOVE;  // pasta: move para dentro (issue #108)
+        if (View().items[i].kind == I_TRASH || View().items[i].kind == I_FOLDER) return DROPEFFECT_MOVE;  // folder: move into it (issue #108)
         if (View().items[i].kind == I_APP) return DROPEFFECT_COPY;
         return DROPEFFECT_NONE;
     }
@@ -1994,7 +1994,7 @@ struct DockDrop : IDropTarget {
         UseDock scope(view);
         int i = At(p);
         *e = Effect(i);
-        int hl = *e && !PinSpot(i) ? i : -1;  // fixando: sem o destaque de "abrir com"
+        int hl = *e && !PinSpot(i) ? i : -1;  // pinning: without the "open with" highlight
         if (hl != View().dropHit) { View().dropHit = hl; Paint(); }
         return S_OK;
     }
@@ -2004,7 +2004,7 @@ struct DockDrop : IDropTarget {
         int i = At(p);
         *e = Effect(i);
         View().dropHit = -1;
-        if (*e && PinSpot(i)) {  // fixa cada programa no lugar onde foi solto (antes do app embaixo do mouse)
+        if (*e && PinSpot(i)) {  // pins each program at the spot where it was dropped (before the app under the mouse)
             int at = i >= 0 && View().items[i].kind == I_APP ? View().items[i].app : -1;
             bool any = false;
             for (auto& f : Files(d)) if (apps::PinPath(f, at)) { any = true; if (at > 0) at++; }
@@ -2024,23 +2024,23 @@ struct DockDrop : IDropTarget {
             GlobalUnlock(sm.hGlobal);
             ReleaseStgMedium(&sm);
         }
-        if (!files.empty() && View().items[i].kind == I_FOLDER) {  // pasta do usuário no Dock (issue #108, PR #110): move para ela
+        if (!files.empty() && View().items[i].kind == I_FOLDER) {  // user folder in the Dock (issue #108, PR #110): move into it
             int fi = View().items[i].folder;
             if (fi >= 0 && fi < (int)g_folders.size()) {
                 std::wstring from;
                 int n = 0;
                 for (auto& f : files) {
-                    // issue #100: pasta especial ou raiz de disco não é movida (nem por engano)
+                    // issue #100: a special folder or disk root is not moved (not even by mistake)
                     if (shell::PastaProtegida(f)) { Log(L"dock: '%ls' é uma pasta do sistema: não é movida", f.c_str()); continue; }
                     from += f; from += L'\0'; n++;
                 }
                 from += L'\0';
                 std::wstring to = g_folders[fi] + L'\0' + L'\0';
-                if (n) { SHFILEOPSTRUCTW op{ View().icons, FO_MOVE, from.c_str(), to.c_str(), FOF_ALLOWUNDO }; SHFileOperationW(&op); }  // com desfazer, como na Lixeira
+                if (n) { SHFILEOPSTRUCTW op{ View().icons, FO_MOVE, from.c_str(), to.c_str(), FOF_ALLOWUNDO }; SHFileOperationW(&op); }  // with undo, like the Trash
             }
         } else if (!files.empty() && View().items[i].kind == I_TRASH) {
-            // issue #100: pastas especiais (Downloads, Documentos, Mesa...) e raízes de disco nunca vão para a Lixeira por
-            // aqui; o resto vai e fica no shell.log
+            // issue #100: special folders (Downloads, Documents, Desktop...) and disk roots never go to the Trash via
+            // here; the rest goes and is logged in shell.log
             std::wstring from;
             int n = 0;
             for (auto& f : files) {
@@ -2070,8 +2070,8 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (!dock || !dock->icons) return DefWindowProcW(h, m, w, l);
     UseDock scope(*dock);
     float sc = Sc();
-    // teste (clicar no ícone sem mexer no mouse do PC): wParam = uma janela; devolve o meio do ícone do app dela em
-    // coordenadas desta janela (MAKELONG), ou -1. Quem testa posta WM_LBUTTONDOWN/UP ali.
+    // test (click the icon without moving the PC mouse): wParam = a window; returns the middle of its app icon in
+    // this window's coordinates (MAKELONG), or -1. The tester posts WM_LBUTTONDOWN/UP there.
     static UINT testeIcone = RegisterWindowMessageW(L"ShellDockTesteIcone");
     if (m == testeIcone && testeIcone) {
         for (auto& it : View().items) {
@@ -2092,12 +2092,12 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ui::FrameClock(h, WM_DOCKFRAME, true);
         return 0;
     case WM_SETCURSOR:
-        if (View().sepHover || View().resizing) { SetCursor(LoadCursorW(nullptr, Vert() ? IDC_SIZEWE : IDC_SIZENS)); return TRUE; }  // setinha ↕ no separador (↔ dos lados)
+        if (View().sepHover || View().resizing) { SetCursor(LoadCursorW(nullptr, Vert() ? IDC_SIZEWE : IDC_SIZENS)); return TRUE; }  // little ↕ arrow on the divider (↔ on the sides)
         break;
     case WM_MOUSEMOVE: {
-        D2D1_POINT_2F lp = ToLocal(GET_X_LPARAM(l) / sc, GET_Y_LPARAM(l) / sc);  // no sistema do Dock
+        D2D1_POINT_2F lp = ToLocal(GET_X_LPARAM(l) / sc, GET_Y_LPARAM(l) / sc);  // in the Dock's system
         float x = lp.x, y = lp.y;
-        if (View().resizing) {  // arrastando o separador: para cima aumenta, para baixo diminui
+        if (View().resizing) {  // dragging the divider: up enlarges, down shrinks
             POINT c; GetCursorPos(&c);
             View().tile = g_tileWant = std::clamp(View().resizeTile + (Inward(c) - View().resizeY) / sc, 16.f, 128.f);
             g_large = std::max(g_large, View().tile);
@@ -2120,8 +2120,8 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             Paint();
             return 0;
         }
-        // acima dos ícones (fora da ampliação) já é fora do Dock: solta a faixa na hora, senão ela segurava
-        // o clique de quem vai do Dock para algo logo acima dele (a etiqueta some, como no Mac)
+        // above the icons (outside magnification) is already outside the Dock: release the strip right away, otherwise it held
+        // the click of someone going from the Dock to something just above it (the label vanishes, like on the Mac)
         float head = g_magnify ? g_large - View().tile : 0;
         if (y < View().bg.top - head || x < View().bg.left - View().tile || x > View().bg.right + View().tile) {
             if (View().mouseX >= 0 || View().hover >= 0) { View().mouseX = -1; View().hover = -1; if (Animating()) ui::FrameClock(View().icons, WM_DOCKFRAME, true); Paint(); }
@@ -2168,7 +2168,7 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             View().dragging = false;
             if (p >= 0 && View().items[p].kind == I_APP) {
                 App& a = apps::list[View().items[p].app];
-                if (View().dragOut) {  // o "puf" do Mac
+                if (View().dragOut) {  // the Mac's "poof"
                     if (a.pinned) {
                         POINT c; GetCursorPos(&c);
                         D2D1_POINT_2F q = ScreenToLocal(c);
@@ -2177,12 +2177,12 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                         ui::FrameClock(View().icons, WM_DOCKFRAME, true);
                     }
                 }
-                else if (a.pinned && View().dragTo >= 0 && View().dragTo != View().items[p].app)  // o lugar aberto ao vivo no Dock
+                else if (a.pinned && View().dragTo >= 0 && View().dragTo != View().items[p].app)  // the gap opened live in the Dock
                     apps::Move(View().items[p].app, std::clamp(View().dragTo, 1, (int)apps::list.size() - 1));
-                else if (!a.pinned && View().dragTo >= 0) {  // app aberto/recente solto entre os fixos: fica fixo ali
+                else if (!a.pinned && View().dragTo >= 0) {  // open/recent app dropped among the pinned ones: it gets pinned there
                     std::wstring id = a.id;
                     int to = View().dragTo;
-                    apps::SetPinned(a, true);  // vai para o fim dos fixos
+                    apps::SetPinned(a, true);  // goes to the end of the pinned ones
                     int idx = -1;
                     for (int k = 0; k < (int)apps::list.size(); k++) if (apps::list[k].id == id) { idx = k; break; }
                     if (idx > 0 && to != idx) apps::Move(idx, std::clamp(to, 1, idx));
@@ -2200,7 +2200,7 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (i >= 0 && i == p) LeftClick(i);
         return 0;
     }
-    case WM_MBUTTONUP: {  // botão do meio: uma janela nova do app (como na barra do Windows)
+    case WM_MBUTTONUP: {  // middle button: a new window of the app (like on the Windows taskbar)
         D2D1_POINT_2F lp = ToLocal(GET_X_LPARAM(l) / sc, GET_Y_LPARAM(l) / sc);
         int i = HitTest(lp.x, lp.y);
         if (i < 0) return 0;
@@ -2213,7 +2213,7 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (a.finder) OpenFinder(L"");
             else apps::Launch(a, chromium ? L"--new-window" : L"");
             Log(L"dock: nova janela de %ls (botão do meio)", a.name.c_str());
-            ui::FrameClock(View().icons, WM_DOCKFRAME, true);  // pula enquanto abre
+            ui::FrameClock(View().icons, WM_DOCKFRAME, true);  // skips while it opens
         } else if (it.kind == I_TRASH) OpenFinder(L"shell:RecycleBinFolder");
         else if (it.kind == I_DOWNLOADS) OpenFinder(L"shell:Downloads");
         Paint();
@@ -2236,25 +2236,25 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (WantHidden() != View().hidden) { KillTimer(h, TIMER_HIDECHECK); ui::FrameClock(View().icons, WM_DOCKFRAME, true); }
             return 0;
         }
-        break;  // as imagens da pilha de Downloads chegaram
+        break;  // the Downloads stack images have arrived
     case WM_DOCKFRAME: {
             double now = anim::Now();
             float dt = View().lastFrame ? (float)std::clamp((now - View().lastFrame) / 1000.0, 0.0, 0.05) : 0.016f;
             View().lastFrame = now;
-            // ampliação: chega ao alvo em ~0,15 s (exponencial por tempo, igual em 60 ou 144 Hz)
+            // magnification: reaches the target in ~0.15 s (exponential over time, the same at 60 or 144 Hz)
             float magTarget = View().mouseX >= 0 && !View().dragging ? 1.f : 0.f;
             View().magAmt += (magTarget - View().magAmt) * (1 - std::exp(-dt / 0.05f));
             if (std::fabs(magTarget - View().magAmt) < 0.002f) View().magAmt = magTarget;
-            if (g_autohide) {  // aparece com o mouse na borda de baixo
+            if (g_autohide) {  // appears with the mouse on the bottom edge
                 View().hidden = WantHidden();
-                View().reveal = std::clamp(View().reveal + (View().hidden ? -dt : dt) / 0.32f, 0.f, 1.f);  // 0,32 s, com a curva do Mac
+                View().reveal = std::clamp(View().reveal + (View().hidden ? -dt : dt) / 0.32f, 0.f, 1.f);  // 0.32 s, with the Mac curve
             } else View().reveal = 1;
-            for (auto& it : View().items) if (it.kind == I_MINWIN && it.leaving && SlotFactor(it) <= 0.001f) { BuildViewItems(); break; }  // o espaço fechou: sai da lista
+            for (auto& it : View().items) if (it.kind == I_MINWIN && it.leaving && SlotFactor(it) <= 0.001f) { BuildViewItems(); break; }  // the slot closed: it leaves the list
             bool anim = Animating();
             Paint();
             if (!anim && !g_autohide) ui::FrameClock(View().icons, WM_DOCKFRAME, false);
-            // ocultação parada (toda escondida ou toda à mostra): sem quadro a cada atualização da tela, só uma
-            // olhada a cada 100 ms no mouse e nas janelas (antes o Dock se redesenhava sem parar, pesado em GPU fraca)
+            // hiding at rest (all hidden or all shown): no frame on every screen refresh, just a
+            // glance every 100 ms at the mouse and the windows (before, the Dock redrew nonstop, heavy on weak GPUs)
             else if (!anim && g_autohide && View().reveal == (View().hidden ? 0.f : 1.f)) {
                 ui::FrameClock(View().icons, WM_DOCKFRAME, false);
                 SetTimer(View().icons, TIMER_HIDECHECK, 100, nullptr);
@@ -2275,7 +2275,7 @@ LRESULT CALLBACK BackProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 HWND dock::Hwnd() { return g_primaryDock.icons; }
 HWND dock::Fundo() { return g_primaryDock.back; }
-// o vidro do Dock na tela (o que o último desenho guardou em "WacOSDockVidro"); false = Dock fora da tela/oculto
+// the Dock glass on screen (what the last drawing stored in "WacOSDockVidro"); false = Dock off-screen/hidden
 bool dock::Vidro(RECT* out) {
     if (!View().icons || !IsWindowVisible(View().icons) || sizeof(ULONG_PTR) < 8) return false;
     ULONG_PTR pk = (ULONG_PTR)GetPropW(View().icons, L"WacOSDockVidro");
@@ -2290,11 +2290,11 @@ HMONITOR dock::MonitorHandle() { UseDock scope(g_primaryDock); return DockMon();
 
 int dock::Posicao() { return Pos(); }
 
-int dock::ReservedHeight() {  // a espessura do Dock na borda dele (embaixo, à esquerda ou à direita: dock::Posicao)
+int dock::ReservedHeight() {  // the Dock's thickness at its edge (bottom, left or right: dock::Posicao)
     if (!View().icons || g_autohide || g_desligado) return 0;
-    // + a folga (dock_folga): no Mac a janela maximizada encosta no Dock. A folga fixa de 4 pt (issue #8) deixava o
-    // Dock "descolado" da janela (21/11/2026); agora é opcional, 0 por padrão. Na escala da tela; com o Dock oculto
-    // (automático ou inteligente) não há reserva nem folga
+    // + the gap (dock_folga): on the Mac a maximized window touches the Dock. The fixed 4 pt gap (issue #8) left the
+    // Dock "detached" from the window (21/11/2026); now it's optional, 0 by default. In screen scale; with the Dock hidden
+    // (automatic or smart) there is neither reservation nor gap
     return (int)std::lround((View().tile + PAD_TOP + PAD_BOTTOM + MARGIN + g_folgaPt) * Sc());
 }
 
@@ -2302,13 +2302,13 @@ static void ReadSettings() {
     View().tile = (float)_wtof(shell::Setting(L"tamanho", L"48").c_str());
     g_large = (float)_wtof(shell::Setting(L"ampliacao_tamanho", L"128").c_str());
     g_magnify = shell::Setting(L"ampliacao", L"0") == L"1";
-    std::wstring oc = shell::Setting(L"ocultar", L"0");  // 0, 1 (sempre) ou inteligente
+    std::wstring oc = shell::Setting(L"ocultar", L"0");  // 0, 1 (always) or smart
     g_autohide = oc == L"1" || oc == L"inteligente";
     g_desligado = oc == L"desligado";
     g_smart = oc == L"inteligente";
     View().tile = g_tileWant = std::clamp(View().tile, 16.f, 128.f);
     g_large = std::clamp(g_large, View().tile, 256.f);
-    // personalização (vazio = o padrão do Mac)
+    // customization (empty = the Mac default)
     auto num = [](const wchar_t* k, float def) { std::wstring v = shell::Setting(k, L""); return v.empty() ? def : (float)_wtof(v.c_str()); };
     g_espaco = std::clamp(num(L"dock_espaco", 0), 0.f, 48.f);
     g_folgaPt = std::clamp(num(L"dock_folga", 0), 0.f, 24.f);
@@ -2326,14 +2326,14 @@ static void ReadSettings() {
     g_rotulos = shell::Setting(L"dock_rotulos", L"1") != L"0";
     std::wstring pos = shell::Setting(L"dock_posicao", L"baixo");
     g_pos = pos == L"esquerda" ? 1 : pos == L"direita" ? 2 : 0;
-    g_customIcon.clear();  // a pasta de ícones próprios pode ter mudado
-    LoadFolders();  // o dock-pastas.txt pode ter mudado (issue #108)
+    g_customIcon.clear();  // the custom icon folder may have changed
+    LoadFolders();  // dock-pastas.txt may have changed (issue #108)
     FitTile();
 }
 
 void dock::BadgesChanged() {
     bool any = false;
-    for (auto& a : apps::list) {  // o número subiu: o ícone dá um pulo (o Mac avisa assim)
+    for (auto& a : apps::list) {  // the number went up: the icon bounces (that's how the Mac notifies)
         int n = BadgeCount(a);
         auto f = g_lastBadge.find(a.id);
         if (f != g_lastBadge.end() && n > f->second && shell::Setting(L"pulo_notificacao", L"1") == L"1") { g_nudge[a.id] = GetTickCount(); any = true; }
@@ -2361,11 +2361,11 @@ void dock::ReloadSettings() {
     int pos = g_pos, reserva = dock::ReservedHeight();
     ReadSettings();
     if (!View().icons) return;
-    if (pos != g_pos) {  // mudou de lado: a área de trabalho reserva a borda nova (e as janelas maximizadas se ajeitam)
+    if (pos != g_pos) {  // changed sides: the work area reserves the new edge (and maximized windows adjust)
         Log(L"Dock: posição %ls", g_pos == 1 ? L"esquerda" : g_pos == 2 ? L"direita" : L"embaixo");
         ForEachDock([] { View().mouseX = View().lastMouseX = -1; View().hover = -1; View().magAmt = 0; });
-        // arrasto em andamento (ícone ou separador) é cancelado: a referência era do lado antigo (20/11/2026, o
-        // separador arrastado durante a troca levou o tamanho a 128, depois a 16, e gravou um valor qualquer)
+        // an ongoing drag (icon or divider) is canceled: the reference was from the old side (20/11/2026, the
+        // divider dragged during the switch took the size to 128, then to 16, and saved some random value)
         if (View().resizing || View().dragging || View().press >= 0) { View().resizing = View().dragging = View().dragOut = false; View().press = -1; ReleaseCapture(); }
         for (auto& it : View().items) it.cx = 0;
     }
@@ -2375,9 +2375,9 @@ void dock::ReloadSettings() {
     });
     View().win = {}; View().lastBg = {};
     IconsChanged(false);
-    BuildItems();  // a pasta Downloads, a divisória ou o Launchpad podem ter entrado ou saído
+    BuildItems();  // the Downloads folder, the divider or the Launchpad may have entered or left
     ForEachDock([] { View().win = {}; View().lastBg = {}; Paint(); });
-    if (pos != g_pos || reserva != dock::ReservedHeight()) shell::ApplyWorkArea();  // lado, tamanho, margem ou folga
+    if (pos != g_pos || reserva != dock::ReservedHeight()) shell::ApplyWorkArea();  // side, size, margin or gap
 }
 
 namespace {
@@ -2406,7 +2406,7 @@ void DestroyView(DockView& view) {
 bool CreateView(HINSTANCE hi) {
     View().icons = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, L"ShellDock", L"Dock", WS_POPUP,
                               0, 0, 10, 10, nullptr, nullptr, hi, &View());
-    // Fundo: vidro da Composição (curva suave de qualquer raio); se não der, o acrílico antigo.
+    // Background: Composition glass (smooth curve of any radius); if it fails, the old acrylic.
     View().back = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, L"ShellDockFundo", L"", WS_POPUP,
                              0, 0, 10, 10, nullptr, nullptr, hi, nullptr);
     View().glass = View().back && backdrop::Attach(View().back);
@@ -2419,9 +2419,9 @@ bool CreateView(HINSTANCE hi) {
     if (!View().icons || !View().back) return false;
     for (HWND w : { View().icons, View().back, View().thumbWnd }) if (w) apps::ours.push_back(w);
     View().gi.hwnd = View().icons; View().sb.hwnd = View().back;
-    DWORD corner = View().glass ? 1 : 2;  // com a Composição quem arredonda é o recorte; sem ela, o DWM (raio 8)
+    DWORD corner = View().glass ? 1 : 2;  // with Composition the clipping does the rounding; without it, the DWM (radius 8)
     DwmSetWindowAttribute(View().back, 33, &corner, sizeof(corner));
-    COLORREF noBorder = 0xFFFFFFFE;  // DWMWA_COLOR_NONE: sem a borda que o DWM põe em janelas arredondadas
+    COLORREF noBorder = 0xFFFFFFFE;  // DWMWA_COLOR_NONE: no border that the DWM puts on rounded windows
     DwmSetWindowAttribute(View().back, 34 /*DWMWA_BORDER_COLOR*/, &noBorder, sizeof(noBorder));
     if (!View().glass) ui::Acrylic(View().back, ui::Dark() ? ACR_DARK : ACR_LIGHT);
     View().drop = new DockDrop(View());
@@ -2437,8 +2437,8 @@ bool CreateView(HINSTANCE hi) {
 
 void SyncDisplays() {
     if (!g_primaryDock.icons || ctxmenu::IsOpen()) return;
-    // PR #355: o Dock em todos os monitores é escolha da pessoa (Ajustes > Mesa e Dock > Monitor do Dock); o padrão
-    // continua o Dock só na tela principal, como antes
+    // PR #355: the Dock on all monitors is the user's choice (Settings > Desktop & Dock > Dock Monitor); the default
+    // remains the Dock only on the main screen, as before
     std::wstring selected = shell::Setting(L"dock_monitor", L"");
     g_allMonitors = selected == L"todos";
     std::vector<HMONITOR> monitors;
@@ -2483,7 +2483,7 @@ bool dock::Create(HINSTANCE hi) {
     g_owner = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, oc.lpszClassName, L"", WS_POPUP, -32000, -32000, 1, 1, nullptr, nullptr, hi, nullptr);
     WNDCLASSW tc{}; tc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
         if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-        if (m == WM_NCHITTEST) return HTTRANSPARENT;  // o clique vai para a janela dos ícones, por cima
+        if (m == WM_NCHITTEST) return HTTRANSPARENT;  // the click goes to the icons window, on top
         return DefWindowProcW(h, m, w, l);
     };
     tc.hInstance = hi; tc.lpszClassName = L"ShellDockMinimizadas";
@@ -2507,12 +2507,12 @@ DockView& DockForWindow(HWND h) {
 
 RECT dock::MinimizeTarget(HWND h) {
     UseDock scope(DockForWindow(h));
-    if (g_minNoIcone && h) {  // "no ícone do aplicativo": o gênio vai para o ícone do app dono da janela
+    if (g_minNoIcone && h) {  // "on the application icon": the genie goes to the icon of the app that owns the window
         if (App* a = apps::OfWindow(h))
             for (auto& it : View().items) if (it.kind == I_APP && it.app >= 0 && it.app < (int)apps::list.size() && &apps::list[it.app] == a) return IconSlotRect(it);
     }
     for (auto& it : View().items) if (it.kind == I_TRASH) {
-        // o lugar logo antes da Lixeira (dos lados, o mesmo quadrado girado com o Dock)
+        // the slot just before the Trash (on the sides, the same square rotated with the Dock)
         float cx = it.cx - SLOT / 2, s = View().tile, top = View().bg.top + PAD_TOP;
         return ToScreenRect({ cx - s / 2, top, cx + s / 2, top + s });
     }
@@ -2574,12 +2574,12 @@ void dock::ApplyTheme() {
     ForEachDock([] {
         if (!View().icons) return;
         if (!View().glass) ui::Acrylic(View().back, ui::Dark() ? ACR_DARK : ACR_LIGHT);
-        View().lastBg = {};  // repinta a tinta do fundo
+        View().lastBg = {};  // repaints the background tint
         Paint();
     });
 }
 
-// Leopard: abre a pasta Aplicativos (o item do Launchpad, à direita) como Pilha em Grade, saindo do ícone dela
+// Leopard: opens the Applications folder (the Launchpad item, on the right) as a Grid Stack, coming out of its icon
 void dock::OpenAppsStack() {
     for (auto& it : View().items) {
         if (it.kind != I_LAUNCHPAD) continue;
@@ -2599,7 +2599,7 @@ void dock::OpenDownloadsStack() {
 }
 
 void dock::Raise() {
-    ForEachDock([] {      // por cima de janelas de tela inteira nossas (Launchpad)
+    ForEachDock([] {      // above our full-screen windows (Launchpad)
         if (!View().icons) return;
         if (g_magnify && View().mouseX >= 0) { RaiseLayers(); return; }
         auto alheias = shell::AlheiasNoTopo();

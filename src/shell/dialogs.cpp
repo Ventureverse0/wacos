@@ -1,12 +1,12 @@
-// Janela de Abrir/Salvar do Windows trocada pelo Finder, POR FORA, para os programas que não deixam
-// a DialogoMac.dll entrar (Chrome, Discord, WhatsApp e outros que bloqueiam DLLs de terceiros).
-//  1. O Windows avisa (WinEvent, fora do processo) quando um diálogo aparece; é o de arquivos se
-//     tem o campo de nome (controle 1148), o botão OK e a área de itens do Explorador.
-//  2. Lemos o modo (abrir/salvar/pasta), os tipos (combo 1136), o nome e a pasta atual; a janela
-//     original sai da tela (continua aberta) e o Finder abre em modo escolher.
-//  3. Escolheu: escrevemos o caminho no campo de nome da original e mandamos OK para ela; o
-//     programa recebe o arquivo pelo caminho de sempre. Cancelou: Cancelar na original.
-// Shift segurado quando a janela aparece deixa a original. Programas elevados ficam com a original.
+// Windows Open/Save dialog swapped by the Finder, FROM THE OUTSIDE, for programs that don't let
+// the DialogoMac.dll in (Chrome, Discord, WhatsApp and others that block third-party DLLs).
+//  1. Windows signals (WinEvent, out of process) when a dialog appears; it's the file one if it
+//     has the name field (control 1148), the OK button and the Explorer item area.
+//  2. We read the mode (open/save/folder), the types (combo 1136), the name and the current folder; the
+//     original window leaves the screen (stays open) and the Finder opens in choose mode.
+//  3. Chose: we write the path into the original's name field and send OK to it; the
+//     program receives the file through the usual path. Cancelled: Cancel on the original.
+// Shift held when the window appears leaves the original. Elevated programs keep the original.
 #include "shell.h"
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -22,30 +22,30 @@
 namespace {
 
 HWINEVENTHOOK g_hook, g_objHook;
-// Sem piscar: todo diálogo novo (#32770) nasce invisível (alfa 0) até sabermos o que é. Se não for
-// de arquivos, volta na hora (no evento de aparecer, ou no máximo em 700 ms).
+// No flicker: every new dialog (#32770) is born invisible (alpha 0) until we know what it is. If it isn't
+// a file one, it comes back right away (on the show event, or at most within 700 ms).
 struct Veil { DWORD at; bool hadLayered; };
 std::map<HWND, Veil> g_veiled;
 UINT_PTR g_veilTimer;
 DWORD g_selfPid;
 std::mutex g_mu;
-std::set<HWND> g_busy;  // diálogos sendo atendidos
-std::map<HWND, RECT> g_origPos;      // onde a original estava antes de sair da tela
+std::set<HWND> g_busy;  // dialogs being served
+std::map<HWND, RECT> g_origPos;      // where the original was before leaving the screen
 std::map<HWND, DWORD> g_finderTid;
-std::map<HWND, HWND> g_finderWnd;    // ou a janela do Finder reserva que atende
-std::atomic<bool> g_stopping{ false };  // o Shell está saindo: não responde mais nada às originais   // o Finder que atende cada um (para fechar se o Shell sair)
+std::map<HWND, HWND> g_finderWnd;    // or the reserve Finder window that serves it
+std::atomic<bool> g_stopping{ false };  // the Shell is exiting: no longer answers the originals   // the Finder serving each one (to close it if the Shell exits)
 
-thread_local DWORD g_textMs = 300;  // Finish espera mais: a original pode estar ocupada (abaixo)
+thread_local DWORD g_textMs = 300;  // Finish waits longer: the original may be busy (below)
 std::wstring Text(HWND h) {
     wchar_t buf[2048] = {};
     SendMessageTimeoutW(h, WM_GETTEXT, 2048, (LPARAM)buf, SMTO_ABORTIFHUNG, g_textMs, nullptr);
     return buf;
 }
 
-// A original responde a mensagens? Depois de trocar de pasta a janela do Photoshop/Illustrator fica alguns segundos
-// ocupada (o programa trabalha a cada troca de pasta); as mensagens com 300 ms de espera desistiam em silêncio: o nome
-// escolhido não entrava no campo, o OK (postado) ia mesmo assim e o arquivo saía com o nome original, ou a janela de
-// escolher pasta confirmava a pasta de antes (issue #15, 22/11/2026). Espera ela ficar livre, até ms.
+// Does the original answer messages? After changing folder the Photoshop/Illustrator window stays busy for a few
+// seconds (the program works on each folder change); messages with a 300 ms wait gave up silently: the chosen
+// name didn't get into the field, the OK (posted) went anyway and the file came out with the original name, or the
+// folder-choosing window confirmed the previous folder (issue #15, 22/11/2026). Wait for it to be free, up to ms.
 bool Responde(HWND dlg, DWORD ms) {
     ULONGLONG fim = GetTickCount64() + ms;
     do {
@@ -57,7 +57,7 @@ bool Responde(HWND dlg, DWORD ms) {
     return false;
 }
 
-// Escreve no campo e confere (até 5 vezes, esperando a janela ficar livre entre elas).
+// Writes to the field and verifies (up to 5 times, waiting for the window to be free in between).
 bool PoeTexto(HWND dlg, HWND edit, const std::wstring& v) {
     for (int k = 0; k < 5 && IsWindow(edit); k++) {
         Responde(dlg, 3000);
@@ -68,9 +68,9 @@ bool PoeTexto(HWND dlg, HWND edit, const std::wstring& v) {
     return false;
 }
 
-// Controle pelo id em qualquer nível. Nas janelas antigas com modelo próprio (GetSaveFileName com
-// template, ex.: o Ableton), o campo do nome (1148) e o dos tipos (1136) ficam dentro da área do
-// Explorador (DUIViewWndClassName), não como filhos diretos: GetDlgItem não acha.
+// Control by id at any level. In old windows with their own template (GetSaveFileName with a
+// template, e.g. Ableton), the name field (1148) and the types one (1136) are inside the Explorer
+// area (DUIViewWndClassName), not as direct children: GetDlgItem doesn't find them.
 HWND Item(HWND dlg, int id) {
     if (HWND c = GetDlgItem(dlg, id)) return c;
     struct Find { int id; HWND found; } f{ id, nullptr };
@@ -82,8 +82,8 @@ HWND Item(HWND dlg, int id) {
     return f.found;
 }
 
-// As caixas da faixa de baixo das janelas novas montadas pelo programa (ex.: o Ableton): ficam dentro de
-// FloatNotifySink e sem número; a do nome tem um campo de texto (1001) dentro, a dos tipos não.
+// The boxes in the bottom strip of the new windows built by the program (e.g. Ableton): they sit inside
+// FloatNotifySink and have no number; the name one has a text field (1001) inside, the types one doesn't.
 void FloatCombos(HWND dlg, HWND& nameEdit, HWND& typeCombo) {
     struct F { HWND edit, type; } f{ nullptr, nullptr };
     EnumChildWindows(dlg, [](HWND c, LPARAM l) -> BOOL {
@@ -106,11 +106,11 @@ HWND TypeCombo(HWND dlg) {
     return t;
 }
 
-// O campo de texto de verdade do "Nome do arquivo" (ComboBoxEx32 > ComboBox > Edit, ou só Edit).
+// The real text field of the "File name" (ComboBoxEx32 > ComboBox > Edit, or just Edit).
 HWND NameEdit(HWND dlg) {
     HWND c = Item(dlg, 1148);
-    if (!c) c = Item(dlg, 1152);  // janela antiga de abrir/salvar
-    if (!c) { HWND e, t; FloatCombos(dlg, e, t); return e; }  // janela nova montada pelo programa
+    if (!c) c = Item(dlg, 1152);  // old open/save window
+    if (!c) { HWND e, t; FloatCombos(dlg, e, t); return e; }  // new window built by the program
     wchar_t cls[32]; GetClassNameW(c, cls, 32);
     if (!wcscmp(cls, L"Edit")) return c;
     if (HWND cb = FindWindowExW(c, nullptr, L"ComboBox", nullptr))
@@ -133,14 +133,14 @@ bool IsFileDialog(HWND dlg) {
     wchar_t cls[32] = {}; GetClassNameW(dlg, cls, 32);
     if (wcscmp(cls, L"#32770")) return false;
     if (GetDlgItem(dlg, IDOK) && NameEdit(dlg) && (HasChildClass(dlg, L"DirectUIHWND") || HasChildClass(dlg, L"SHELLDLL_DefView"))) return true;
-    // "Procurar Pasta" (SHBrowseForFolder) com campo de texto: dá para preencher
+    // "Browse For Folder" (SHBrowseForFolder) with a text field: can be filled in
     return GetDlgItem(dlg, IDOK) && GetDlgItem(dlg, 0x3744) && HasChildClass(dlg, L"SysTreeView32");
 }
 
 HWND FolderEdit(HWND dlg) { return GetDlgItem(dlg, 0x3744); }
 
-// marca para a barra do Mac (WacOSWindow.dll, dentro do programa) esconder o que ela desenha em volta
-// da janela; o reposicionamento sem mudar nada faz ela reavaliar na hora
+// marks for the Mac bar (WacOSWindow.dll, inside the program) to hide what it draws around
+// the window; repositioning without changing anything makes it re-evaluate right away
 void Mark(HWND h, bool on) {
     if (on) SetPropW(h, L"ShellDialogoPorFora", (HANDLE)1); else RemovePropW(h, L"ShellDialogoPorFora");
     SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
@@ -160,13 +160,13 @@ void Unveil(HWND h) {
 void Veil(HWND h) {
     LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
     bool had = (ex & WS_EX_LAYERED) != 0;
-    if (!had && !SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED)) return;  // programa elevado: deixa
+    if (!had && !SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED)) return;  // elevated program: leave it
     if (!SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA)) { if (!had) SetWindowLongPtrW(h, GWL_EXSTYLE, ex); return; }
     g_veiled[h] = { GetTickCount(), had };
     Mark(h, true);
 }
 
-void CALLBACK VeilTimer(HWND, UINT, UINT_PTR, DWORD) {  // segurança: nada fica invisível por engano
+void CALLBACK VeilTimer(HWND, UINT, UINT_PTR, DWORD) {  // safety: nothing stays invisible by mistake
     DWORD now = GetTickCount();
     std::vector<HWND> late;
     for (auto& [h, v] : g_veiled) {
@@ -179,10 +179,10 @@ void CALLBACK VeilTimer(HWND, UINT, UINT_PTR, DWORD) {  // segurança: nada fica
     if (g_veiled.empty()) { KillTimer(nullptr, g_veilTimer); g_veilTimer = 0; }
 }
 
-// Pastas especiais pelo nome que a barra de endereço mostra. Nelas a barra não traz o caminho, e sim o nome
-// ("Address: Desktop", "Endereço: Área de Trabalho", "Bibliotecas\Documentos"): a pasta atual saía vazia, o Finder
-// abria em Documentos em vez de onde o programa estava e a entrada da original na pasta escolhida não se confirmava
-// (issue #15, 22/11/2026). Nome → caminho de todas as pastas conhecidas do Windows que têm caminho, montado uma vez.
+// Special folders by the name the address bar shows. In them the bar doesn't bring the path, but the name
+// ("Address: Desktop", "Endereço: Área de Trabalho", "Bibliotecas\Documentos"): the current folder came out empty, the Finder
+// opened in Documents instead of where the program was and the original's entry into the chosen folder wasn't confirmed
+// (issue #15, 22/11/2026). Name → path of all Windows known folders that have a path, built once.
 std::wstring KnownFolderByName(const std::wstring& name) {
     static std::mutex mu;
     static std::map<std::wstring, std::wstring> byName;
@@ -202,8 +202,8 @@ std::wstring KnownFolderByName(const std::wstring& name) {
                     if (SUCCEEDED(kf->GetPath(0, &path)) && path) {
                         DWORD a = GetFileAttributesW(path);
                         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
-                            // os nomes que a barra pode mostrar: o da pasta conhecida ("Desktop"), o da própria pasta
-                            // traduzido ("Área de Trabalho", que a barra usa) e o nome no disco
+                            // the names the bar may show: the known folder's ("Desktop"), the folder's own
+                            // translated ("Área de Trabalho", which the bar uses) and the name on disk
                             std::vector<std::wstring> nomes{ PathFindFileNameW(path) };
                             auto nome = [&](IShellItem* it) {
                                 PWSTR dn = nullptr;
@@ -214,7 +214,7 @@ std::wstring KnownFolderByName(const std::wstring& name) {
                             if (SUCCEEDED(kf->GetShellItem(0, IID_PPV_ARGS(&it)))) nome(it);
                             it = nullptr;
                             if (SUCCEEDED(SHCreateItemFromParsingName(path, nullptr, IID_PPV_ARGS(&it)))) nome(it);
-                            // o mesmo nome em duas (a Mesa do usuário e a pública): fica a do usuário
+                            // the same name in two (the user's Desktop and the public one): the user's wins
                             static const std::wstring perfil = [] { wchar_t p[MAX_PATH] = {}; GetEnvironmentVariableW(L"USERPROFILE", p, MAX_PATH); return std::wstring(p); }();
                             auto doUsuario = [&](const std::wstring& p) { return !perfil.empty() && !_wcsnicmp(p.c_str(), perfil.c_str(), perfil.size()); };
                             for (auto& n : nomes) {
@@ -238,9 +238,9 @@ std::wstring KnownFolderByName(const std::wstring& name) {
     return it == byName.end() ? L"" : it->second;
 }
 
-// Pasta onde a janela original está: a barra de endereço tem o texto "Endereço: C:\..." / "Address: ...".
-// porNome: a barra só trazia o nome (pasta especial) e o caminho veio de KnownFolderByName, que pode errar quando
-// duas pastas têm o mesmo nome ("Vídeos" do usuário e uma "Videos" dentro de Imagens do OneDrive).
+// Folder where the original window is: the address bar has the text "Endereço: C:\..." / "Address: ...".
+// byName: the bar only brought the name (special folder) and the path came from KnownFolderByName, which can be wrong when
+// two folders have the same name ("Vídeos" of the user and a "Videos" inside OneDrive Pictures).
 std::wstring CurrentFolder(HWND dlg, bool* porNome = nullptr) {
     struct C { std::wstring found, name; } c;
     EnumChildWindows(dlg, [](HWND w, LPARAM p) -> BOOL {
@@ -252,7 +252,7 @@ std::wstring CurrentFolder(HWND dlg, bool* porNome = nullptr) {
         std::wstring path = t.substr(colon + 2);
         DWORD a = GetFileAttributesW(path.c_str());
         if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) { ((C*)p)->found = path; return FALSE; }
-        if (((C*)p)->name.empty() && !path.empty()) ((C*)p)->name = path;  // pasta especial: só o nome
+        if (((C*)p)->name.empty() && !path.empty()) ((C*)p)->name = path;  // special folder: only the name
         return TRUE;
     }, (LPARAM)&c);
     if (c.found.empty() && !c.name.empty()) {
@@ -265,10 +265,10 @@ std::wstring CurrentFolder(HWND dlg, bool* porNome = nullptr) {
 }
 
 bool SameFolder(const std::wstring& a, const std::wstring& b);
-// Entra na pasta pela barra de endereço da janela original (a caixa de texto do "Address Band Root", que existe mesmo
-// escondida atrás do caminho em migalhas): texto + Enter, sem o OK. Issue #35 (Illustrator e outros da Adobe): com a
-// pasta no campo do nome + OK, o diálogo deles fechava e salvava "Sem título-1" na pasta de antes. true = a original
-// está na pasta; false = não deu (sem a barra, ou não entrou em 4 s): segue o jeito antigo.
+// Enters the folder via the original window's address bar (the text box of "Address Band Root", which exists even
+// hidden behind the breadcrumb path): text + Enter, without the OK. Issue #35 (Illustrator and other Adobe ones): with the
+// folder in the name field + OK, their dialog closed and saved "Sem título-1" in the previous folder. true = the original
+// is in the folder; false = it didn't work (no bar, or it didn't enter within 4 s): follow the old way.
 bool EntraPelaBarra(HWND dlg, const std::wstring& dir) {
     struct C { HWND combo = nullptr; } c;
     EnumChildWindows(dlg, [](HWND w, LPARAM p) -> BOOL {
@@ -306,7 +306,7 @@ bool SameFolder(const std::wstring& a, const std::wstring& b) {
 
 struct Request {
     HWND dlg, owner;
-    int mode = 0;  // 0 abrir, 1 salvar, 2 pasta
+    int mode = 0;  // 0 open, 1 save, 2 folder
     std::vector<std::pair<std::wstring, std::wstring>> types;
     int type = 0;
     std::wstring name, folder;
@@ -319,14 +319,14 @@ Request Read(HWND dlg) {
     std::wstring ok = Text(GetDlgItem(dlg, IDOK));
     for (auto& ch : ok) ch = towlower(ch);
     HWND combo = TypeCombo(dlg);
-    // o texto do OK no idioma do Windows: antes só "salv"/"save" e "pasta"/"folder", e no Windows em coreano
-    // ("저장(&S)", "폴더 선택") a janela de Salvar abria o Finder em modo Abrir: o nome digitado não valia e o OK
-    // só fazia o bipe (21/11/2026, salvar um arquivo pelo app do Claude)
+    // the OK text in the Windows language: before only "salv"/"save" and "pasta"/"folder", and on Korean Windows
+    // ("저장(&S)", "폴더 선택") the Save window opened the Finder in Open mode: the typed name didn't count and the OK
+    // just beeped (21/11/2026, saving a file through the Claude app)
     auto has = [&](std::initializer_list<const wchar_t*> ws) { for (auto w : ws) if (ok.find(w) != std::wstring::npos) return true; return false; };
     if (has({ L"salv", L"save", L"저장", L"保存", L"guard", L"enregistr", L"speicher", L"сохран", L"zapisz", L"kaydet" })) r.mode = 1;
     else if (has({ L"pasta", L"folder", L"폴더", L"フォルダー", L"文件夹", L"資料夾", L"carpeta", L"dossier", L"ordner", L"cartella", L"папк", L"klasör" }) || !combo) r.mode = 2;
-    if (combo) {  // "Imagens (*.png;*.jpg)" → descrição + padrões
-        // com tempo-limite, como o Text(): o combo é do programa que pediu a janela; ocupado, ele segurava o Shell
+    if (combo) {  // "Imagens (*.png;*.jpg)" → description + patterns
+        // with a timeout, like Text(): the combo belongs to the program that requested the window; busy, it held up the Shell
         auto cb = [&](UINT m, WPARAM w, LPARAM l) -> LRESULT {
             DWORD_PTR res = 0;
             return SendMessageTimeoutW(combo, m, w, l, SMTO_ABORTIFHUNG, g_textMs, &res) ? (LRESULT)res : CB_ERR;
@@ -349,10 +349,10 @@ Request Read(HWND dlg) {
         }
         r.type = std::max(0, (int)cb(CB_GETCURSEL, 0, 0));
     }
-    // Salvar pela estrutura, não só pelo texto do botão: a janela de Abrir do Windows sempre tem o campo do nome 1148
-    // (ComboBoxEx32); a de Salvar não tem, o nome fica num Edit 1001 dentro de FloatNotifySink. O botão nasce com o
-    // texto do modelo ("Abrir") e o programa troca depois; lido cedo, um "Salvar como" do navegador abria o Finder
-    // em modo Abrir (issue #8, 21/11/2026), e em outros idiomas ("Guardar", "Speichern") a palavra não batia.
+    // Save detected by structure, not just by the button text: the Windows Open window always has the name field 1148
+    // (ComboBoxEx32); the Save one doesn't, the name sits in an Edit 1001 inside FloatNotifySink. The button is born with the
+    // template text ("Abrir") and the program swaps it later; read early, a browser's "Save as" opened the Finder
+    // in Open mode (issue #8, 21/11/2026), and in other languages ("Guardar", "Speichern") the word didn't match.
     if (r.mode == 0 && !Item(dlg, 1148) && !Item(dlg, 1152)) { HWND e, t; FloatCombos(dlg, e, t); if (e) r.mode = 1; }
     if (!NameEdit(dlg) && FolderEdit(dlg)) r.mode = 2;
     r.name = NameEdit(dlg) ? Text(NameEdit(dlg)) : L"";
@@ -365,7 +365,7 @@ std::wstring g_lastSaved;
 ULONGLONG g_lastSavedAt = 0;
 
 void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) {
-    if (!IsWindow(r.dlg)) return;  // o programa já fechou a janela
+    if (!IsWindow(r.dlg)) return;  // the program already closed the window
     if (paths.empty()) { PostMessageW(r.dlg, WM_COMMAND, IDCANCEL, 0); return; }
     g_textMs = 2000;
     Responde(r.dlg, 10000);
@@ -377,22 +377,22 @@ void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) 
     HWND edit = NameEdit(r.dlg);
     if (!edit) edit = FolderEdit(r.dlg);
     std::wstring value = paths[0];
-    if (paths.size() > 1) {  // vários: entra na pasta e depois lista os nomes entre aspas
+    if (paths.size() > 1) {  // several: enters the folder and then lists the names in quotes
         std::wstring dir = paths[0].substr(0, paths[0].find_last_of(L'\\'));
         PoeTexto(r.dlg, edit, dir);
         SendMessageTimeoutW(r.dlg, WM_COMMAND, IDOK, 0, SMTO_NORMAL, 10000, nullptr);
         value.clear();
         for (auto& p : paths) value += L"\"" + std::wstring(PathFindFileNameW(p.c_str())) + L"\" ";
     } else if (r.mode != 2 && edit == NameEdit(r.dlg)) {
-        // Um só: a original entra antes na pasta escolhida e recebe só o nome. Com o caminho inteiro no campo ela
-        // salva certo, mas continua "na" pasta onde abriu, e programas que montam o destino com GetFolder +
-        // GetFileName (Photoshop, Figma: issue #15, 21/11/2026) gravavam na pasta inicial, não na escolhida.
+        // Just one: the original first enters the chosen folder and receives only the name. With the whole path in the field it
+        // saves correctly, but stays "in" the folder where it opened, and programs that build the destination with GetFolder +
+        // GetFileName (Photoshop, Figma: issue #15, 21/11/2026) wrote to the initial folder, not the chosen one.
         size_t cut = paths[0].find_last_of(L'\\');
         std::wstring dir = cut == std::wstring::npos ? L"" : paths[0].substr(0, cut);
         if (dir.size() == 2) dir += L'\\';
-        // Já "na" pasta escolhida só vale com o caminho lido na barra: pelo nome (pasta especial) pode ser outra de
-        // mesmo nome, e aí o arquivo ia para a pasta errada com o nome errado (ScreenRec: salvava uma pasta acima,
-        // com o nome original; issue #8, 23/11/2026). Entrar de novo na mesma pasta não faz mal.
+        // Already "in" the chosen folder only counts with the path read on the bar: by name (special folder) it may be another one of
+        // the same name, and then the file went to the wrong folder with the wrong name (ScreenRec: saved one folder up,
+        // with the original name; issue #8, 23/11/2026). Entering the same folder again does no harm.
         bool porNome = false;
         std::wstring atual = CurrentFolder(r.dlg, &porNome);
         bool jaNela = !porNome && SameFolder(atual, dir);
@@ -407,18 +407,18 @@ void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) 
             PoeTexto(r.dlg, edit, dir);
             SendMessageTimeoutW(r.dlg, WM_COMMAND, IDOK, (LPARAM)GetDlgItem(r.dlg, IDOK), SMTO_NORMAL, 10000, nullptr);
             bool entrou = false;
-            ULONGLONG ate = GetTickCount64() + 10000;  // pasta do OneDrive/rede e programa ocupado podem demorar
+            ULONGLONG ate = GetTickCount64() + 10000;  // OneDrive/network folder and a busy program may take a while
             while (IsWindow(r.dlg) && !entrou && GetTickCount64() < ate) { Sleep(40); if (Responde(r.dlg, 2000)) entrou = SameFolder(CurrentFolder(r.dlg), dir); }
             if (!IsWindow(r.dlg)) return;
-            if (entrou) value = PathFindFileNameW(paths[0].c_str());  // sem confirmar a pasta, segue com o caminho inteiro
+            if (entrou) value = PathFindFileNameW(paths[0].c_str());  // without confirming the folder, it goes on with the whole path
             Log(L"  original na pasta escolhida: %ls (está em '%ls')", entrou ? L"sim" : L"não (vai o caminho inteiro)", CurrentFolder(r.dlg).c_str());
         }
     }
-    // a janela pode refazer o campo do nome ao trocar de pasta: o de antes já não vale
+    // the window may recreate the name field when changing folder: the previous one no longer counts
     Responde(r.dlg, 10000);
     if (HWND e2 = NameEdit(r.dlg); e2 && e2 != edit && r.mode != 2) { Log(L"  o campo do nome mudou ao trocar de pasta"); edit = e2; }
-    // Só o nome: confere de novo que a original continua na pasta escolhida (o programa pode trocar a pasta ao mudar o
-    // tipo ou ao recriar o campo). Se saiu, vai o caminho inteiro.
+    // Only the name: checks again that the original is still in the chosen folder (the program may change the folder when changing the
+    // type or recreating the field). If it left, the whole path goes.
     if (r.mode == 1 && paths.size() == 1 && value.find(L'\\') == std::wstring::npos) {
         std::wstring dir = paths[0].substr(0, paths[0].find_last_of(L'\\'));
         if (dir.size() == 2) dir += L'\\';
@@ -426,14 +426,14 @@ void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) 
         if (!SameFolder(atual, dir)) { Log(L"  a original saiu da pasta escolhida ('%ls'): vai o caminho inteiro", atual.c_str()); value = paths[0]; }
     }
     bool nomeOk = PoeTexto(r.dlg, edit, value);
-    if (!nomeOk) {  // o campo pode ter sido refeito: procura de novo e tenta mais uma vez
+    if (!nomeOk) {  // the field may have been recreated: search again and try once more
         Responde(r.dlg, 5000);
         if (HWND e3 = r.mode != 2 ? NameEdit(r.dlg) : nullptr; e3) edit = e3;
         nomeOk = PoeTexto(r.dlg, edit, value);
     }
     if (!nomeOk) Log(L"  o campo do nome não ficou com o escolhido ('%ls')", Text(edit).c_str());
-    // O programa pode trocar o nome DEPOIS, ao tratar a mudança de pasta ou de tipo (o Illustrator põe de volta
-    // "Sem título-1": issue #35, 23/11/2026). O nome tem que ficar igual em 3 conferências seguidas (~300 ms) antes do OK.
+    // The program may change the name AFTERWARDS, when handling the folder or type change (Illustrator puts back
+    // "Sem título-1": issue #35, 23/11/2026). The name must stay equal across 3 consecutive checks (~300 ms) before the OK.
     if (nomeOk && r.mode != 2) {
         int iguais = 0, refeitos = 0;
         for (int i = 0; i < 25 && iguais < 3 && IsWindow(r.dlg); i++) {
@@ -449,20 +449,20 @@ void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) 
     }
     if (!IsWindow(r.dlg)) return;
     PostMessageW(r.dlg, WM_COMMAND, IDOK, (LPARAM)GetDlgItem(r.dlg, IDOK));
-    // A original (fora da tela) pode abrir uma pergunta depois do OK: "já existe, substituir?" ou um aviso de nome
-    // inválido, que nascia fora da tela junto: o programa ficava travado até alguém apertar Esc (Firefox, issue #8,
-    // 21/11/2026). Caixas de mensagem (#32770) viram o alerta do Mac no meio da tela (alertas.cpp, que agora não usa
-    // mais o lugar da original quando ela está fora da tela); qualquer outra vem para o meio da tela, à frente.
+    // The original (off-screen) may open a question after the OK: "already exists, replace?" or an invalid-name
+    // warning, which was born off-screen along with it: the program stayed stuck until someone pressed Esc (Firefox, issue #8,
+    // 21/11/2026). Message boxes (#32770) become the Mac alert in the middle of the screen (alertas.cpp, which no longer uses
+    // the original's place when it is off-screen); any other comes to the middle of the screen, in front.
     bool reenviou = false;
     for (int i = 0; i < 60 && IsWindow(r.dlg); i++) {
         Sleep(50);
         HWND pop = GetWindow(r.dlg, GW_ENABLEDPOPUP);
         if (!pop || pop == r.dlg) {
-            // escolher pasta (VS Code "Abrir Pasta", issue #8): com o caminho de uma pasta no campo, o OK da original
-            // entra nela em vez de devolvê-la e a janela continuava aberta fora da tela (o programa não fazia nada).
-            // Já dentro da pasta, o campo vazio + OK escolhe a pasta atual. Só depois de ela estar MESMO na pasta
-            // escolhida: com 400 ms fixos, numa pasta que demora a abrir (OneDrive, rede, PC mais lento) o OK ia antes
-            // e o programa recebia a pasta onde a janela abriu (Illustrator, Figma, Photoshop: issue #15, 22/11/2026).
+            // choose folder (VS Code "Open Folder", issue #8): with a folder's path in the field, the original's OK
+            // enters it instead of returning it and the window stayed open off-screen (the program did nothing).
+            // Already inside the folder, the empty field + OK chooses the current folder. Only after it is REALLY in the chosen
+            // folder: with fixed 400 ms, in a folder that takes long to open (OneDrive, network, slower PC) the OK went earlier
+            // and the program received the folder where the window opened (Illustrator, Figma, Photoshop: issue #15, 22/11/2026).
             if (r.mode == 2 && !reenviou && i >= 4 && Responde(r.dlg, 5000) && (SameFolder(CurrentFolder(r.dlg), paths[0]) || i >= 50)) {
                 reenviou = true;
                 Log(L"  a original entrou na pasta: confirma a pasta atual (%ls)", SameFolder(CurrentFolder(r.dlg), paths[0]) ? L"a escolhida" : L"não confirmada");
@@ -485,8 +485,8 @@ void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) 
     }
 }
 
-// O programa aceita vários arquivos? A lista de itens da janela original diz (SelectionPattern).
-// Sem isto o Finder recebia sempre "um só" e o envio de vários ficava com o primeiro.
+// Does the program accept several files? The item list of the original window tells (SelectionPattern).
+// Without this the Finder always received "just one" and sending several kept only the first.
 bool AllowsMultiple(HWND dlg) {
     bool multi = false;
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -522,9 +522,9 @@ bool AllowsMultiple(HWND dlg) {
     return multi;
 }
 
-// Nativo (Shell dentro do explorer): o Finder em modo escolher roda numa thread do próprio explorer, pela
-// MacDialogo.dll (a mesma que troca o Abrir/Salvar dentro dos programas), sem WacOSFinder.exe. Uma thread
-// só, sempre a mesma (a janela do escolher mora nela); um pedido de cada vez. -1 = indisponível.
+// Native (Shell inside explorer): the Finder in choose mode runs on a thread of explorer itself, via
+// MacDialogo.dll (the same one that swaps Open/Save inside programs), without WacOSFinder.exe. A single
+// thread, always the same (the choose window lives in it); one request at a time. -1 = unavailable.
 struct PedidoEmbutido { std::wstring args; int code = -1; HANDLE done = nullptr; };
 PedidoEmbutido* g_pedido;
 HANDLE g_evPedido;
@@ -542,7 +542,7 @@ int Embutido(HWND dlg, const std::wstring& args) {
         std::thread([] {
             g_embTid = GetCurrentThreadId();
             OleInitialize(nullptr);
-            for (;;) {  // espera pedidos sem deixar de atender mensagens (a janela escondida recebe avisos do sistema)
+            for (;;) {  // waits for requests without ceasing to handle messages (the hidden window receives system notices)
                 DWORD w = MsgWaitForMultipleObjects(1, &g_evPedido, FALSE, INFINITE, QS_ALLINPUT);
                 if (w == WAIT_OBJECT_0) {
                     if (PedidoEmbutido* p = g_pedido) { p->code = g_escolher(p->args.c_str()); SetEvent(p->done); }
@@ -562,7 +562,7 @@ int Embutido(HWND dlg, const std::wstring& args) {
     SetEvent(g_evPedido);
     bool fechou = false;
     while (WaitForSingleObject(p.done, 250) == WAIT_TIMEOUT)
-        if (!fechou && (!IsWindow(dlg) || g_stopping)) {  // o programa desistiu (ou o Shell está saindo): cancela
+        if (!fechou && (!IsWindow(dlg) || g_stopping)) {  // the program gave up (or the Shell is exiting): cancel
             for (HWND w = FindWindowW(L"ArquivosEscolher", nullptr); w; w = FindWindowExW(nullptr, w, L"ArquivosEscolher", nullptr))
                 if (GetWindowThreadProcessId(w, nullptr) == g_embTid) PostMessageW(w, WM_CLOSE, 0, 0);
             fechou = true;
@@ -590,9 +590,9 @@ void Serve(Request r) {
     wchar_t tmp[MAX_PATH], res[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     GetTempFileNameW(tmp, L"dlg", 0, res);
-    // aspas do jeito que o CommandLineToArgvW do Finder entende: barras antes de aspa dobram e aspas internas são
-    // escapadas. Só pôr aspas em volta quebrava tudo com uma pasta "D:\" (a barra escapava a aspa) ou um nome com
-    // aspas: o Finder abria como janela comum, na pasta do usuário, sem o Salvar (issue #19, Dia Browser, 21/11/2026)
+    // quotes the way the Finder's CommandLineToArgvW understands: backslashes before a quote double and inner quotes are
+    // escaped. Just wrapping in quotes broke everything with a "D:\" folder (the backslash escaped the quote) or a name with
+    // quotes: the Finder opened as a common window, in the user's folder, without the Save (issue #19, Dia Browser, 21/11/2026)
     auto q = [](const std::wstring& s) {
         std::wstring r = L"\""; size_t bs = 0;
         for (wchar_t c : s) {
@@ -606,8 +606,8 @@ void Serve(Request r) {
     std::wstring start = r.folder;
     if (start.empty()) { PWSTR d = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &d))) { start = d; CoTaskMemFree(d); } }
     std::wstring cmd = q(finder) + L" " + q(start) + L" --lista --escolher " + (r.mode == 1 ? L"salvar" : r.mode == 2 ? L"pasta" : L"abrir");
-    if (r.mode == 1) cmd += L" --sem-confirmar";  // quem confirma a substituição é a janela original (vira o alerta do Mac, alertas.cpp)
-    if (r.mode == 0 && AllowsMultiple(r.dlg)) cmd += L" --multi";  // vários arquivos de uma vez (upload do navegador etc.)
+    if (r.mode == 1) cmd += L" --sem-confirmar";  // the one that confirms the replacement is the original window (it becomes the Mac alert, alertas.cpp)
+    if (r.mode == 0 && AllowsMultiple(r.dlg)) cmd += L" --multi";  // several files at once (browser upload etc.)
     if (!r.types.empty() && r.mode != 2) {
         std::wstring t;
         for (auto& [d, sp] : r.types) { if (!t.empty()) t += L"||"; t += d + L"|" + sp; }
@@ -621,9 +621,9 @@ void Serve(Request r) {
     PROCESS_INFORMATION pi{};
     std::vector<std::wstring> paths;
     int type = -1;
-    // Direto para o Finder reserva (já aberto e escondido): sem abrir um processo só para repassar o
-    // pedido a ele, a janela aparece na hora. Sem reserva, abre o Finder como antes.
-    int embutido = shell::nativo ? Embutido(r.dlg, cmd.substr(q(finder).size() + 1)) : -1;  // nativo: aqui no explorer
+    // Straight to the reserve Finder (already open and hidden): without opening a process just to hand the
+    // request to it, the window appears immediately. Without a reserve, it opens the Finder as before.
+    int embutido = shell::nativo ? Embutido(r.dlg, cmd.substr(q(finder).size() + 1)) : -1;  // native: here in explorer
     if (embutido >= 0) Log(L"  embutido no explorer (%d)", embutido);
     HANDLE proc = nullptr; HWND spare = shell::nativo ? nullptr : FindWindowW(L"ArquivosJanela", L"\u200BArquivosReserva");
     if (spare) {
@@ -632,8 +632,8 @@ void Serve(Request r) {
         AllowSetForegroundWindow(rpid);
         COPYDATASTRUCT cd{ 0x41525156 /*'ARQV'*/, (DWORD)((cmd.size() + 1) * sizeof(wchar_t)), (void*)cmd.c_str() };
         DWORD_PTR ok = 0;
-        // Reserva ocupada (ainda se preparando): o pedido fica na fila dela e é atendido depois. Esgotar o tempo
-        // não é recusa; antes abria outro Finder e apareciam DUAS janelas de salvar no Ableton (16/11/2026).
+        // Reserve busy (still preparing): the request stays in its queue and is served later. Timing out
+        // isn't a refusal; before, another Finder opened and TWO save windows appeared in Ableton (16/11/2026).
         if (proc) {
             SetLastError(0);
             LRESULT sent = SendMessageTimeoutW(spare, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &ok);
@@ -674,12 +674,12 @@ void Serve(Request r) {
                 fclose(f);
             }
         }
-    } else {  // sem Finder: devolve a janela original para a tela
+    } else {  // no Finder: returns the original window to the screen
         SetWindowPos(r.dlg, nullptr, 100, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         SetLayeredWindowAttributes(r.dlg, 0, 255, LWA_ALPHA);
     }
     DeleteFileW(res);
-    if (g_stopping) return;  // a original já foi devolvida à tela por Stop: fica com o usuário
+    if (g_stopping) return;  // the original was already returned to the screen by Stop: it stays with the user
     Finish(r, paths, type);
     Log(L"  %ls", paths.empty() ? L"cancelado" : paths[0].c_str());
     std::lock_guard<std::mutex> lk(g_mu);
@@ -691,9 +691,9 @@ void Serve(Request r) {
 
 void CALLBACK OnDialog(HWINEVENTHOOK, DWORD ev, HWND hwnd, LONG obj, LONG child, DWORD, DWORD);
 
-// Janelas montadas pelo próprio programa (GetSaveFileName com modelo, ex.: o Ableton) ganham a área do
-// Explorador e o campo do nome um pouco DEPOIS de aparecer: na primeira olhada ainda não são "de
-// arquivos". Ficam invisíveis e são olhadas de novo a cada 15 ms por até 600 ms.
+// Windows built by the program itself (GetSaveFileName with a template, e.g. Ableton) gain the Explorer
+// area and the name field a bit AFTER appearing: at first glance they aren't yet "file"
+// ones. They stay invisible and are looked at again every 15 ms for up to 600 ms.
 std::map<HWND, DWORD> g_recheck;
 UINT_PTR g_recheckTimer;
 void CALLBACK RecheckTimer(HWND, UINT, UINT_PTR, DWORD) {
@@ -727,9 +727,9 @@ void CALLBACK OnDialog(HWINEVENTHOOK, DWORD ev, HWND hwnd, LONG obj, LONG child,
     if (wcscmp(cls, L"#32770")) return;
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
     if (pid == g_selfPid) return;
-    // Seletor dos apps da Loja (PickerHost.exe, ex.: "Adicionar exclusão" da Segurança do Windows): a resposta
-    // escrita no diálogo não volta para o app, e o original escondido deixava a janela do app desativada (não
-    // dava para clicar, 09/11/2026). Fica o diálogo do Windows.
+    // Store apps picker (PickerHost.exe, e.g. "Add exclusion" of Windows Security): the answer
+    // written in the dialog doesn't come back to the app, and the hidden original left the app window disabled (couldn't
+    // click, 09/11/2026). The Windows dialog stays.
     {
         static std::map<DWORD, bool> picker;
         auto it = picker.find(pid);
@@ -745,18 +745,18 @@ void CALLBACK OnDialog(HWINEVENTHOOK, DWORD ev, HWND hwnd, LONG obj, LONG child,
         }
         if (it->second) return;
     }
-    if (ev == EVENT_OBJECT_CREATE) {  // nasce invisível até sabermos o que é
+    if (ev == EVENT_OBJECT_CREATE) {  // born invisible until we know what it is
         if (GetKeyState(VK_SHIFT) & 0x8000) return;
         Veil(hwnd);
         if (!g_veilTimer) g_veilTimer = SetTimer(nullptr, 0, 120, VeilTimer);
         return;
     }
     if (!IsFileDialog(hwnd)) {
-        // tem os controles do modelo das janelas de arquivos (lista 1120, textos 1091...): ainda montando, olha
-        // de novo; caixas de mensagem e outros diálogos não esperam
+        // it has the controls of the file windows template (list 1120, texts 1091...): still being built, look
+        // again; message boxes and other dialogs don't wait
         if (GetDlgItem(hwnd, IDOK) && (GetDlgItem(hwnd, 1120) || GetDlgItem(hwnd, 1091) || HasChildClass(hwnd, L"DUIViewWndClassName")) && !g_recheck.count(hwnd) && !(GetKeyState(VK_SHIFT) & 0x8000)) {
             if (!g_veiled.count(hwnd)) Veil(hwnd);
-            if (auto v = g_veiled.find(hwnd); v != g_veiled.end()) v->second.at = GetTickCount();  // o VeilTimer não solta antes
+            if (auto v = g_veiled.find(hwnd); v != g_veiled.end()) v->second.at = GetTickCount();  // the VeilTimer doesn't release it earlier
             g_recheck[hwnd] = GetTickCount();
             if (!g_recheckTimer) g_recheckTimer = SetTimer(nullptr, 0, 15, RecheckTimer);
             return;
@@ -764,17 +764,17 @@ void CALLBACK OnDialog(HWINEVENTHOOK, DWORD ev, HWND hwnd, LONG obj, LONG child,
         if (!g_recheck.count(hwnd)) Unveil(hwnd);
         return;
     }
-    if (GetKeyState(VK_SHIFT) & 0x8000) { Unveil(hwnd); return; }  // escape: a janela original
+    if (GetKeyState(VK_SHIFT) & 0x8000) { Unveil(hwnd); return; }  // escape: the original window
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_busy.count(hwnd)) return;
         g_busy.insert(hwnd);
     }
     Request r = Read(hwnd);
-    Mark(hwnd, true);  // a barra do Mac do programa some com ela
+    Mark(hwnd, true);  // the program's Mac bar goes away with it
     RECT orig{}; GetWindowRect(hwnd, &orig);
     if (orig.left > -30000) { std::lock_guard<std::mutex> lk(g_mu); g_origPos[hwnd] = orig; }
-    // tira a original da tela; se não der (programa elevado), ela fica
+    // takes the original off the screen; if it can't (elevated program), it stays
     if (!SetWindowPos(hwnd, nullptr, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
         { std::lock_guard<std::mutex> lk(g_mu); g_busy.erase(hwnd); }
         Unveil(hwnd);
@@ -798,8 +798,8 @@ void dialogs::Start() {
     g_objHook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, nullptr, OnDialog, 0, 0,
                                 WINEVENT_OUTOFCONTEXT | shell::SemProprio());
     Log(L"diálogos por fora: %ls", g_hook ? L"ok" : L"falhou");
-    // janelas de abrir/salvar que já estavam abertas (abertas enquanto o Shell reiniciava, ou deixadas fora
-    // da tela por um Shell que caiu no meio): o Finder atende agora
+    // open/save windows that were already open (opened while the Shell was restarting, or left off
+    // the screen by a Shell that crashed midway): the Finder serves them now
     std::vector<HWND> open;
     EnumWindows([](HWND h, LPARAM l) -> BOOL {
         DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
@@ -820,9 +820,9 @@ void dialogs::Stop() {
     g_hook = g_objHook = nullptr;
     std::vector<HWND> all;
     for (auto& [h, v] : g_veiled) all.push_back(h);
-    for (HWND h : all) Unveil(h);  // nada fica invisível quando o shell sai
-    // as que estavam sendo atendidas voltam para a tela (senão o app fica com uma janela invisível e
-    // parece travado) e o Finder delas fecha
+    for (HWND h : all) Unveil(h);  // nothing stays invisible when the shell exits
+    // those being served come back to the screen (otherwise the app has an invisible window and
+    // seems stuck) and their Finder closes
     std::lock_guard<std::mutex> lk(g_mu);
     for (HWND h : g_busy) {
         if (!IsWindow(h)) continue;

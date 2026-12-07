@@ -1,6 +1,6 @@
-// Barra de menus no topo, como no macOS Sequoia: logo (menu do sistema), nome do app ativo em
-// negrito, menus do app; à direita os ícones de status (bandeja), rede, Spotlight, Central de
-// Controle e relógio. Ver docs/dock-e-barra-de-menus.md.
+// Menu bar at the top, like on macOS Sequoia: logo (system menu), active app name in
+// bold, the app's menus; on the right the status icons (tray), network, Spotlight, Control
+// Center and clock. See docs/dock-e-barra-de-menus.md.
 #include "shell.h"
 #include "../comum/simbolos.h"
 static const wchar_t* IconePC() { return shell::Setting(L"sobre_mac", L"pc") == L"macstudio" ? L"pack:macstudio" : L"sym:pc"; }
@@ -34,17 +34,17 @@ static const wchar_t* IconePC() { return shell::Setting(L"sobre_mac", L"pc") == 
 #include "../comum/idioma.h"
 #include "../comum/jogos.h"
 
-static bool Desligada();       // barra_desligada (issue #179; mais abaixo)
-static bool g_desligouBarra;   // a barra foi escondida pelo barra_desligada (BarraVolta só devolve nesse caso)
-static void BarraVolta();      // a opção foi desligada: a barra volta (mais abaixo)
-static void TiqueOcultar();  // ocultar a barra automaticamente (mais abaixo, fora do namespace)
+static bool Desligada();       // barra_desligada (issue #179; further below)
+static bool g_desligouBarra;   // the bar was hidden by barra_desligada (BarraVolta only brings it back in that case)
+static void BarraVolta();      // the option was turned off: the bar comes back (further below)
+static void TiqueOcultar();  // hide the bar automatically (further below, outside the namespace)
 namespace {
 
-const float BAR_PT_SEQUOIA = 26;  // altura da barra (telas sem entalhe; um pouco maior que os 24 pt do Mac, para telas grandes)
-// Tahoe: 30 pt, medido no macOS 26 (guia macOS26-Theme-Reference, seções 13 e 35: frame.maxY − visibleFrame.maxY)
-// Leopard: 22 pt, a barra do Mac OS X 10.5
-// issue #68: Ajustes > Central de Controle > "Altura da barra de menus" (barra_altura = menor | padrao | maior): -3 ou
-// +6 pt sobre a do tema. Lida no máximo uma vez por segundo (o BAR_PT é usado a cada desenho).
+const float BAR_PT_SEQUOIA = 26;  // bar height (screens without a notch; a bit taller than the Mac's 24 pt, for large screens)
+// Tahoe: 30 pt, measured on macOS 26 (macOS26-Theme-Reference guide, sections 13 and 35: frame.maxY − visibleFrame.maxY)
+// Leopard: 22 pt, the Mac OS X 10.5 bar
+// issue #68: Settings > Control Center > "Menu bar height" (barra_altura = menor | padrao | maior): -3 or
+// +6 pt over the theme's. Read at most once per second (BAR_PT is used on every draw).
 static float BarExtra() {
     static float v = 0; static ULONGLONG quando = 0;
     if (!quando || GetTickCount64() - quando > 1000) {
@@ -55,38 +55,38 @@ static float BarExtra() {
     return v;
 }
 #define BAR_PT ((liquid::On() ? 30.f : liquid::Leopard() ? 22.f : BAR_PT_SEQUOIA) + BarExtra())
-const float PAD_SEQUOIA = 10;     // espaço de cada lado de um ícone de status (Mac: ~10 pt, um item a cada ~38 pt)
-// Tahoe (guia, seção 35): cada item da direita = o ícone + ~8 pt de respiro de cada lado (31–42 pt por item)
+const float PAD_SEQUOIA = 10;     // space on each side of a status icon (Mac: ~10 pt, one item every ~38 pt)
+// Tahoe (guide, section 35): each item on the right = the icon + ~8 pt of breathing room on each side (31–42 pt per item)
 #define PAD (liquid::On() ? 8.f : PAD_SEQUOIA)
 
-bool g_overflow;  // macOS 27: algum ícone da bandeja não coube na barra (mostra a »)
+bool g_overflow;  // macOS 27: some tray icon didn't fit in the bar (shows the »)
 enum Kind { K_LOGO, K_APP, K_MENU, K_TRAY, K_NET, K_SPOT, K_CC, K_CLOCK, K_LETRA, K_MORE, K_BATT, K_SOUND, K_BT, K_INPUT, K_SIRI, K_STATS };
 struct Hit { D2D1_RECT_F r; Kind kind; int index; };
 
-HWND g_bar, g_owner;            // g_bar: a barra do monitor principal
-// Uma barra em cada monitor (como no Mac), todas com o mesmo conteúdo. Cada uma tem a sua superfície e os
-// seus itens clicáveis; g_cur é a que está sendo desenhada/clicada agora (nullptr = a principal), e g_s/g_hits
-// apontam para as dela.
+HWND g_bar, g_owner;            // g_bar: the primary monitor's bar
+// One bar per monitor (like on the Mac), all with the same content. Each one has its own surface and its
+// clickable items; g_cur is the one being drawn/clicked right now (nullptr = the primary), and g_s/g_hits
+// point to its own.
 struct BarState { ui::Surface s; std::vector<Hit> hits; };
 std::map<HWND, BarState> g_state;
-std::vector<HWND> g_extras;     // barras dos outros monitores
+std::vector<HWND> g_extras;     // bars of the other monitors
 HWND g_cur, g_openBar;
 HWND Cur() { return g_cur ? g_cur : g_bar; }
 #define g_s (g_state[Cur()].s)
 #define g_hits (g_state[Cur()].hits)
-int g_open = -1;                 // índice em g_hits do item com menu aberto (na barra g_openBar)
-int g_vaoE = 0, g_vaoD = 0;      // barra embaixo: o trecho do Dock na linha dela (px da janela da barra); 0-0 = em cima
-HWND g_fg;                       // janela do app ativo (fora as nossas)
+int g_open = -1;                 // index in g_hits of the item with an open menu (in the g_openBar bar)
+int g_vaoE = 0, g_vaoD = 0;      // bar at the bottom: the Dock's stretch on its line (px of the bar window); 0-0 = on top
+HWND g_fg;                       // active app window (excluding ours)
 std::wstring g_appName = L"Finder";
-std::vector<std::wstring> g_titles;   // menus do app ativo
-std::vector<int> g_hmenuIndices;    // índice real no HMENU para cada título visível
-HMENU g_hmenu;                   // menu Win32 real do app (se tiver)
+std::vector<std::wstring> g_titles;   // menus of the active app
+std::vector<int> g_hmenuIndices;    // real index in the HMENU for each visible title
+HMENU g_hmenu;                   // the app's real Win32 menu (if any)
 bool g_finderActive = true;
-bool g_onDesktop = true;         // mesa/tela inicial ativa (sem janela de app na frente)
+bool g_onDesktop = true;         // desktop/home screen active (no app window in front)
 IDWriteTextFormat *g_tf, *g_tfBold, *g_tfIcon, *g_tfBadge;
 
-// Como no Mac, a barra mostra pouca coisa: os ícones de bandeja só aparecem se o usuário fixar
-// ("Mostrar na barra de menus"); os outros ficam na lista da setinha. Guardados pelo nome (dica).
+// Like on the Mac, the bar shows little: the tray icons only appear if the user pins them
+// ("Show in menu bar"); the others stay in the arrow's list. Saved by name (tip).
 std::vector<std::wstring> Shown() {
     std::vector<std::wstring> v;
     std::wstring s = shell::Setting(L"barra_icones", L"");
@@ -95,9 +95,9 @@ std::vector<std::wstring> Shown() {
     if (a < s.size()) v.push_back(s.substr(a));
     return v;
 }
-// Apps Electron (Discord) põem o ícone sem dica: aparecia "(sem nome)" na lista e não dava para fixar, porque o nome
-// vazio some ao ler barra_icones (issue #30). Sem dica vale o nome do programa dono (Discord.exe -> Discord): é estável
-// e sai sem ler o disco. Guardado por janela e processo (o número de uma janela fechada pode voltar em outro app).
+// Electron apps (Discord) set the icon without a tip: "(sem nome)" appeared in the list and it couldn't be pinned, because the
+// empty name disappears when reading barra_icones (issue #30). Without a tip, the owning program's name is used (Discord.exe -> Discord): it's stable
+// and comes without reading the disk. Cached per window and process (a closed window's number can come back in another app).
 std::wstring ProgramaDoIcone(HWND h) {
     DWORD pid = 0;
     if (!h || !GetWindowThreadProcessId(h, &pid) || !pid) return L"";
@@ -118,15 +118,15 @@ std::wstring ProgramaDoIcone(HWND h) {
     if (nomes.size() > 256) nomes.clear();
     return nomes[chave] = nome;
 }
-std::wstring TrayKey(const TrayIcon& t) {  // nome estável: a dica até a primeira quebra de linha ou ":"; sem dica, o programa
+std::wstring TrayKey(const TrayIcon& t) {  // stable name: the tip up to the first line break or ":"; without a tip, the program
     std::wstring k = t.tip.substr(0, t.tip.find_first_of(L"\r\n:"));
     while (!k.empty() && k.back() == L' ') k.pop_back();
     return k.empty() ? ProgramaDoIcone(t.hwnd) : k;
 }
-// A chave que se guarda desde o issue #237: "@programa" (mais "#{GUID}" quando o ícone tem GUID). Apps que trocam a dica
-// enquanto rodam (Vikey: "Vikey", "Vikey – Tiếng Việt", "Vikey – English") voltavam para a setinha a cada troca, porque a
-// chave era a dica. O uid fica de fora: alguns apps sorteiam um a cada vez que abrem (MSI Afterburner). As chaves antigas
-// (a dica) continuam valendo até o ícone ser fixado de novo.
+// The key stored since issue #237: "@programa" (plus "#{GUID}" when the icon has a GUID). Apps that change the tip
+// while running (Vikey: "Vikey", "Vikey – Tiếng Việt", "Vikey – English") went back to the arrow on every change, because the
+// key was the tip. The uid is left out: some apps randomize one every time they open (MSI Afterburner). The old keys
+// (the tip) remain valid until the icon is pinned again.
 std::wstring TrayId(const TrayIcon& t) {
     std::wstring p = ProgramaDoIcone(t.hwnd);
     if (p.empty()) return L"";
@@ -138,7 +138,7 @@ std::wstring TrayId(const TrayIcon& t) {
     return L"@" + p;
 }
 bool IsShown(const TrayIcon& t) {
-    if (shell::Setting(L"barra_icones_todos", L"0") == L"1") return true;  // Central de Controle: "Sempre na barra de menus"
+    if (shell::Setting(L"barra_icones_todos", L"0") == L"1") return true;  // Control Center: "Always in the menu bar"
     std::wstring k = TrayKey(t), id = TrayId(t);
     for (auto& s : Shown()) if (!_wcsicmp(s.c_str(), k.c_str()) || (!id.empty() && !_wcsicmp(s.c_str(), id.c_str()))) return true;
     return false;
@@ -163,7 +163,7 @@ std::wstring Clean(const wchar_t* s, std::wstring* shortcut = nullptr) {
     return out;
 }
 
-// ---- teclas para os menus genéricos (apps sem menu Win32): mandadas ao app ativo
+// ---- keys for the generic menus (apps without a Win32 menu): sent to the active app
 void SendKeys(std::initializer_list<WORD> keys) {
     std::vector<INPUT> in;
     for (WORD k : keys) { INPUT i{ INPUT_KEYBOARD }; i.ki.wVk = k; in.push_back(i); }
@@ -172,7 +172,7 @@ void SendKeys(std::initializer_list<WORD> keys) {
 }
 
 struct KeyCmd { int id; const wchar_t* label; const wchar_t* shortcut; std::initializer_list<WORD> keys; };
-// ids 1000+: atalhos de teclado mandados ao app
+// ids 1000+: keyboard shortcuts sent to the app
 const KeyCmd g_keyCmds[] = {
     { 1001, L"Nova Janela", L"Ctrl+N", { VK_CONTROL, 'N' } },
     { 1002, L"Abrir…", L"Ctrl+O", { VK_CONTROL, 'O' } },
@@ -200,7 +200,7 @@ const KeyCmd g_keyCmds[] = {
     { 1042, L"Pasta Superior", L"Ctrl+↑", { VK_CONTROL, VK_UP } },
     { 1043, L"Ir para a Pasta…", L"Ctrl+Shift+G", { VK_CONTROL, VK_SHIFT, 'G' } },
     { 1051, L"Ajustes…", L"Ctrl+,", { VK_CONTROL, VK_OEM_COMMA } },
-    // menus próprios dos apps sem menu Win32 (AppMenus): os atalhos do Windows de cada um
+    // the apps' own menus for apps without a Win32 menu (AppMenus): each one's Windows shortcuts
     { 5001, L"Nova Janela Anônima", L"Ctrl+Shift+N", { VK_CONTROL, VK_SHIFT, 'N' } },
     { 5002, L"Reabrir Aba Fechada", L"Ctrl+Shift+T", { VK_CONTROL, VK_SHIFT, 'T' } },
     { 5003, L"Abrir Arquivo…", L"Ctrl+O", { VK_CONTROL, 'O' } },
@@ -270,22 +270,22 @@ ctxmenu::Item I(const std::wstring& label, int id, bool disabled = false, bool c
 }
 ctxmenu::Item Sep() { ctxmenu::Item i; i.separator = true; return i; }
 
-// ---- menu Win32 real do app → itens do nosso menu
+// ---- the app's real Win32 menu → items of our menu
 //
-// issue #115: esta leitura faz SendMessageTimeoutW e laços de Sleep para o app dono do menu; na thread da
-// barra (que é a do Dock também) um app lento ou travado congelava a barra por segundos a cada clique.
-// Ela roda numa thread auxiliar com prazo (3 s): estourado o prazo, o que já foi lido é devolvido.
-// Cada item lido do menu do app guarda onde está (menu e posição): o ID do nosso menu é 0x40000000 + o índice aqui.
-// Nos menus "por posição" (MNS_NOTIFYBYPOS) os IDs dos itens costumam ser 0 ou repetidos.
+// issue #115: this read does SendMessageTimeoutW and Sleep loops to the app that owns the menu; on the
+// bar's thread (which is also the Dock's), a slow or hung app froze the bar for seconds on every click.
+// It runs on an auxiliary thread with a deadline (3 s): once the deadline is passed, whatever was already read is returned.
+// Each item read from the app's menu records where it is (menu and position): our menu's ID is 0x40000000 + the index here.
+// In "by position" menus (MNS_NOTIFYBYPOS) the item IDs are usually 0 or repeated.
 struct ItemDoApp { HMENU menu; int pos; UINT id; };
 std::mutex g_itensMx;
 std::vector<ItemDoApp> g_itens;
 const int ID_DO_APP = 0x40000000;
 
-// Item escolhido no menu de um app: o que o Windows faz quando o menu é dele. Issue #144 (After Effects: o menu
-// abria, mas o item não fazia nada): o menu com MNS_NOTIFYBYPOS recebe WM_MENUCOMMAND (posição + menu), não
-// WM_COMMAND, e há apps que só agem depois de ver o item destacado (WM_MENUSELECT) e o menu fechado. Numa thread:
-// o app pode demorar a responder.
+// Item chosen in an app's menu: what Windows does when the menu belongs to it. Issue #144 (After Effects: the menu
+// opened, but the item did nothing): a menu with MNS_NOTIFYBYPOS receives WM_MENUCOMMAND (position + menu), not
+// WM_COMMAND, and some apps only act after seeing the item highlighted (WM_MENUSELECT) and the menu closed. On a thread:
+// the app may take a while to respond.
 void MandaComando(HWND target, int nosso) {
     ItemDoApp it{};
     {
@@ -297,9 +297,9 @@ void MandaComando(HWND target, int nosso) {
     std::thread([target, it] {
         MENUINFO mi{ sizeof(mi) }; mi.fMask = MIM_STYLE;
         bool porPos = IsMenu(it.menu) && GetMenuInfo(it.menu, &mi) && (mi.dwStyle & MNS_NOTIFYBYPOS);
-        // Issue #359 (After Effects de novo): o app só aceita o comando dentro do "laço do menu", como quando o menu
-        // dele é aberto de verdade. A mesma sequência que o Windows manda: entra no laço, abre a barra e o submenu,
-        // destaca o item, fecha e sai do laço; o comando vem por último.
+        // Issue #359 (After Effects again): the app only accepts the command inside the "menu loop", as when its menu
+        // is really opened. The same sequence Windows sends: enter the loop, open the bar and the submenu,
+        // highlight the item, close and leave the loop; the command comes last.
         auto envia = [&](UINT m, WPARAM w, LPARAM l) { SendMessageTimeoutW(target, m, w, l, SMTO_ABORTIFHUNG, 200, nullptr); };
         HMENU barra = GetMenu(target);
         envia(WM_ENTERMENULOOP, FALSE, 0);
@@ -308,7 +308,7 @@ void MandaComando(HWND target, int nosso) {
             envia(WM_INITMENUPOPUP, (WPARAM)it.menu, 0);
             envia(WM_MENUSELECT, MAKEWPARAM(porPos ? it.pos : it.id, 0), (LPARAM)it.menu);
         }
-        envia(WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);  // o menu fechou
+        envia(WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);  // the menu closed
         if (IsMenu(it.menu)) envia(WM_UNINITMENUPOPUP, (WPARAM)it.menu, 0);
         envia(WM_EXITMENULOOP, FALSE, 0);
         if (porPos) PostMessageW(target, WM_MENUCOMMAND, (WPARAM)it.pos, (LPARAM)it.menu);
@@ -321,7 +321,7 @@ std::vector<ctxmenu::Item> FromHmenu(HMENU m, int depth, HWND fg, DWORD prazo) {
     std::vector<ctxmenu::Item> out;
     int n = GetMenuItemCount(m);
     for (int k = 0; k < n; k++) {
-        if ((int)(GetTickCount() - prazo) >= 0) break;  // prazo estourado: fica o que já foi lido
+        if ((int)(GetTickCount() - prazo) >= 0) break;  // deadline passed: keep what was already read
         wchar_t buf[256] = {};
         MENUITEMINFOW mi{ sizeof(mi) };
         mi.fMask = MIIM_STRING | MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU;
@@ -331,7 +331,7 @@ std::vector<ctxmenu::Item> FromHmenu(HMENU m, int depth, HWND fg, DWORD prazo) {
         if (mi.fType & MFT_OWNERDRAW || !buf[0]) continue;
         ctxmenu::Item it;
         it.label = Clean(buf, &it.shortcut);
-        {   // o ID do nosso menu aponta para o item de verdade (MandaComando)
+        {   // our menu's ID points to the real item (MandaComando)
             std::lock_guard<std::mutex> l(g_itensMx);
             it.id = ID_DO_APP + (int)g_itens.size();
             g_itens.push_back({ m, k, mi.wID });
@@ -340,8 +340,8 @@ std::vector<ctxmenu::Item> FromHmenu(HMENU m, int depth, HWND fg, DWORD prazo) {
         it.checked = (mi.fState & MFS_CHECKED) != 0;
         if (mi.hSubMenu) {
             if (fg) {
-                // alguns apps só preenchem o submenu quando o item dele é destacado (o Ableton deixa "*" nos
-                // sets recentes até receber WM_MENUSELECT); depois espera um pouco se ainda for o marcador
+                // some apps only fill the submenu when their item is highlighted (Ableton leaves "*" in the
+                // recent sets until it receives WM_MENUSELECT); then it waits a bit if it's still the placeholder
                 SendMessageTimeoutW(fg, WM_MENUSELECT, MAKEWPARAM(k, MF_POPUP | MF_HILITE), (LPARAM)m, SMTO_ABORTIFHUNG, 200, nullptr);
                 SendMessageTimeoutW(fg, WM_INITMENUPOPUP, (WPARAM)mi.hSubMenu, k, SMTO_ABORTIFHUNG, 200, nullptr);
                 for (int t = 0; t < 12 && (int)(GetTickCount() - prazo) < 0; t++) {
@@ -353,7 +353,7 @@ std::vector<ctxmenu::Item> FromHmenu(HMENU m, int depth, HWND fg, DWORD prazo) {
                 }
             }
             if (depth == 0) it.sub = FromHmenu(mi.hSubMenu, 1, fg, prazo);
-            else {  // nosso menu tem um nível de submenu: os mais fundos entram achatados
+            else {  // our menu has one submenu level: the deeper ones come in flattened
                 out.push_back(Sep());
                 for (auto& c : FromHmenu(mi.hSubMenu, 2, fg, prazo)) out.push_back(c);
                 out.push_back(Sep());
@@ -366,9 +366,9 @@ std::vector<ctxmenu::Item> FromHmenu(HMENU m, int depth, HWND fg, DWORD prazo) {
     return out;
 }
 
-// estado da leitura assíncrona do menu do app (issue #115): um clique por vez; o resultado volta pela
-// WM_BARMENU. Enquanto uma leitura está no ar, outro clique em título de menu é ignorado (a leitura costuma
-// levar dezenas de ms; a barra e o Dock seguem respondendo).
+// state of the asynchronous read of the app's menu (issue #115): one click at a time; the result comes back via
+// WM_BARMENU. While a read is in flight, another click on a menu title is ignored (the read usually
+// takes tens of ms; the bar and the Dock keep responding).
 const UINT WM_BARMENU = WM_APP + 46;  // lParam: MenuLido*
 struct MenuLido { std::vector<ctxmenu::Item> items; int hit; HWND target; };
 std::atomic<bool> g_lendoMenu{ false };
@@ -378,7 +378,7 @@ App* ActiveApp() {
     return g_fg ? apps::OfWindow(g_fg) : nullptr;
 }
 
-// ---- estado do sistema para a direita da barra
+// ---- system status for the right side of the bar
 bool WifiName(std::wstring& ssid) {
     HANDLE h = nullptr; DWORD ver = 0;
     if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) return false;
@@ -388,13 +388,13 @@ bool WifiName(std::wstring& ssid) {
         for (DWORD i = 0; i < list->dwNumberOfItems && !ok; i++) {
             auto& info = list->InterfaceInfo[i];
             if (info.isState != wlan_interface_state_connected) continue;
-            // Conectado é o estado da placa. O nome da rede, desde o Windows 11 24H2, só sai com a permissão de
-            // localização ligada (sem ela a consulta falha): antes isso virava "não conectado" (issue #40)
+            // Connected is the adapter's state. The network name, since Windows 11 24H2, only comes out with the location
+            // permission turned on (without it the query fails): before this it became "not connected" (issue #40)
             ok = true;
             PWLAN_CONNECTION_ATTRIBUTES ca = nullptr; DWORD sz = 0;
             if (WlanQueryInterface(h, &info.InterfaceGuid, wlan_intf_opcode_current_connection, nullptr, &sz, (PVOID*)&ca, nullptr) == ERROR_SUCCESS && ca) {
                 auto& s = ca->wlanAssociationAttributes.dot11Ssid;
-                std::string a((const char*)s.ucSSID, s.uSSIDLength);  // o nome vem em UTF-8
+                std::string a((const char*)s.ucSSID, s.uSSIDLength);  // the name comes in UTF-8
                 int n = MultiByteToWideChar(CP_UTF8, 0, a.c_str(), (int)a.size(), nullptr, 0);
                 ssid.resize(n);
                 MultiByteToWideChar(CP_UTF8, 0, a.c_str(), (int)a.size(), ssid.data(), n);
@@ -407,7 +407,7 @@ bool WifiName(std::wstring& ssid) {
     return ok;
 }
 
-// Estado do sistema para os ícones da direita (relido a cada segundo; o Bluetooth a cada 10 s)
+// System status for the right-side icons (re-read every second; Bluetooth every 10 s)
 struct Status {
     bool wlan = false, wifiOn = false, wired = false;
     bool batt = false, charging = false; int pct = 100;
@@ -416,27 +416,27 @@ struct Status {
     HKL hkl = nullptr;
     DWORD btAt = 0;
     std::wstring ssid;
-    int cpu = -1, gpu = -1, ram = -1, disk = -1;  // issue #44: uso em % (-1 = não lido)
+    int cpu = -1, gpu = -1, ram = -1, disk = -1;  // issue #44: usage in % (-1 = not read)
 } g_st;
 
-// issue #44: o que a barra mostra do uso do sistema (bits: 1 CPU, 2 GPU, 4 memória, 8 disco). Quem decide é a
-// interface (lê os Ajustes); a thread do status só lê o que estiver ligado.
+// issue #44: what the bar shows of the system usage (bits: 1 CPU, 2 GPU, 4 memory, 8 disk). The interface decides
+// (it reads the Settings); the status thread only reads what's turned on.
 std::atomic<int> g_usoQuer{ 0 };
 void LerUso(Status& st) {
     int q = g_usoQuer.load();
-    // CPU: tempo ocupado entre duas leituras (a cada segundo)
+    // CPU: busy time between two reads (every second)
     static ULONGLONG ocioso0, total0;
     if (q & 1) {
         FILETIME fi, fk, fu;
         if (GetSystemTimes(&fi, &fk, &fu)) {
             auto v = [](FILETIME f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; };
-            ULONGLONG ocioso = v(fi), total = v(fk) + v(fu);  // o tempo do núcleo já inclui o ocioso
+            ULONGLONG ocioso = v(fi), total = v(fk) + v(fu);  // the kernel time already includes the idle time
             if (total0 && total > total0) st.cpu = (int)std::lround(100.0 * (1.0 - (double)(ocioso - ocioso0) / (double)(total - total0)));
             st.cpu = std::clamp(st.cpu, -1, 100);
             ocioso0 = ocioso; total0 = total;
         }
     } else { st.cpu = -1; total0 = 0; }
-    // GPU: o contador "GPU Engine" do Windows (o mesmo do Gerenciador de Tarefas), motor 3D somado de todos os apps
+    // GPU: Windows' "GPU Engine" counter (the same as Task Manager's), 3D engine summed across all apps
     static PDH_HQUERY pq; static PDH_HCOUNTER pc; static bool pdhOk, pdhTentou;
     if (q & 2) {
         if (!pdhTentou) {
@@ -457,10 +457,10 @@ void LerUso(Status& st) {
             }
         }
     } else st.gpu = -1;
-    // memória: a carga que o Windows informa
+    // memory: the load Windows reports
     if (q & 4) { MEMORYSTATUSEX ms{ sizeof(ms) }; st.ram = GlobalMemoryStatusEx(&ms) ? (int)ms.dwMemoryLoad : -1; }
     else st.ram = -1;
-    // disco: quanto do disco do Windows está ocupado (a cada 30 s; muda devagar)
+    // disk: how much of the Windows disk is used (every 30 s; changes slowly)
     static DWORD discoAt;
     if (q & 8) {
         if (!discoAt || st.disk < 0 || GetTickCount() - discoAt > 30000) {
@@ -474,13 +474,13 @@ void LerUso(Status& st) {
 }
 
 bool WifiName(std::wstring& ssid);
-std::atomic<bool> g_audioStale{ false };  // a saída padrão mudou: relê o objeto de áudio já
+std::atomic<bool> g_audioStale{ false };  // the default output changed: re-read the audio object now
 
 void LerStatus(Status& st) {
     static DWORD wifiAt, audioAt;
-    static IAudioEndpointVolume* vol;  // o mesmo objeto de áudio entre as leituras (antes: criado e solto a cada segundo)
+    static IAudioEndpointVolume* vol;  // the same audio object between reads (before: created and released every second)
     DWORD now = GetTickCount();
-    // Wi-Fi: existe placa? está conectada? (a cada 5 s)
+    // Wi-Fi: is there an adapter? is it connected? (every 5 s)
     if (!wifiAt || now - wifiAt > 5000) {
         wifiAt = now;
         st.wlan = false;
@@ -492,22 +492,22 @@ void LerStatus(Status& st) {
         }
         st.ssid.clear();
         st.wifiOn = st.wlan && WifiName(st.ssid);
-        // cabo ligado (placa Ethernet com rede)? Aí o Wi-Fi desconectado não aparece na barra
+        // cable plugged in (Ethernet adapter with network)? Then disconnected Wi-Fi doesn't appear in the bar
         st.wired = false;
         ULONG sz = 16 * 1024;
         std::vector<BYTE> buf(sz);
         DWORD rc = GetAdaptersInfo((IP_ADAPTER_INFO*)buf.data(), &sz);
         if (rc == ERROR_BUFFER_OVERFLOW) { buf.resize(sz); rc = GetAdaptersInfo((IP_ADAPTER_INFO*)buf.data(), &sz); }
-        if (rc == NO_ERROR)  // placa Ethernet com gateway = cabo conectado à rede
+        if (rc == NO_ERROR)  // Ethernet adapter with gateway = cable connected to the network
             for (auto* a = (IP_ADAPTER_INFO*)buf.data(); a; a = a->Next)
                 if (a->Type == MIB_IF_TYPE_ETHERNET && strcmp(a->GatewayList.IpAddress.String, "0.0.0.0") && a->GatewayList.IpAddress.String[0]) { st.wired = true; break; }
     }
-    // bateria (só em quem tem)
+    // battery (only on machines that have one)
     SYSTEM_POWER_STATUS ps{};
     if (GetSystemPowerStatus(&ps) && !(ps.BatteryFlag & 128) && ps.BatteryFlag != 255 && ps.BatteryLifePercent <= 100) {
         st.batt = true; st.pct = ps.BatteryLifePercent; st.charging = ps.ACLineStatus == 1;
     } else st.batt = false;
-    // Bluetooth: tem rádio?
+    // Bluetooth: is there a radio?
     if (!st.btAt || GetTickCount() - st.btAt > 10000) {
         st.btAt = GetTickCount();
         BLUETOOTH_FIND_RADIO_PARAMS fp{ sizeof(fp) }; HANDLE radio = nullptr;
@@ -517,7 +517,7 @@ void LerStatus(Status& st) {
         if (f) BluetoothFindRadioClose(f);
     }
     LerUso(st);
-    // som: volume e mudo a cada segundo (barato, no objeto guardado); a saída padrão e se é um fone a cada 10 s
+    // sound: volume and mute every second (cheap, on the stored object); the default output and whether it's a headphone every 10 s
     bool fresh = false;
     if (g_audioStale.exchange(false)) audioAt = 0;
     if (vol && audioAt && now - audioAt < 10000) {
@@ -541,7 +541,7 @@ void LerStatus(Status& st) {
             if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps2))) {
                 static const PROPERTYKEY formFactor = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 0 };
                 PROPVARIANT v; PropVariantInit(&v);
-                if (SUCCEEDED(ps2->GetValue(formFactor, &v)) && v.vt == VT_UI4) st.phones = v.ulVal == 3 || v.ulVal == 5;  // fone / headset
+                if (SUCCEEDED(ps2->GetValue(formFactor, &v)) && v.vt == VT_UI4) st.phones = v.ulVal == 3 || v.ulVal == 5;  // headphones / headset
                 PropVariantClear(&v);
                 ps2->Release();
             }
@@ -552,9 +552,9 @@ void LerStatus(Status& st) {
     }
 }
 
-// Tudo acima pergunta a um serviço do Windows (WLAN, rede, Bluetooth, áudio) e espera a resposta. Na thread da
-// interface, com o PC ocupado, o Shell inteiro parava: o WlanOpenHandle levou 3,6 s (pilha de 22/11/2026, 15:14).
-// Uma thread só lê; a interface pega a última resposta e redesenha quando chega uma diferente.
+// Everything above asks a Windows service (WLAN, network, Bluetooth, audio) and waits for the answer. On the UI
+// thread, with the PC busy, the whole Shell would freeze: WlanOpenHandle took 3.6 s (stack from 2026-11-22, 15:14).
+// A single thread reads; the UI takes the last answer and redraws when a different one arrives.
 const UINT WM_BARSTATUS = WM_APP + 42;
 std::mutex g_stMx;
 Status g_stLido;
@@ -581,7 +581,7 @@ void PedeStatus() {
             }
         }).detach();
     });
-    // issue #44: o que ler do uso do sistema (os Ajustes só são lidos aqui, na thread da interface)
+    // issue #44: what to read of system usage (the Settings are only read here, on the UI thread)
     g_usoQuer = (shell::Setting(L"barra_cpu", L"0") == L"1" ? 1 : 0) | (shell::Setting(L"barra_gpu", L"0") == L"1" ? 2 : 0) |
                 (shell::Setting(L"barra_memoria", L"0") == L"1" ? 4 : 0) | (shell::Setting(L"barra_disco", L"0") == L"1" ? 8 : 0);
     SetEvent(pedido);
@@ -589,7 +589,7 @@ void PedeStatus() {
 
 void PegaStatus() {
     { std::lock_guard<std::mutex> l(g_stMx); g_st = g_stLido; }
-    // fonte de entrada (teclado) do app da frente
+    // input source (keyboard) of the foreground app
     HWND fg = GetForegroundWindow();
     g_st.hkl = GetKeyboardLayout(fg ? GetWindowThreadProcessId(fg, nullptr) : 0);
 }
@@ -601,10 +601,10 @@ void RefreshStatus() {
     PegaStatus();
 }
 
-// "A" para o teclado americano (o "ABC" do Mac), senão a sigla do país do layout (BR, PT, ES…)
+// "A" for the US keyboard (the Mac's "ABC"), otherwise the country code of the layout (BR, PT, ES…)
 std::wstring InputBadge(HKL hkl) {
     WORD layout = HIWORD((ULONG_PTR)hkl), lang = LOWORD((ULONG_PTR)hkl);
-    if ((layout & 0xF000) == 0xF000) layout = lang;  // layout alternativo: usa o idioma
+    if ((layout & 0xF000) == 0xF000) layout = lang;  // alternate layout: uses the language
     if (layout == 0x0409) return L"A";
     wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
     if (LCIDToLocaleName(MAKELCID(layout, SORT_DEFAULT), name, LOCALE_NAME_MAX_LENGTH, 0) ||
@@ -651,7 +651,7 @@ std::wstring ClockText() {
     if (idioma::Pt() && !m.empty() && m.back() != L'.') m += L'.';
     wchar_t buf[64];
     if (liquid::Leopard()) {
-        // Leopard: só o dia da semana e a hora ("Mon 6:45 PM" na captura do 10.5), no formato de hora do usuário
+        // Leopard: only the weekday and the time ("Mon 6:45 PM" in the 10.5 screenshot), in the user's time format
         wchar_t tm[32] = {};
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, tm, 32);
         std::wstring dd = day;
@@ -660,7 +660,7 @@ std::wstring ClockText() {
         swprintf_s(buf, L"%ls %ls", dd.c_str(), tm);
         return buf;
     }
-    // relogio_segundos (issue #38, como "Mostrar segundos" do Mac): 14:05:09; relogio_formato (issue #43): 2:05 PM
+    // relogio_segundos (issue #38, like the Mac's "Show seconds"): 14:05:09; relogio_formato (issue #43): 2:05 PM
     std::wstring hora = shell::Hora(st, shell::Setting(L"relogio_segundos", L"0") == L"1");
     const wchar_t* hm = hora.c_str();
     if (shell::Setting(L"relogio_curto", L"0") == L"1") swprintf_s(buf, L"%ls", hm);
@@ -670,15 +670,15 @@ std::wstring ClockText() {
     return buf;
 }
 
-// ---- ícones de status: HICON → BGRA pré-multiplicado (desenhado sobre preto e sobre branco)
+// ---- status icons: HICON → premultiplied BGRA (drawn over black and over white)
 struct IconCache { HICON icon; UINT px; std::vector<BYTE> bgra; };
 std::vector<IconCache> g_iconCache;
 
 const std::vector<BYTE>& IconPixels(HICON ic, UINT px) {
     for (auto& c : g_iconCache) if (c.icon == ic && c.px == px) return c.bgra;
     if (g_iconCache.size() > 64) g_iconCache.clear();
-    // desenhado 4× maior e reduzido pela média de cada bloco 4×4 (anti-aliasing): em 1080p (17 px) o DrawIconEx
-    // esticava o ícone de 16/32 px pelo vizinho mais próximo e a borda saía serrilhada
+    // drawn 4× larger and reduced by averaging each 4×4 block (anti-aliasing): at 1080p (17 px) DrawIconEx
+    // stretched the 16/32 px icon with nearest-neighbor and the edge came out jagged
     const UINT SS = 4, R = px * SS;
     BITMAPINFO bi{}; bi.bmiHeader = { sizeof(BITMAPINFOHEADER), (LONG)R, -(LONG)R, 1, 32, BI_RGB };
     void *pb, *pw;
@@ -704,7 +704,7 @@ const std::vector<BYTE>& IconPixels(HICON ic, UINT px) {
             for (UINT dy = 0; dy < SS; dy++)
                 for (UINT dx = 0; dx < SS; dx++) {
                     size_t i = ((size_t)(y * SS + dy) * R + (x * SS + dx)) * 4;
-                    int a = 255 - std::clamp((W[i + 1] - B[i + 1]), 0, 255);  // alfa = 1 - (branco - preto)
+                    int a = 255 - std::clamp((W[i + 1] - B[i + 1]), 0, 255);  // alpha = 1 - (white - black)
                     sb += B[i + 0]; sg += B[i + 1]; sr += B[i + 2]; sa += (UINT)a;
                 }
             const UINT n = SS * SS;
@@ -719,7 +719,7 @@ const std::vector<BYTE>& IconPixels(HICON ic, UINT px) {
     return g_iconCache.back().bgra;
 }
 
-// ---- ícones estilizados (SVG monocromático) e personalizados da barra de menus
+// ---- stylized (monochrome SVG) and custom menu bar icons
 std::atomic<int> g_trayIconRev{ 0 };
 int g_dragTrayIdx = -1;
 HWND g_dragBar = nullptr;
@@ -1303,9 +1303,9 @@ void ChooseTrayIcon(const std::wstring& name, const std::wstring& key) {
     }).detach();
 }
 
-// ---- desenho
+// ---- drawing
 void DrawLogo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy) {
-    // logo próprio (não usamos a marca da Apple): quatro quadradinhos arredondados
+    // our own logo (we don't use the Apple brand): four little rounded squares
     float s = 5.4f, g = 1.6f;
     for (int i = 0; i < 4; i++) {
         float x = cx - s - g / 2 + (i % 2) * (s + g), y = cy - s - g / 2 + (i / 2) * (s + g);
@@ -1313,7 +1313,7 @@ void DrawLogo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float c
     }
 }
 
-// issue #150: logo do Windows no lugar da maçã (Ajustes > Central de Controle > Barra de menus): quatro quadrados retos
+// issue #150: Windows logo in place of the apple (Settings > Control Center > Menu bar): four straight squares
 void DrawWindowsLogo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy) {
     float s = 6.2f, g = 1.2f;
     for (int i = 0; i < 4; i++) {
@@ -1323,7 +1323,7 @@ void DrawWindowsLogo(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, 
 }
 
 void DrawCC(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy) {
-    // Central de Controle: duas chavinhas
+    // Control Center: two little switches
     for (int k = 0; k < 2; k++) {
         float y = cy - 3.6f + k * 7.2f;
         D2D1_ROUNDED_RECT rr{ D2D1::RectF(cx - 7.5f, y - 2.8f, cx + 7.5f, y + 2.8f), 2.8f, 2.8f };
@@ -1333,24 +1333,24 @@ void DrawCC(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, float cx, float cy)
     }
 }
 
-// Ajustes > Transparência e Efeitos > "Mostrar fundo da barra de menus" (desligado: como no Tahoe)
-// No Tahoe (Liquid Glass) a barra de menus não tem fundo nenhum, como no macOS 26: só o papel de parede atrás.
+// Settings > Transparency and Effects > "Show menu bar background" (off: like in Tahoe)
+// In Tahoe (Liquid Glass) the menu bar has no background at all, like in macOS 26: just the wallpaper behind.
 bool BarBackground() {
-    if (backdrop::Current().reduce || liquid::Leopard()) return true;  // Leopard: a barra translúcida clara sempre tem fundo
-    if (menubar::Embaixo()) return false;  // na linha do Dock: sem faixa atravessando a tela
+    if (backdrop::Current().reduce || liquid::Leopard()) return true;  // Leopard: the light translucent bar always has a background
+    if (menubar::Embaixo()) return false;  // on the Dock's line: no strip across the screen
     if (backdrop::Liquid()) return false;
     return shell::Setting(L"barra_fundo", L"1") != L"0";
 }
 
 void BarGlass(HWND bar) {
     if (!bar) return;
-    // Leopard: o degradê branco translúcido vem do Render. Translúcida (padrão): transparência de verdade, SEM desfoque
-    // (o 10.5 deixava o papel de parede aparecer nítido através da barra); opaca: acrílico cheio por baixo
+    // Leopard: the translucent white gradient comes from Render. Translucent (default): real transparency, NO blur
+    // (10.5 let the wallpaper show sharp through the bar); opaque: full acrylic underneath
     const bool leoClear = liquid::Leopard() && shell::Setting(L"barra_translucida", L"1") == L"1";
     if (liquid::Leopard() && !leoClear) { ui::Acrylic(bar, 0xFFE6E6E6u); return; }
     if (!leoClear)
-    if (BarBackground()) { ui::Acrylic(bar, ui::Dark() ? 0x2612141Cu : 0x34F4F7FCu); return; }  // vidro semitransparente (glassmorphism): o papel de parede aparece suave por baixo
-    // sem fundo: o DWM só respeita o alfa do que a barra desenha (nada de desfoque)
+    if (BarBackground()) { ui::Acrylic(bar, ui::Dark() ? 0x2612141Cu : 0x34F4F7FCu); return; }  // semi-transparent glass (glassmorphism): the wallpaper shows softly underneath
+    // no background: DWM only respects the alpha of what the bar draws (no blur)
     struct ACCENT_POLICY { int state, flags; DWORD gradient; int anim; };
     struct WCA_DATA { int attr; PVOID data; SIZE_T size; };
     using Fn = BOOL(WINAPI*)(HWND, WCA_DATA*);
@@ -1361,13 +1361,13 @@ void BarGlass(HWND bar) {
     fn(bar, &d);
 }
 
-// Barra sem fundo (Tahoe): o texto e os ícones seguem a claridade do que está atrás deles, como no Mac
-// (branco sobre papel de parede escuro, preto sobre claro), não o tema do sistema. A barra fica sempre
-// em cima do papel de parede (a área de trabalho começa abaixo dela): mede o topo da imagem.
-float g_topR = 0.5f, g_topG = 0.5f, g_topB = 0.5f;  // cor média do topo do papel de parede (vibrancy do Tahoe)
+// Bar without background (Tahoe): the text and icons follow the brightness of what's behind them, like on the Mac
+// (white over dark wallpaper, black over light), not the system theme. The bar is always
+// on top of the wallpaper (the desktop starts below it): measures the top of the image.
+float g_topR = 0.5f, g_topG = 0.5f, g_topB = 0.5f;  // average color of the top of the wallpaper (Tahoe vibrancy)
 bool WallpaperTopDarkFile(bool fallback);
-// a cor do que está atrás da barra: a faixa que a mesa desenhou (muda na hora com o papel de parede); sem a mesa, o
-// arquivo do papel de parede
+// the color of what's behind the bar: the strip the desktop drew (changes instantly with the wallpaper); without the desktop, the
+// wallpaper file
 bool WallpaperTopDark(bool fallback) {
     float r, g, b;
     const bool baixo = menubar::Embaixo();
@@ -1375,26 +1375,26 @@ bool WallpaperTopDark(bool fallback) {
     if (!mesa::TopColor(faixa, r, g, b, baixo)) return WallpaperTopDarkFile(fallback);
     g_topR = r; g_topG = g; g_topB = b;
     double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    static int adapt = -1;  // -1 ainda não decidido, 0 texto claro, 1 texto escuro
+    static int adapt = -1;  // -1 not decided yet, 0 light text, 1 dark text
     static double lastLog = -1;
     bool dark;
-    if (liquid::On()) {  // histerese 0,40/0,60 (guia, seção 2.1)
+    if (liquid::On()) {  // hysteresis 0.40/0.60 (guide, section 2.1)
         if (luma > 0.60) adapt = 1; else if (luma < 0.40) adapt = 0; else if (adapt < 0) adapt = luma >= 0.5 ? 1 : 0;
         dark = adapt == 0;
     } else dark = luma < 0.72;
     if (std::fabs(luma - lastLog) > 0.05) { lastLog = luma; Log(L"barra de menus: atrás dela claridade %.2f -> texto %ls", luma, dark ? L"branco" : L"preto"); }
     return dark;
 }
-// O arquivo do papel de parede numa thread (issue #32): esta conta roda a cada desenho da barra e a cada tique de 1 s,
-// e com o Explorador de fundo (o padrão, sem a nossa mesa para dar a cor) lia o Registro e perguntava ao disco pelo
-// arquivo toda vez. Com o disco ocupado o GetFileAttributes segurou a interface 11 s (sentinela, 22/11/2026 20:49).
-// Agora a interface usa o último resultado e pede uma leitura nova no máximo a cada 4 s.
+// The wallpaper file on a thread (issue #32): this computation runs on every bar draw and on every 1 s tick,
+// and with Explorer in the background (the default, without our desktop to supply the color) it read the Registry and asked the disk for the
+// file every time. With the disk busy, GetFileAttributes held the UI for 11 s (sentinel, 2026-11-22 20:49).
+// Now the UI uses the last result and requests a new read at most every 4 s.
 bool LeTopoDoArquivo(bool fallback, float rgb[3]);
 void Render();
 bool WallpaperTopDarkFile(bool fallback) {
     static std::atomic<bool> rodando{ false };
     static DWORD quando = 0;
-    static int escuro = -1;  // -1: ainda sem leitura
+    static int escuro = -1;  // -1: no reading yet
     DWORD agora = GetTickCount();
     if (!rodando && (!quando || agora - quando > 4000)) {
         quando = agora;
@@ -1415,13 +1415,13 @@ bool WallpaperTopDarkFile(bool fallback) {
     }
     return escuro < 0 ? fallback : escuro == 1;
 }
-// roda numa thread (só uma por vez): rgb sai com a cor média do topo, ou fica como veio se não leu
+// runs on a thread (only one at a time): rgb comes out with the average color of the top, or stays as it was if it didn't read
 bool LeTopoDoArquivo(bool fallback, float rgb[3]) {
     static std::wstring lastKey;
     static bool lastDark = true;
     static float lastRGB[3] = { -1, -1, -1 };
     struct Sai { float* o; ~Sai() { if (lastRGB[0] >= 0) for (int i = 0; i < 3; i++) o[i] = lastRGB[i]; } } sai{ rgb };
-    // o papel de parede que a mesa desenha (do registro); sem ele, o do Windows
+    // the wallpaper the desktop draws (from the registry); without it, Windows' own
     wchar_t path[MAX_PATH] = {};
     DWORD cb = sizeof(path);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper", RRF_RT_REG_SZ, nullptr, path, &cb) != ERROR_SUCCESS || !path[0]
@@ -1446,7 +1446,7 @@ bool LeTopoDoArquivo(bool fallback, float rgb[3]) {
     if (++step, SUCCEEDED(hr = wic->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) && (++step, SUCCEEDED(hr = dec->GetFrame(0, &fr))) &&
         (++step, SUCCEEDED(hr = wic->CreateBitmapScaler(&sc))) && (++step, SUCCEEDED(hr = sc->Initialize(fr, W, H, WICBitmapInterpolationModeFant))) &&
         (++step, SUCCEEDED(hr = wic->CreateFormatConverter(&cv))) && (++step, SUCCEEDED(hr = cv->Initialize(sc, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))) {
-        std::vector<BYTE> px(W * 3 * 4);  // as 3 primeiras linhas (~5% de cima, onde fica a barra)
+        std::vector<BYTE> px(W * 3 * 4);  // the first 3 rows (~5% of the top, where the bar sits)
         WICRect top{ 0, 0, (INT)W, 3 };
         if (SUCCEEDED(hr = cv->CopyPixels(&top, W * 4, (UINT)px.size(), px.data()))) {
             double sum = 0, sr = 0, sg = 0, sb = 0;
@@ -1456,13 +1456,13 @@ bool LeTopoDoArquivo(bool fallback, float rgb[3]) {
             }
             double luma = sum / (W * 3);
             lastRGB[0] = (float)(sr / (W * 3)); lastRGB[1] = (float)(sg / (W * 3)); lastRGB[2] = (float)(sb / (W * 3));
-            // Tahoe: adaptação com histerese do vidro do macOS 26 (glassLumaHysteresisRange, guia seção 2.1): acima de
-            // 0,60 vira texto escuro, abaixo de 0,40 texto claro, entre os dois fica como estava. Sequoia: limiar 0,72.
-            static int adapt = -1;  // -1 ainda não decidido, 0 texto claro, 1 texto escuro
+            // Tahoe: adaptation with the macOS 26 glass hysteresis (glassLumaHysteresisRange, guide section 2.1): above
+            // 0.60 it becomes dark text, below 0.40 light text, between the two it stays as it was. Sequoia: threshold 0.72.
+            static int adapt = -1;  // -1 not decided yet, 0 light text, 1 dark text
             if (liquid::On()) {
                 if (luma > 0.60) adapt = 1; else if (luma < 0.40) adapt = 0; else if (adapt < 0) adapt = luma >= 0.5 ? 1 : 0;
                 lastDark = adapt == 0;
-            } else lastDark = luma < 0.72;  // o Mac só usa texto escuro sobre fundo bem claro
+            } else lastDark = luma < 0.72;  // the Mac only uses dark text over a very light background
             Log(L"barra de menus: topo do papel de parede com claridade %.2f -> texto %ls", luma, lastDark ? L"branco" : L"preto");
         }
     }
@@ -1482,32 +1482,32 @@ void Render() {
     if (!rt) return;
     float W = rc.right / sc, H = rc.bottom / sc;
     bool dark = ui::Dark();
-    // sem fundo, ou no Tahoe (o vidro da barra é tão leve que o papel de parede aparece quase inteiro):
-    // a cor do texto e dos ícones segue o papel de parede atrás
+    // no background, or in Tahoe (the bar's glass is so light that the wallpaper shows almost entirely):
+    // the color of the text and icons follows the wallpaper behind
     const bool bgOn0 = BarBackground();
     if (!bgOn0 || liquid::On()) dark = WallpaperTopDark(dark);
     const bool leo = liquid::Leopard();
-    // Leopard: Lucida Grande 14 px no Mac; no Windows, a Lucida Sans Unicode (o mesmo desenho de origem)
+    // Leopard: Lucida Grande 14 px on the Mac; on Windows, Lucida Sans Unicode (the same original design)
     static IDWriteTextFormat* tfLeo = ui::FormatFace(L"Lucida Sans Unicode", 14, DWRITE_FONT_WEIGHT_NORMAL);
     static IDWriteTextFormat* tfLeoB = ui::FormatFace(L"Lucida Sans Unicode", 14, DWRITE_FONT_WEIGHT_BOLD);
     IDWriteTextFormat* tfN = leo ? tfLeo : g_tf;
     IDWriteTextFormat* tfB = leo ? tfLeoB : g_tfBold;
-    if (leo) dark = false;  // Leopard: a barra é sempre clara, com texto preto (o 10.5 não tinha modo escuro)
-    // Menubar Image do macOS 26 (guia, seção 31: catálogos Aqua/DarkAqua): branco 90 % no escuro, preto 85 % no claro
+    if (leo) dark = false;  // Leopard: the bar is always light, with black text (10.5 had no dark mode)
+    // Menubar Image from macOS 26 (guide, section 31: Aqua/DarkAqua catalogs): white 90 % in dark, black 85 % in light
     D2D1_COLOR_F fgc = dark ? D2D1::ColorF(1, 1, 1, liquid::On() ? 0.90f : 0.92f) : D2D1::ColorF(0, 0, 0, 0.85f);
-    // Liquid Glass sem fundo: só branco ou preto, mais firmes. Antes puxava a cor do papel de parede saturada 3×
-    // (a "vibrancy" do Mac) e em papel de parede azul o texto e os ícones ficavam ciano.
+    // Liquid Glass without background: just white or black, firmer. It used to pull the wallpaper color saturated 3×
+    // (the Mac's "vibrancy") and on a blue wallpaper the text and icons turned cyan.
     if (liquid::On() && !bgOn0) fgc = dark ? D2D1::ColorF(1, 1, 1, 0.96f) : D2D1::ColorF(0, 0, 0, 0.90f);
     ID2D1SolidColorBrush* br = nullptr;
     bool liquid = backdrop::Liquid(), bgOn = BarBackground();
     const bool reduce = backdrop::Current().reduce;
     D2D1_COLOR_F veil = dark ? D2D1::ColorF(0.06f, 0.06f, 0.08f, 0.14f) : D2D1::ColorF(1, 1, 1, 0.18f);
     if (liquid) veil.a = backdrop::Current().tinted ? veil.a : veil.a * 0.45f;
-    if (leo) veil.a = 0;  // Leopard: o degradê do Render é o fundo todo
+    if (leo) veil.a = 0;  // Leopard: the Render gradient is the whole background
     rt->CreateSolidColorBrush(veil, &br);
-    if (veil.a > 0) rt->FillRectangle(D2D1::RectF(0, 0, W, H), br);  // tinta leve por cima do acrílico/vidro
+    if (veil.a > 0) rt->FillRectangle(D2D1::RectF(0, 0, W, H), br);  // a light tint over the acrylic/glass
     if (!leo && !reduce) {
-        // Glassmorphism semitransparente na barra superior: brilho especular suave em cima e borda translúcida embaixo
+        // Semi-transparent glassmorphism in the top bar: soft specular highlight on top and a translucent edge at the bottom
         const float topA = dark ? 0.11f : 0.30f;
         const float midA = dark ? 0.05f : 0.14f;
         const float botA = dark ? 0.12f : 0.10f;
@@ -1532,13 +1532,13 @@ void Render() {
         rt->FillRectangle(D2D1::RectF(0, H - px, W, H), br);
     }
     if (leo) {
-        // Leopard: a barra de menus translúcida do 10.5 — branco leitoso que deixa o papel de parede passar um pouco,
-        // um tom mais cinza embaixo, o fio de luz no alto e a linha escura embaixo (a "sombra" da barra)
+        // Leopard: the 10.5 translucent menu bar — milky white that lets the wallpaper show through a bit,
+        // a more gray tone at the bottom, the light line at the top and the dark line at the bottom (the bar's "shadow")
         float px = 1 / sc;
-        // medido numa captura do 10.5 a 1x: 248 no alto -> 204 embaixo, a linha de baixo quase preta
-        // Aparência > "Barra de menus translúcida" desligada (o 10.5.2 trouxe a opção): opaca
+        // measured on a 10.5 screenshot at 1x: 248 at the top -> 204 at the bottom, the bottom line almost black
+        // Appearance > "Translucent menu bar" off (10.5.2 introduced the option): opaque
         const float op = shell::Setting(L"barra_translucida", L"1") == L"1" ? 1.f : 1.12f;
-        // translúcida: ~72 % de branco (o papel de parede passa nítido, como nas capturas do 10.5); opaca: cheia
+        // translucent: ~72 % white (the wallpaper shows sharp, as in the 10.5 screenshots); opaque: full
         const float a0 = op > 1 ? 1.f : 0.74f, a1 = op > 1 ? 1.f : 0.70f;
         D2D1_GRADIENT_STOP st[2] = { { 0, D2D1::ColorF(248 / 255.f, 248 / 255.f, 248 / 255.f, a0) }, { 1, D2D1::ColorF(214 / 255.f, 214 / 255.f, 214 / 255.f, a1) } };
         ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
@@ -1553,12 +1553,12 @@ void Render() {
         rt->FillRectangle(D2D1::RectF(0, H - px, W, H), br);
     }
     g_hits.clear();
-    // Embaixo, o meio da linha é do Dock: o que é da esquerda acaba em limE e o da direita começa em limD
+    // At the bottom, the middle of the line belongs to the Dock: what's on the left ends at limE and the right starts at limD
     float limE = W, limD = 0;
     if (g_vaoD > g_vaoE && bar == g_bar) { limE = g_vaoE / sc - 6; limD = g_vaoD / sc + 6; }
-    bool litNow = false;  // Leopard: o item aceso fica com o texto branco sobre o azul
+    bool litNow = false;  // Leopard: the lit item shows white text over the blue
     auto highlight = [&](D2D1_RECT_F r) {
-        if (leo) {  // Leopard: o destaque azul do Aqua de ponta a ponta na altura da barra, sem cantos
+        if (leo) {  // Leopard: the Aqua blue highlight spanning the full bar height, no corners
             litNow = true;
             D2D1_GRADIENT_STOP st[2] = { { 0, D2D1::ColorF(0.39f, 0.56f, 0.95f, 1) }, { 1, D2D1::ColorF(0.13f, 0.35f, 0.86f, 1) } };
             ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
@@ -1569,29 +1569,29 @@ void Render() {
             if (gs) gs->Release();
             return;
         }
-        // Cápsula de vidro semitransparente para o item ativo (glassmorphism)
+        // Semi-transparent glass capsule for the active item (glassmorphism)
         br->SetColor(dark ? D2D1::ColorF(1, 1, 1, 0.22f) : D2D1::ColorF(1, 1, 1, 0.50f));
         float rad = (H - 4) / 2;
         rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 1, 2, r.right - 1, H - 2), rad, rad), br);
-        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.22f : 0.48f));  // o fio de luz da borda
+        br->SetColor(D2D1::ColorF(1, 1, 1, dark ? 0.22f : 0.48f));  // the light edge line
         rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + 1.5f, 2.5f, r.right - 1.5f, H - 2.5f), rad - 0.5f, rad - 0.5f), br, 0.8f);
     };
     auto add = [&](D2D1_RECT_F r, Kind k, int i) {
         litNow = false;
         g_hits.push_back({ r, k, i });
-        bool lit = (k == K_SOUND && (som::IsOpen() || som::HudLit()))  // menu Som aberto / aviso de volume do Tahoe
+        bool lit = (k == K_SOUND && (som::IsOpen() || som::HudLit()))  // Sound menu open / Tahoe volume HUD
                 || (k == K_CC && central::IsOpen()) || (k == K_CLOCK && (notificacoes::IsOpen() || (liquid::On() && notificacoes::BannerVisible()))) || (k == K_SPOT && spotlight::IsOpen()) || (k == K_SIRI && siri::Aberta());
         if (lit || ((int)g_hits.size() - 1 == g_open && bar == g_openBar)) highlight(r);
     };
 
-    // esquerda (Tahoe, guia seção 35: o menu Apple fica em x 10, com 34 de largura)
+    // left (Tahoe, guide section 35: the Apple menu sits at x 10, 34 wide)
     float x = liquid::On() ? 10.f : 8.f;
     add(D2D1::RectF(x, 0, x + 34, H), K_LOGO, 0);
     br->SetColor(litNow ? D2D1::ColorF(1, 1, 1) : fgc);
     if (shell::Setting(L"logo_barra", L"apple") == L"windows") DrawWindowsLogo(rt, br, x + 17, H / 2);
     else if (leo && !litNow) {
-        // Leopard: a maçã grafite brilhante do 10.5 (a azul era a do Tiger): cinza claro em cima, quase preto embaixo;
-        // aberta, fica branca
+        // Leopard: the glossy graphite apple of 10.5 (the blue one was Tiger's): light gray on top, almost black at the bottom;
+        // when open, it turns white
         D2D1_GRADIENT_STOP st[3] = { { 0, D2D1::ColorF(0.62f, 0.62f, 0.63f, 1) }, { 0.45f, D2D1::ColorF(0.36f, 0.36f, 0.37f, 1) }, { 1, D2D1::ColorF(0.16f, 0.16f, 0.17f, 1) } };
         ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
         bool ok = SUCCEEDED(rt->CreateGradientStopCollection(st, 3, &gs)) &&
@@ -1603,7 +1603,7 @@ void Render() {
         if (lb) lb->Release();
         if (gs) gs->Release();
     } else
-    if (!simbolo::Draw(rt, L"apple.logo", D2D1::RectF(x + 10, H / 2 - 7.5f, x + 24, H / 2 + 6.5f), (br->SetColor(litNow ? D2D1::ColorF(1, 1, 1) : fgc), br)))  // a maçã do SF Symbols
+    if (!simbolo::Draw(rt, L"apple.logo", D2D1::RectF(x + 10, H / 2 - 7.5f, x + 24, H / 2 + 6.5f), (br->SetColor(litNow ? D2D1::ColorF(1, 1, 1) : fgc), br)))  // the apple from SF Symbols
         DrawLogo(rt, br, x + 17, H / 2);
     x += 34;
     if (float w = ui::TextWidth(tfB, g_appName) + 20; x + w <= limE) {
@@ -1614,14 +1614,14 @@ void Render() {
     }
     float leftEnd = x;
 
-    // direita (da borda para dentro), na ordem do Mac: relógio, Central de Controle, Spotlight, fonte de
-    // entrada, Wi-Fi, bateria, som, Bluetooth, ícones fixados dos apps e a setinha dos guardados.
-    // Cada item é o símbolo com 10 pt de cada lado (no Mac fica um a cada ~38 pt).
+    // right (from the edge inward), in the Mac's order: clock, Control Center, Spotlight, input
+    // source, Wi-Fi, battery, sound, Bluetooth, the apps' pinned icons and the little arrow for the hidden ones.
+    // Each item is the symbol with 10 pt on each side (on the Mac it's one every ~38 pt).
     float r = W - 10;
-    auto slot = [&](float iconW, Kind k, int i, float rightInset = -1.f) {  // reserva o espaço e devolve a caixa do símbolo
+    auto slot = [&](float iconW, Kind k, int i, float rightInset = -1.f) {  // reserves the space and returns the symbol's box
         if (rightInset < 0) rightInset = PAD;
         float w = iconW + PAD + rightInset;
-        if (r - w < limD) return D2D1::RectF(-1000, 0, -1000 + iconW, H);  // o Dock ocupa o lugar: fica de fora (nem clique)
+        if (r - w < limD) return D2D1::RectF(-1000, 0, -1000 + iconW, H);  // the Dock takes the spot: it's left out (not even a click)
         add(D2D1::RectF(r - w, 0, r, H), k, i);
         D2D1_RECT_F box = D2D1::RectF(r - w + PAD, 0, r - rightInset, H);
         r -= w;
@@ -1631,8 +1631,8 @@ void Render() {
     auto sym = [&](const wchar_t* name, D2D1_RECT_F box, float h) {
         return simbolo::Draw(rt, name, D2D1::RectF(box.left, H / 2 - h / 2, box.right, H / 2 + h / 2), br);
     };
-    // Leopard (captura do 10.5): a lupa do Spotlight é o último item, na ponta direita, e o relógio vem antes dela;
-    // (a Central de Controle continua, à esquerda do relógio: o usuário quer o acesso a ela)
+    // Leopard (10.5 screenshot): the Spotlight magnifier is the last item, at the far right, and the clock comes before it;
+    // (Control Center stays, to the left of the clock: the user wants access to it)
     if (leo && shell::Setting(L"barra_spotlight", L"1") == L"1") {
         auto bx = slot(15, K_SPOT, 0);
         if (!sym(L"magnifyingglass", bx, 15)) rt->DrawTextW(L"", 1, g_tfIcon, bx, br);
@@ -1640,7 +1640,7 @@ void Render() {
     {
         std::wstring t = ClockText();
         float w = ui::TextWidth(tfN, t) + 2 * PAD;
-        if (r - w - (18 + 2 * PAD) < limD) {  // embaixo com pouco espaço: só a hora, para a Central de Controle caber
+        if (r - w - (18 + 2 * PAD) < limD) {  // at the bottom with little space: just the time, so Control Center fits
             SYSTEMTIME st; GetLocalTime(&st);
             t = shell::Hora(st); w = ui::TextWidth(tfN, t) + 2 * PAD;
         }
@@ -1649,8 +1649,8 @@ void Render() {
         rt->DrawTextW(t.c_str(), (UINT32)t.size(), tfN, D2D1::RectF(r - w + PAD, 0, r, H), br);
         r -= w;
     }
-    // #342: a letra da música aqui em cima, à esquerda do relógio (a linha que está tocando, cortada se for longa).
-    // Sem faixa ou sem letra nada ocupa o lugar; barra_letra=0 tira.
+    // #342: the song lyrics up here, to the left of the clock (the line that's playing, truncated if long).
+    // Without a track or without lyrics nothing takes the spot; barra_letra=0 removes it.
     if (shell::Setting(L"barra_letra", L"1") != L"0") {
         std::wstring t = ilha::LetraTexto();
         if (!t.empty()) {
@@ -1669,19 +1669,19 @@ void Render() {
             }
         }
     }
-    // microfone/câmera em uso (issue #8, todos os temas): como no macOS, uma bolinha de 6 pt no vão entre a Central de
-    // Controle e a data/hora: laranja = microfone, verde = câmera (a câmera ganha). barra_privacidade=0 tira.
+    // microphone/camera in use (issue #8, all themes): like on macOS, a 6 pt dot in the gap between Control
+    // Center and the date/time: orange = microphone, green = camera (the camera wins). barra_privacidade=0 removes it.
     if (shell::Setting(L"barra_privacidade", L"1") != L"0")
         if (int pv = ilha::Privacidade()) {
             D2D1_COLOR_F antes = br->GetColor();
             br->SetColor(pv & 2 ? D2D1::ColorF(0.20f, 0.78f, 0.35f) : D2D1::ColorF(1.0f, 0.58f, 0.0f));
-            rt->FillEllipse(D2D1::Ellipse({ r, H / 2 }, 3, 3), br);  // no meio do vão (os dois PAD): nada anda de lugar
-            br->SetColor(antes);  // os ícones seguintes (Siri, Central de Controle) voltam à cor da barra
+            rt->FillEllipse(D2D1::Ellipse({ r, H / 2 }, 3, 3), br);  // in the middle of the gap (the two PADs): nothing shifts position
+            br->SetColor(antes);  // the following icons (Siri, Control Center) go back to the bar's color
         }
-    // a Siri entre o relógio e a Central de Controle, como no macOS (só com um serviço escolhido; barra_siri=0 tira)
+    // Siri between the clock and Control Center, like on macOS (only with a service chosen; barra_siri=0 removes it)
     if (siri::Pronta() && shell::Setting(L"barra_siri", L"1") != L"0") {
         auto bx = slot(16, K_SIRI, 0);
-        // como no macOS: o símbolo do Apple Intelligence na cor da barra, igual aos outros ícones (o colorido fica no app)
+        // like on macOS: the Apple Intelligence symbol in the bar's color, like the other icons (the colorful one stays in the app)
         if (!sym(L"apple.intelligence", bx, 16)) rt->DrawEllipse(D2D1::Ellipse({ (bx.left + bx.right) / 2, H / 2 }, 6.5f, 6.5f), br, 1.6f);
     }
     { auto bx = slot(18, K_CC, 0); if (!sym(L"switch.2", bx, 14)) DrawCC(rt, br, (bx.left + bx.right) / 2, H / 2); }
@@ -1689,7 +1689,7 @@ void Render() {
         auto bx = slot(15, K_SPOT, 0);
         if (!sym(L"magnifyingglass", bx, 15)) rt->DrawTextW(L"", 1, g_tfIcon, bx, br);
     }
-    if (shell::Setting(L"barra_teclado", L"1") == L"1") {  // fonte de entrada: a sigla num quadradinho (como o "A" do ABC)
+    if (shell::Setting(L"barra_teclado", L"1") == L"1") {  // input source: the abbreviation in a little square (like the "A" of ABC)
         std::wstring t = InputBadge(g_st.hkl);
         float tw = std::max(15.f, ui::TextWidth(g_tfBadge, t) + 7);
         auto bx = slot(tw, K_INPUT, 0);
@@ -1743,7 +1743,7 @@ void Render() {
         }
     }
     auto drawBluetooth = [&] {
-        // O rádio e as baterias abrem o mesmo menu e compartilham a mesma área de clique.
+        // The radio and the batteries open the same menu and share the same click area.
         auto group = slot(btWidth, K_BT, 0, batteries.empty() ? PAD : btRightInset);
         float cursor = group.left;
         if (showBluetooth) {
@@ -1772,7 +1772,7 @@ void Render() {
         }
     };
     if (!batteries.empty()) drawBluetooth();
-    // como no Mac: só quem tem Wi-Fi; no cabo, o Wi-Fi desconectado não aparece
+    // like on the Mac: only those that have Wi-Fi; on cable, disconnected Wi-Fi doesn't appear
     if (g_st.wlan && (g_st.wifiOn || !g_st.wired) && shell::Setting(L"barra_wifi", L"1") == L"1") {
         auto bx = slot(18, K_NET, 0);
         if (!sym(g_st.wifiOn ? L"wifi" : L"wifi.slash", bx, 14)) rt->DrawTextW(L"", 1, g_tfIcon, bx, br);
@@ -1781,8 +1781,8 @@ void Render() {
         const wchar_t* name = g_st.charging ? L"battery.100percent.bolt" : g_st.pct > 87 ? L"battery.100percent" : g_st.pct > 62 ? L"battery.75percent"
                             : g_st.pct > 37 ? L"battery.50percent" : g_st.pct > 12 ? L"battery.25percent" : L"battery.0percent";
         if (liquid::Golden()) {
-            // macOS 27 (vídeo do MacVince, 2:44): a porcentagem DENTRO do ícone — corpo cheio de 25 × 12 com canto 4,
-            // o número vazado (e o raio quando carrega) e a ponta à direita
+            // macOS 27 (MacVince video, 2:44): the percentage INSIDE the icon — a filled body of 25 × 12 with corner 4,
+            // the number knocked out (and the bolt when charging) and the tip on the right
             auto bx = slot(29, K_BATT, 0);
             float cy = H / 2;
             D2D1_RECT_F body = D2D1::RectF(bx.left, cy - 6, bx.left + 25, cy + 6);
@@ -1793,7 +1793,7 @@ void Render() {
             br->SetColor(dark ? D2D1::ColorF(0.15f, 0.13f, 0.12f, 0.92f) : D2D1::ColorF(1, 1, 1, 0.95f));
             D2D1_RECT_F tr = D2D1::RectF(body.left, body.top - 0.5f, body.right - (g_st.charging ? 6.f : 0.f), body.bottom - 0.5f);
             if (tfB) { tfB->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER); rt->DrawTextW(num, (UINT32)wcslen(num), tfB, tr, br); }
-            if (g_st.charging) {  // raio
+            if (g_st.charging) {  // bolt
                 float bx0 = body.right - 6.5f;
                 ID2D1PathGeometry* g = nullptr;
                 if (SUCCEEDED(ui::d2d->CreatePathGeometry(&g))) {
@@ -1811,7 +1811,7 @@ void Render() {
         sym(name, bx, 13);
         }
     }
-    // Som e Bluetooth: no Mac ficam fora da barra por padrão (Ajustes > Central de Controle liga)
+    // Sound and Bluetooth: on the Mac they're off the bar by default (Settings > Control Center turns them on)
     if (g_st.sound && shell::Setting(L"barra_som", L"0") == L"1") {
         const wchar_t* name = g_st.muted ? L"speaker.slash.fill" : g_st.phones ? L"headphones" : g_st.vol < 0.01f ? L"speaker.fill"
                             : g_st.vol < 0.34f ? L"speaker.wave.1.fill" : g_st.vol < 0.67f ? L"speaker.wave.2.fill" : L"speaker.wave.3.fill";
@@ -1819,8 +1819,8 @@ void Render() {
         sym(name, bx, g_st.phones ? 16 : 14);
     }
     if (batteries.empty() && showBluetooth) drawBluetooth();
-    // issue #44: uso do sistema, como os apps de monitor do Mac (Stats, iStat Menus): o nome pequeno em cima e a
-    // porcentagem embaixo, um ao lado do outro (CPU, GPU, memória, disco). Clique: Monitor de Atividade.
+    // issue #44: system usage, like the Mac's monitor apps (Stats, iStat Menus): the small name on top and the
+    // percentage below, side by side (CPU, GPU, memory, disk). Click: Activity Monitor.
     {
         struct Uso { const wchar_t* chave; const wchar_t* nome; int v; };
         Uso usos[4] = { { L"barra_cpu", L"CPU", g_st.cpu }, { L"barra_gpu", L"GPU", g_st.gpu },
@@ -1849,7 +1849,7 @@ void Render() {
     for (int k = (int)visTray.size() - 1; k >= 0; k--) {
         int i = visTray[k];
         auto& t = tray::icons[i];
-        if (r - 37 < (limD > 0 ? limD + 34 : leftEnd + 60)) { g_overflow = true; break; }  // sem espaço: some, como no Mac (macOS 27: aparece a »)
+        if (r - 37 < (limD > 0 ? limD + 34 : leftEnd + 60)) { g_overflow = true; break; }  // no space: it disappears, like on the Mac (macOS 27: the » appears)
         auto bx = slot(17, K_TRAY, i);
         if (i == g_dragTrayIdx) {
             ID2D1SolidColorBrush* db = nullptr;
@@ -1861,7 +1861,7 @@ void Render() {
         }
         std::vector<BYTE> mono = ResolveTrayPixels(t, px, dark, false);
         if (ID2D1Bitmap* bmp = ui::Bitmap(rt, px, px, mono)) {
-            // no pixel inteiro (1:1 com o bitmap): fora da grade o bitmap era reamostrado e borrava/serrilhava
+            // on whole pixels (1:1 with the bitmap): off the grid the bitmap was resampled and got blurry/jagged
             float cxp = (bx.left + bx.right) / 2 * sc, cyp = H / 2 * sc;
             float l0 = std::round(cxp - px / 2.f) / sc, t0 = std::round(cyp - px / 2.f) / sc;
             rt->DrawBitmap(bmp, D2D1::RectF(l0, t0, l0 + px / sc, t0 + px / sc), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
@@ -1871,7 +1871,7 @@ void Render() {
     bool anyHidden = false;
     for (auto& t : tray::icons) if (!t.hidden && t.icon && !IsShown(t) && !tray::IsPrivacy(t)) anyHidden = true;
     if (liquid::Golden() && (g_overflow || anyHidden)) {
-        // macOS 27 (vídeo, 2:16): quando os ícones não cabem, uma seta dupla » mostra os escondidos
+        // macOS 27 (video, 2:16): when the icons don't fit, a double arrow » shows the hidden ones
         auto bx = slot(14, K_MORE, 0);
         float cx = (bx.left + bx.right) / 2, cy = H / 2;
         for (int k = 0; k < 2; k++) {
@@ -1879,12 +1879,12 @@ void Render() {
             rt->DrawLine({ ox - 2.2f, cy - 4.5f }, { ox + 2.2f, cy }, br, 1.5f);
             rt->DrawLine({ ox + 2.2f, cy }, { ox - 2.2f, cy + 4.5f }, br, 1.5f);
         }
-        anyHidden = false;  // já desenhada
+        anyHidden = false;  // already drawn
     }
     g_overflow = false;
-    // setinha dos ícones guardados: não existe no Mac, desligada por padrão (barra_seta=1 liga); a lista abre
-    // também no botão direito da Central de Controle
-    if (anyHidden && shell::Setting(L"barra_seta", L"0") == L"1") {  // setinha dos ícones guardados: o chevron do SF Symbols, apontando para onde eles abrem
+    // little arrow for the hidden icons: doesn't exist on the Mac, off by default (barra_seta=1 turns it on); the list also
+    // opens on the Control Center's right button
+    if (anyHidden && shell::Setting(L"barra_seta", L"0") == L"1") {  // little arrow for the hidden icons: the SF Symbols chevron, pointing where they open
         auto bx = slot(8, K_MORE, 0);
         if (!sym(L"chevron.left", bx, 12)) {
             float cx = (bx.left + bx.right) / 2, cy = H / 2;
@@ -1893,7 +1893,7 @@ void Render() {
         }
     }
 
-    // menus do app (entre o nome e os ícones)
+    // the app's menus (between the name and the icons)
     for (int i = 0; i < (int)g_titles.size(); i++) {
         float w = ui::TextWidth(tfN, g_titles[i]) + 20;
         if (x + w > std::min(r - 8, limE)) break;
@@ -1907,8 +1907,8 @@ void Render() {
 }
 
 // ---- menus
-// Menus próprios, como os do app no Mac, para os apps sem menu Win32 (os itens mandam o atalho do Windows do
-// app). Ids: atalhos de g_keyCmds; 0 = separador. No "Janela" os itens vêm antes da lista de janelas.
+// Our own menus, like the app's on the Mac, for apps without a Win32 menu (the items send the Windows shortcut of the
+// app). Ids: shortcuts from g_keyCmds; 0 = separator. In "Janela" the items come before the window list.
 struct MenuDef { const wchar_t* title; std::vector<int> ids; };
 const std::vector<MenuDef>* AppMenus(App* app) {
     static const std::vector<MenuDef> browser = {
@@ -1931,14 +1931,14 @@ const std::vector<MenuDef>* AppMenus(App* app) {
         { L"Visualizar", { 5015, 5016, 5017 } },
         { L"Janela", {} },
     };
-    static const std::vector<MenuDef> electron = {  // Claude e afins: editar e zoom (o padrão do Electron)
+    static const std::vector<MenuDef> electron = {  // Claude and the like: edit and zoom (the Electron default)
         { L"Arquivo", { 1001, 0, 1003 } },
         { L"Editar", { 1010, 5070, 0, 1012, 1013, 1014, 1015 } },
         { L"Visualizar", { 5071, 0, 5015, 5016, 5017 } },
         { L"Janela", {} },
     };
-    // o programa da janela ativa (o App do Chrome casa pelo AUMID e pode vir sem o .exe)
-    static HWND s_fg; static std::wstring s_path;  // a barra pergunta a cada atualização: lido uma vez por janela
+    // the program of the active window (the Chrome App matches by AUMID and may come without the .exe)
+    static HWND s_fg; static std::wstring s_path;  // the bar asks on every update: read once per window
     std::wstring path = app ? app->exe : L"";
     DWORD pid = 0;
     if (g_fg && g_fg == s_fg) { if (!s_path.empty()) path = s_path; }
@@ -1979,7 +1979,7 @@ const std::vector<MenuDef>* AppMenus(App* app) {
 }
 
 std::vector<std::wstring> GenericTitles(App* app) {
-    if (g_onDesktop) return {};  // Na mesa/tela inicial, os menus só aparecem quando um app está aberto
+    if (g_onDesktop) return {};  // On the desktop/home screen, the menus only appear when an app is open
     if (!g_finderActive)
         if (auto* defs = AppMenus(app)) {
             std::vector<std::wstring> t;
@@ -1991,7 +1991,7 @@ std::vector<std::wstring> GenericTitles(App* app) {
 }
 
 std::vector<ctxmenu::Item> GenericMenu(const std::wstring& title, App* app) {
-    std::vector<ctxmenu::Item> pre;  // Janela: itens do app antes dos comuns (minimizar, zoom, lista de janelas)
+    std::vector<ctxmenu::Item> pre;  // Janela: the app's items before the common ones (minimize, zoom, window list)
     if (auto* defs = g_finderActive ? nullptr : AppMenus(app))
         for (auto& d : *defs) {
             if (title != Tr(d.title)) continue;
@@ -2029,7 +2029,7 @@ std::vector<ctxmenu::Item> GenericMenu(const std::wstring& title, App* app) {
 
 std::vector<ctxmenu::Item> LogoMenu() {
     std::vector<ctxmenu::Item> recent;
-    {  // Itens Recentes: os atalhos mais novos de shell:Recent
+    {  // Recent Items: the newest shortcuts from shell:Recent
         PWSTR p = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Recent, 0, nullptr, &p))) {
             std::wstring dir = p; CoTaskMemFree(p);
@@ -2062,7 +2062,7 @@ std::vector<ctxmenu::Item> LogoMenu() {
 
 std::vector<ctxmenu::Item> AppMenu(App* a) {
     std::wstring n = a ? a->name : g_appName;
-    // os atalhos que já funcionam (Ctrl+Q/Ctrl+H nos apps, Win+Alt+H no Shell): o menu mostra, como no Mac
+    // the shortcuts that already work (Ctrl+Q/Ctrl+H in apps, Win+Alt+H in the Shell): the menu shows them, like on the Mac
     ctxmenu::Item ocultar = I(Tr(L"Ocultar ") + n, 201); ocultar.shortcut = L"Ctrl+H";
     ctxmenu::Item outros = I(Tr(L"Ocultar Outros"), 202); outros.shortcut = L"Win+Alt+H";
     ctxmenu::Item encerrar = I(Tr(L"Encerrar ") + n, 204); encerrar.shortcut = L"Ctrl+Q";
@@ -2083,7 +2083,7 @@ void Shutdown(UINT how) {
 }
 
 void Open(const wchar_t* what, const wchar_t* args = nullptr) {
-    if (!wcsncmp(what, L"ms-settings:", 12)) { shell::OpenSettings(what); return; }  // o nosso Ajustes do Sistema
+    if (!wcsncmp(what, L"ms-settings:", 12)) { shell::OpenSettings(what); return; }  // our System Settings
     shell::Abrir(L"open", what, args, nullptr, SW_SHOWNORMAL);
 }
 
@@ -2093,7 +2093,7 @@ void OpenFinder(const std::wstring& args) {
 }
 
 void Run(int id, App* app) {
-    for (auto& k : g_keyCmds) if (k.id == id) {  // atalho de teclado para o app ativo
+    for (auto& k : g_keyCmds) if (k.id == id) {  // keyboard shortcut for the active app
         if (g_fg) SetForegroundWindow(g_fg);
         Sleep(30);
         SendKeys(k.keys);
@@ -2106,11 +2106,11 @@ void Run(int id, App* app) {
     case 102: Open(L"ms-windows-store:"); break;
     case 103: shell::OpenForceQuit(false); break;
     case 104: SetSuspendState(FALSE, FALSE, FALSE); break;
-    // como no Mac: alerta com o ícone do computador, Cancelar | Reiniciar/Desligar (antes era a caixa do Windows). O ícone é
-    // o mesmo do Sobre Este Mac: o computador em alumínio (modo "este PC", o padrão) ou o Mac Studio
+    // like on the Mac: alert with the computer icon, Cancel | Restart/Shut Down (before it was the Windows box). The icon is
+    // the same as About This Mac: the aluminum computer ("this PC" mode, the default) or the Mac Studio
     case 105: alertas::Confirm(Tr(L"Tem certeza de que deseja reiniciar o computador agora?"), L"", Tr(L"Reiniciar"), [] { Shutdown(EWX_REBOOT); }, IconePC()); break;
     case 106: alertas::Confirm(Tr(L"Tem certeza de que deseja desligar o computador agora?"), L"", Tr(L"Desligar"), [] { Shutdown(EWX_POWEROFF); }, IconePC()); break;
-    case 107: bloqueio::Lock(); break;  // a nossa tela de bloqueio (o LockWorkStation fica desligado pela política enquanto o Shell roda: não fazia nada, issue #8)
+    case 107: bloqueio::Lock(); break;  // our lock screen (LockWorkStation stays disabled by policy while the Shell runs: it did nothing, issue #8)
     case 108: alertas::Confirm(Tr(L"Tem certeza de que deseja encerrar todos os aplicativos e sair agora?"), L"", Tr(L"Encerrar Sessão"), [] { ExitWindowsEx(EWX_LOGOFF, 0); }, IconePC()); break;
     case 109: shell::Quit(L"menu do logo"); break;
     case 200: if (app && !app->exe.empty()) shell::Abrir(L"properties", app->exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
@@ -2136,9 +2136,9 @@ void Run(int id, App* app) {
     }
 }
 
-int g_closedHit = -1; DWORD g_closedHitAt;  // o título cujo menu acabou de fechar (clicar nele de novo só fecha)
-// trocando de menu pelo ponteiro (issue #58): o menu novo abre logo em seguida, então o app da frente não recebe a
-// frente de volta no meio (ganhava e perdia a frente a cada título: a janela dele piscava)
+int g_closedHit = -1; DWORD g_closedHitAt;  // the title whose menu just closed (clicking it again just closes)
+// switching menus with the pointer (issue #58): the new menu opens right after, so the foreground app doesn't get
+// foreground back in between (it gained and lost foreground on every title: its window flickered)
 bool g_trocando = false;
 void ShowAt(int hit, const std::vector<ctxmenu::Item>& items, std::function<void(int)> done) {
     g_open = hit;
@@ -2147,14 +2147,14 @@ void ShowAt(int hit, const std::vector<ctxmenu::Item>& items, std::function<void
     float sc = ui::Scale(Cur());
     RECT wr; GetWindowRect(Cur(), &wr);
     POINT pt{ wr.left + (LONG)std::lround(g_hits[hit].r.left * sc), wr.bottom };
-    // Tahoe (guia, seção 35): o menu abre 1 pt abaixo da barra e 4 pt à esquerda do título (o texto fica a 10 da caixa)
+    // Tahoe (guide, section 35): the menu opens 1 pt below the bar and 4 pt left of the title (the text is at 10 from the box)
     if (liquid::On()) pt = { wr.left + (LONG)std::lround((g_hits[hit].r.left + 6) * sc), wr.bottom + (LONG)std::lround(sc) };
-    if (Cur() == g_bar && menubar::Embaixo()) {  // na linha do Dock os menus sobem, centrados no item
+    if (Cur() == g_bar && menubar::Embaixo()) {  // on the Dock's line the menus go up, centered on the item
         pt = { wr.left + (LONG)std::lround((g_hits[hit].r.left + g_hits[hit].r.right) / 2 * sc), wr.top - (LONG)std::lround(4 * sc) };
         ctxmenu::AboveNext();
     }
-    ShowWindow(g_owner, SW_SHOWNA);  // escondida fora do menu: visível, recebia o foco ao minimizar a janela da frente (#199)
-    SetForegroundWindow(g_owner);  // o menu fecha se a janela dona não estiver na frente
+    ShowWindow(g_owner, SW_SHOWNA);  // hidden outside the menu: when visible, it received focus when the foreground window was minimized (#199)
+    SetForegroundWindow(g_owner);  // the menu closes if the owner window isn't in front
     int id = ctxmenu::ShowItems(g_owner, pt, items);
     ShowWindow(g_owner, SW_HIDE);
     g_closedHit = hit; g_closedHitAt = GetTickCount();
@@ -2170,7 +2170,7 @@ void Click(D2D1_POINT_2F p, bool right) {
     for (int i = 0; i < (int)g_hits.size(); i++)
         if (p.x >= g_hits[i].r.left && p.x < g_hits[i].r.right) { hit = i; break; }
     if (hit < 0) return;
-    if (!right && hit == g_closedHit && GetTickCount() - g_closedHitAt < 400) { g_closedHit = -1; return; }  // clique no mesmo título: só fechou
+    if (!right && hit == g_closedHit && GetTickCount() - g_closedHitAt < 400) { g_closedHit = -1; return; }  // click on the same title: it only closed
     g_closedHit = -1;
     Hit h = g_hits[hit];
     App* app = ActiveApp();
@@ -2179,7 +2179,7 @@ void Click(D2D1_POINT_2F p, bool right) {
     POINT spt{ wr.left + (LONG)std::lround((h.r.left + h.r.right) / 2 * sc), wr.bottom };
     switch (h.kind) {
     case K_LOGO: ShowAt(hit, LogoMenu(), [&](int id) {
-        if (id >= 4000 && id < 4010) {  // item recente
+        if (id >= 4000 && id < 4010) {  // recent item
             PWSTR p = nullptr; SHGetKnownFolderPath(FOLDERID_Recent, 0, nullptr, &p);
             std::wstring dir = p; CoTaskMemFree(p);
             std::vector<std::pair<ULONGLONG, std::wstring>> files;
@@ -2195,15 +2195,15 @@ void Click(D2D1_POINT_2F p, bool right) {
             int idx = (h.index >= 0 && h.index < (int)g_hmenuIndices.size()) ? g_hmenuIndices[h.index] : h.index;
             HMENU sub = GetSubMenu(g_hmenu, idx);
             if (!sub) break;
-            if (g_lendoMenu.exchange(true)) break;  // já lendo outro menu (issue #115)
+            if (g_lendoMenu.exchange(true)) break;  // already reading another menu (issue #115)
             HWND target = g_fg, bar = Cur(); HMENU top = g_hmenu;
             std::thread([bar, hit, target, top, sub, idx] {
                 SendMessageTimeoutW(target, WM_INITMENU, (WPARAM)top, 0, SMTO_ABORTIFHUNG, 200, nullptr);
                 SendMessageTimeoutW(target, WM_INITMENUPOPUP, (WPARAM)sub, idx, SMTO_ABORTIFHUNG, 200, nullptr);
-                { std::lock_guard<std::mutex> l(g_itensMx); g_itens.clear(); }  // um menu aberto por vez
+                { std::lock_guard<std::mutex> l(g_itensMx); g_itens.clear(); }  // one menu open at a time
                 std::unique_ptr<MenuLido> r(new MenuLido{ {}, hit, target });
                 if (IsMenu(sub)) r->items = FromHmenu(sub, 0, target, GetTickCount() + 3000);
-                if (PostMessageW(bar, WM_BARMENU, 0, (LPARAM)r.get())) r.release();  // senão a barra já morreu: o unique_ptr apaga
+                if (PostMessageW(bar, WM_BARMENU, 0, (LPARAM)r.get())) r.release();  // otherwise the bar is already dead: the unique_ptr deletes it
                 else g_lendoMenu = false;
             }).detach();
         } else ShowAt(hit, GenericMenu(g_titles[h.index], app), [&](int id) { Run(id, app); });
@@ -2211,8 +2211,8 @@ void Click(D2D1_POINT_2F p, bool right) {
     case K_TRAY: tray::Click(h.index, right ? WM_RBUTTONUP : WM_LBUTTONUP, spt); break;
     case K_CC:
         if (!right) { central::Toggle(); break; }
-        [[fallthrough]];  // botão direito: a lista dos ícones guardados (a setinha fica desligada, como no Mac)
-    case K_MORE: {  // lista dos ícones guardados: abrir, menu do app, mostrar na barra e personalizar ícone
+        [[fallthrough]];  // right button: the list of hidden icons (the little arrow stays off, like on the Mac)
+    case K_MORE: {  // list of hidden icons: open, app menu, show in the bar and customize icon
         std::vector<ctxmenu::Item> items;
         const bool menuDark = ui::Dark() && !liquid::Leopard();
         for (int i = 0; i < (int)tray::icons.size(); i++) {
@@ -2274,14 +2274,14 @@ void Click(D2D1_POINT_2F p, bool right) {
     }
     case K_SPOT: spotlight::Toggle(); break;
     case K_SIRI: siri::Abrir(); break;
-    case K_STATS: shell::OpenMonitor(); break;  // issue #44: o uso do sistema abre o Monitor de Atividade
+    case K_STATS: shell::OpenMonitor(); break;  // issue #44: system usage opens Activity Monitor
     case K_NET: {
-        std::wstring ssid = g_st.ssid.empty() ? Tr(L"Conectado") : g_st.ssid;  // sem a permissão de localização o nome não vem
+        std::wstring ssid = g_st.ssid.empty() ? Tr(L"Conectado") : g_st.ssid;  // without location permission the name doesn't come
         bool wifi = g_st.wifiOn;
         ShowAt(hit, { I(wifi ? L"Wi-Fi: " + ssid : L"Ethernet", 0, true), Sep(), I(Tr(L"Ajustes de Rede…"), 1) }, [](int) { Open(L"ms-settings:network"); });
         break;
     }
-    case K_SOUND: {  // menu "Som" do Mac (som.cpp): volume, saídas e Ajustes de Som
+    case K_SOUND: {  // the Mac's "Sound" menu (som.cpp): volume, outputs and Sound Settings
         RECT ir{ wr.left + (LONG)std::lround(h.r.left * sc), wr.top, wr.left + (LONG)std::lround(h.r.right * sc), wr.bottom };
         som::Toggle(ir);
         break;
@@ -2322,7 +2322,7 @@ void Click(D2D1_POINT_2F p, bool right) {
                [](int) { shell::OpenSettings(L"energia"); });
         break;
     }
-    case K_INPUT: {  // as fontes de entrada instaladas; a escolhida vai para o app da frente
+    case K_INPUT: {  // the installed input sources; the chosen one goes to the foreground app
         HKL list[32]; int n = GetKeyboardLayoutList(32, list);
         std::vector<ctxmenu::Item> items;
         for (int i = 0; i < n; i++) items.push_back(I(InputBadge(list[i]) + L"   " + LayoutName(list[i]), 100 + i, false, list[i] == g_st.hkl));
@@ -2335,10 +2335,10 @@ void Click(D2D1_POINT_2F p, bool right) {
             RefreshStatus(); Render();
         });
         break;
-    }  // painel da Central de Controle (central.cpp)
-    case K_LETRA: ilha::LetraToggle(); break;  // #342: liga/desliga a letra (na ilha e aqui em cima)
+    }  // Control Center panel (central.cpp)
+    case K_LETRA: ilha::LetraToggle(); break;  // #342: toggles the lyrics (in the island and up here)
     case K_CLOCK: {
-        if (!right) { notificacoes::Toggle(); break; }  // clique: Central de Notificações; botão direito: data e ajustes
+        if (!right) { notificacoes::Toggle(); break; }  // click: Notification Center; right button: date and settings
         SYSTEMTIME st; GetLocalTime(&st);
         wchar_t full[128] = {};
         GetDateFormatEx(idioma::Locale(), DATE_LONGDATE, &st, nullptr, full, 128, nullptr);
@@ -2348,7 +2348,7 @@ void Click(D2D1_POINT_2F p, bool right) {
     }
 }
 
-// Desenha todas as barras (a principal por último: os itens dela ficam em g_hits de quem chama sem g_cur)
+// Draws all the bars (the primary one last: its items go into g_hits of whoever calls without g_cur)
 void RenderAll() {
     HWND keep = g_cur;
     for (HWND b : g_extras) if (IsWindowVisible(b)) { g_cur = b; Render(); }
@@ -2357,7 +2357,7 @@ void RenderAll() {
     g_cur = keep;
 }
 
-// Redesenha só quando algo visível mudou (antes: a barra inteira a cada segundo)
+// Redraws only when something visible changed (before: the whole bar every second)
 void RenderIfChanged() {
     static std::wstring last;
     std::wstring sig = g_appName + L"|" + ClockText() + L"|" + std::to_wstring(ui::Dark()) + L"|" + std::to_wstring(g_titles.size());
@@ -2378,11 +2378,11 @@ void RenderIfChanged() {
     RenderAll();
 }
 
-const UINT WM_BARDISPLAYS = WM_APP + 41;  // monitores mudaram: refaz as barras (fora do WndProc que recebeu o aviso)
+const UINT WM_BARDISPLAYS = WM_APP + 41;  // monitors changed: rebuilds the bars (outside the WndProc that received the notice)
 
-// A barra principal no lugar dela: o topo do monitor, ou (barra_embaixo, issue #29) o meio da linha do Dock, com um
-// buraco na janela onde o Dock está, para os cliques e o passar do mouse continuarem dele. O Dock muda de largura
-// sozinho (app aberto, ampliação): o timer de 1 s chama de novo.
+// The main bar in its place: the top of the monitor, or (barra_embaixo, issue #29) the middle of the Dock's line, with a
+// hole in the window where the Dock is, so that clicks and mouse movement keep going to it. The Dock changes width
+// on its own (app opened, magnification): the 1 s timer calls it again.
 void Assenta() {
     if (!g_bar) return;
     static bool eraEmbaixo;
@@ -2399,7 +2399,7 @@ void Assenta() {
     int e = 0, d = 0;
     if (baixo) {
         RECT v;
-        // com o ponteiro em cima, o Dock está ampliado: o vão fica como estava (senão os menus piscavam)
+        // with the pointer on it, the Dock is magnified: the gap stays as it was (otherwise the menus flickered)
         if (dock::Vidro(&v) && v.bottom > q.top && v.top < q.bottom) {
             e = std::max<int>(0, v.left - q.left); d = std::min<int>(q.right - q.left, v.right - q.left);
             POINT pt; GetCursorPos(&pt);
@@ -2416,7 +2416,7 @@ void Assenta() {
         CombineRgn(rg, rg, furo, RGN_DIFF);
         DeleteObject(furo);
     }
-    SetWindowRgn(g_bar, rg, TRUE);  // a janela fica dona da região
+    SetWindowRgn(g_bar, rg, TRUE);  // the window takes ownership of the region
     if (mudou) {
         BarGlass(g_bar);
         Log(L"barra de menus: %ls", baixo ? L"embaixo, na linha do Dock" : L"em cima");
@@ -2428,14 +2428,14 @@ void Assenta() {
     if (moveu) shell::ApplyWorkArea();
 }
 
-// Barra de menus de vidro (Ajustes > Transparência > "Barra de menus de vidro", barra_vidro=1, só no Liquid Glass):
-// como o Dock, uma janela logo atrás de cada barra com o vidro do backdrop (o real: captura da tela, desfoque leve,
-// vibrância, borda que refrata e brilho). Sem ela a barra do Tahoe não tem fundo nenhum, e em papel de parede
-// cheio de detalhe as letras sumiam (pedido de 22/11/2026).
-std::map<HWND, HWND> g_vidro;  // barra -> janela de vidro atrás dela
-// o último lugar/tinta passados ao vidro de cada barra: o relógio chama SyncVidro a cada segundo e, sem mudança, não se
-// mexe em nada (antes: SetWindowPos + backdrop::Set a cada segundo, e cada SetWindowPos fazia o vidro real refazer a
-// lista de janelas e remontar o fundo inteiro; o Set igual ainda redesenhava a peça)
+// Glass menu bar (Settings > Transparency > "Glass menu bar", barra_vidro=1, only in Liquid Glass):
+// like the Dock, a window right behind each bar with the backdrop's glass (the real one: screen capture, light blur,
+// vibrancy, refracting edge and glare). Without it the Tahoe bar has no background at all, and on a wallpaper
+// full of detail the letters disappeared (request from 2026-11-22).
+std::map<HWND, HWND> g_vidro;  // bar -> the glass window behind it
+// the last place/tint passed to each bar's glass: the clock calls SyncVidro every second and, with no change, nothing
+// is touched (before: SetWindowPos + backdrop::Set every second, and each SetWindowPos made the real glass rebuild the
+// window list and remount the whole background; an identical Set still redrew the piece)
 struct VidroUlt { RECT r{}; bool white = false, ok = false; };
 std::map<HWND, VidroUlt> g_vidroUlt;
 bool GlassBarOn() { return backdrop::Liquid() && !liquid::Leopard() && shell::Setting(L"barra_vidro", L"1") != L"0"; }
@@ -2454,7 +2454,7 @@ void SyncVidro(HWND bar) {
         return;
     }
     if (!v) {
-        if (it != g_vidro.end()) return;  // já falhou nesta barra
+        if (it != g_vidro.end()) return;  // already failed on this bar
         static bool reg;
         if (!reg) { WNDCLASSW c{}; c.lpfnWndProc = VidroProc; c.hInstance = shell::inst; c.lpszClassName = L"ShellBarraVidro"; RegisterClassW(&c); reg = true; }
         v = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, L"ShellBarraVidro", L"",
@@ -2471,11 +2471,11 @@ void SyncVidro(HWND bar) {
     RECT r; GetWindowRect(bar, &r);
     const int w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0) { ShowWindow(v, SW_HIDE); g_vidroUlt[bar].ok = false; return; }
-    // tinta pela cor do texto (que segue o papel de parede): letras pretas -> vidro claro; brancas -> vidro escuro
+    // tint by the text color (which follows the wallpaper): black letters -> light glass; white -> dark glass
     bool white = WallpaperTopDark(ui::Dark());
     VidroUlt& u = g_vidroUlt[bar];
     const bool same = u.ok && EqualRect(&u.r, &r) && u.white == white && IsWindowVisible(v);
-    // logo atrás da barra (o vidro não passa por cima de nada além dela); só se mudou ou se algo entrou entre os dois
+    // right behind the bar (the glass doesn't go over anything besides it); only if it changed or something got between the two
     if (!same || GetWindow(bar, GW_HWNDNEXT) != v) SetWindowPos(v, bar, r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     if (same) return;
     D2D1_COLOR_F tint = white ? D2D1::ColorF(0.08f, 0.09f, 0.14f, 0.22f) : D2D1::ColorF(0.95f, 0.96f, 1.0f, 0.28f);
@@ -2497,7 +2497,7 @@ LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         float sc = ui::Scale(h);
         D2D1_POINT_2F pt{ (short)LOWORD(l) / sc, (short)HIWORD(l) / sc };
         HWND keep = g_cur;
-        g_cur = h;  // os menus abrem embaixo da barra clicada (no monitor dela)
+        g_cur = h;  // the menus open below the clicked bar (on its monitor)
         if (m == WM_LBUTTONDOWN && CmdHeld()) {
             for (const auto& t : g_hits) {
                 if (t.kind == K_TRAY && pt.x >= t.r.left && pt.x < t.r.right && pt.y >= t.r.top && pt.y < t.r.bottom) {
@@ -2568,8 +2568,8 @@ LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_cur = keep;
             return 0;
         }
-        // issue #58: com um menu da barra aberto, passar o ponteiro por outro título abre o menu dele, como no Mac
-        // (fecha o aberto e a barra recebe um clique no título novo depois que o laço do menu terminar)
+        // issue #58: with a bar menu open, moving the pointer over another title opens its menu, like on the Mac
+        // (closes the open one and the bar receives a click on the new title after the menu loop finishes)
         if (g_open < 0 || h != g_openBar || !ctxmenu::IsOpen() || g_open >= (int)g_hits.size()) return 0;
         Kind ko = g_hits[g_open].kind;
         if (ko != K_LOGO && ko != K_APP && ko != K_MENU) return 0;
@@ -2588,11 +2588,11 @@ LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_BARDISPLAYS: menubar::Displays(); return 0;
-    case WM_BARMENU: {  // menu do app lido pela thread auxiliar (issue #115)
+    case WM_BARMENU: {  // the app's menu read by the helper thread (issue #115)
         std::unique_ptr<MenuLido> r((MenuLido*)l);
         g_lendoMenu = false;
         if (r->items.empty() || !IsWindow(r->target)) return 0;
-        if (r->hit < 0 || r->hit >= (int)g_hits.size() || g_hits[r->hit].kind != K_MENU) return 0;  // a barra mudou durante a leitura
+        if (r->hit < 0 || r->hit >= (int)g_hits.size() || g_hits[r->hit].kind != K_MENU) return 0;  // the bar changed during the reading
         int hit = r->hit; HWND target = r->target;
         ShowAt(hit, r->items, [target](int id) { MandaComando(target, id); });
         return 0;
@@ -2600,7 +2600,7 @@ LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_TIMER:
         if (w == 2) { TiqueOcultar(); return 0; }
-        if (Desligada()) {  // issue #179: some a barra (e as dos outros monitores) mesmo depois de ligar a opção
+        if (Desligada()) {  // issue #179: hides the bar (and those of the other monitors) even after turning the option on
             g_desligouBarra = true;
             if (IsWindowVisible(g_bar)) ShowWindow(g_bar, SW_HIDE);
             for (HWND b : g_extras) if (IsWindowVisible(b)) ShowWindow(b, SW_HIDE);
@@ -2609,20 +2609,20 @@ LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         BarraVolta();
         RefreshStatus(); Assenta(); menubar::Update();
-        SyncVidro(g_bar); for (HWND b : g_extras) SyncVidro(b);  // barra de vidro (PR #18): ligado/desligado nos Ajustes, tinta, monitores
-        if (shell::Setting(L"relogio_segundos", L"0") == L"1") {  // com segundos: o tique cai logo depois da virada do segundo
+        SyncVidro(g_bar); for (HWND b : g_extras) SyncVidro(b);  // glass bar (PR #18): on/off in Settings, tint, monitors
+        if (shell::Setting(L"relogio_segundos", L"0") == L"1") {  // with seconds: the tick falls just after the second turns over
             SYSTEMTIME agora; GetLocalTime(&agora);
             SetTimer(h, 1, 1000 - agora.wMilliseconds + 15, nullptr);
         }
         return 0;
-    case WM_WINDOWPOSCHANGED: SyncVidro(h); break;  // o vidro acompanha a barra (lugar, tamanho, escondida)
+    case WM_WINDOWPOSCHANGED: SyncVidro(h); break;  // the glass follows the bar (place, size, hidden)
     case WM_DESTROY: DropVidro(h); break;
     case WM_BARSTATUS: PegaStatus(); menubar::Update(); return 0;
-    case WM_SETTINGCHANGE:  // Windows trocou entre claro e escuro
+    case WM_SETTINGCHANGE:  // Windows switched between light and dark
         if (l && !lstrcmpiW((LPCWSTR)l, L"ImmersiveColorSet")) { menubar::ApplyTheme(); dock::ApplyTheme(); }
         break;
     case WM_DPICHANGED: case WM_DISPLAYCHANGE:
-        // todas as barras recebem o aviso: só a principal refaz (depois, fora deste WndProc)
+        // all the bars receive the notice: only the primary one rebuilds (afterwards, outside this WndProc)
         PostMessageW(g_bar, WM_BARDISPLAYS, 0, 0);
         return 0;
     }
@@ -2651,7 +2651,7 @@ bool menubar::SoundIcon(RECT* out) {
 }
 void menubar::ApplyTheme() {
     if (!g_bar) return;
-    {   // tema trocado (Sequoia 26 pt / Tahoe 30 pt): a barra muda de altura
+    {   // theme changed (Sequoia 26 pt / Tahoe 30 pt): the bar changes height
         static float lastPt = 0;
         if (lastPt && lastPt != BAR_PT) menubar::Displays();
         lastPt = BAR_PT;
@@ -2662,20 +2662,20 @@ void menubar::ApplyTheme() {
 }
 static bool g_fsOn;
 static HMONITOR g_fsMon;
-// issue #53: em tela cheia, como no Mac ("Em Tela Cheia Somente"), a barra aparece com o ponteiro encostado no topo e
-// some quando ele sai. Nunca em jogo (classe de motor, programa de jogo ou Direct3D exclusivo: a barra por cima tirava
-// o jogo da tela cheia) nem com a tela travada. barra_tela_cheia=0 volta a escondê-la de vez.
+// issue #53: in fullscreen, like on the Mac ("Full Screen Only"), the bar appears with the pointer at the top edge and
+// disappears when it leaves. Never in a game (engine class, game program or exclusive Direct3D: the bar on top took
+// the game out of fullscreen) nor with the screen locked. barra_tela_cheia=0 hides it for good again.
 static bool g_fsRevela;
-// Ocultar e mostrar automaticamente (barra_ocultar=1, Ajustes > Central de Controle, como no Mac; issue #40): a barra não
-// reserva o topo (as janelas maximizadas vão até em cima) e só aparece com o ponteiro encostado no topo da tela; some
-// quando ele sai dela (e não há menu dela aberto). Com a barra na linha do Dock não vale.
+// Hide and show automatically (barra_ocultar=1, Settings > Control Center, like on the Mac; issue #40): the bar doesn't
+// reserve the top (maximized windows go all the way up) and only appears with the pointer at the top edge of the screen; it disappears
+// when it leaves (and no menu of it is open). With the bar on the Dock's line it doesn't apply.
 static bool g_revelada;
-// Barra de menus desligada (barra_desligada=1, issue #179): nunca aparece e não reserva o topo
+// Menu bar turned off (barra_desligada=1, issue #179): never appears and doesn't reserve the top
 static bool Desligada() { return shell::Setting(L"barra_desligada", L"0") == L"1"; }
 static bool Ocultar();
 static void BarraVolta() {
-    // opção desligada de novo: a barra volta. Só quando foi ela que escondeu (a barra também some por outros motivos,
-    // como a tela cheia e o ocultar automático, e esses cuidam da volta)
+    // option turned off again: the bar comes back. Only when it was this that hid it (the bar also disappears for other reasons,
+    // like fullscreen and auto-hide, and those handle the return)
     if (!g_desligouBarra) return;
     g_desligouBarra = false;
     if (IsWindowVisible(g_bar) || g_fsOn || Ocultar()) { shell::ApplyWorkArea(); return; }
@@ -2703,7 +2703,7 @@ static void Revela(bool on) {
     }
     shell::DevolveAlheias(alheias);
 }
-// ponteiro no topo de um monitor com barra por ~120 ms: mostra; fora dela (com folga) por ~400 ms: esconde
+// pointer at the top of a monitor with a bar for ~120 ms: shows it; outside it (with slack) for ~400 ms: hides it
 static void TiqueOcultar() {
     if (Desligada()) return;
     if (!Ocultar() && !(g_fsOn && g_fsRevela)) { Revela(true); KillTimer(g_bar, 2); return; }
@@ -2739,16 +2739,16 @@ void menubar::SetFullscreen(bool on, HMONITOR mon, HWND janela) {
         if (HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { DWORD n = MAX_PATH; QueryFullProcessImageNameW(ph, 0, path, &n); CloseHandle(ph); }
         revela = !d3d && !jogos::ClasseDeJogo(cls) && path[0] && !jogos::ProgramaDeJogo(path);
     }
-    if (on && (!g_fsOn || g_fsMon != mon || revela != g_fsRevela)) g_revelada = false;  // entrou em tela cheia: começa escondida
+    if (on && (!g_fsOn || g_fsMon != mon || revela != g_fsRevela)) g_revelada = false;  // entered fullscreen: starts hidden
     if (!on && g_fsOn && !Ocultar()) g_revelada = true;
     g_fsOn = on; g_fsMon = mon; g_fsRevela = revela;
     if (revela) SetTimer(g_bar, 2, 50, nullptr);
     std::vector<HWND> all{ g_bar };
     all.insert(all.end(), g_extras.begin(), g_extras.end());
-    auto alheias = shell::AlheiasNoTopo();  // as "sempre por cima" de outros apps (issue #33) voltam por cima no fim
+    auto alheias = shell::AlheiasNoTopo();  // other apps' "always on top" windows (issue #33) come back on top at the end
     struct Fim { std::vector<HWND>& a; ~Fim() { shell::DevolveAlheias(a); } } fim{ alheias };
     for (HWND b : all) {
-        bool hide = Escondida(b, MonitorFromWindow(b, MONITOR_DEFAULTTONEAREST));  // só a barra do monitor em tela cheia
+        bool hide = Escondida(b, MonitorFromWindow(b, MONITOR_DEFAULTTONEAREST));  // only the fullscreen monitor's bar
         if (hide == !IsWindowVisible(b)) continue;
         ShowWindow(b, hide ? SW_HIDE : SW_SHOWNOACTIVATE);
         if (!hide) SetWindowPos(b, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -2758,7 +2758,7 @@ bool shell::Hora12() {
     std::wstring f = shell::Setting(L"relogio_formato", L"auto");
     if (f == L"12") return true;
     if (f == L"24") return false;
-    // automático: o formato de hora do Windows ("h:mm tt" = 12 horas; "HH:mm" = 24)
+    // automatic: the Windows time format ("h:mm tt" = 12-hour; "HH:mm" = 24-hour)
     static std::wstring lido; static bool doze = false; static ULONGLONG quando = 0;
     if (!quando || GetTickCount64() - quando > 60000) {
         wchar_t b[80] = {};
@@ -2776,7 +2776,7 @@ std::wstring shell::Hora(const SYSTEMTIME& st, bool segundos, bool ampm) {
         return b;
     }
     int h = st.wHour % 12; if (!h) h = 12;
-    wchar_t sufixo[16] = {};  // AM/PM do idioma do Windows (ou AM/PM)
+    wchar_t sufixo[16] = {};  // AM/PM from the Windows locale (or AM/PM)
     if (!GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, st.wHour < 12 ? LOCALE_S1159 : LOCALE_S2359, sufixo, 16) || !sufixo[0])
         wcscpy_s(sufixo, st.wHour < 12 ? L"AM" : L"PM");
     if (segundos) swprintf_s(b, L"%d:%02d:%02d", h, st.wMinute, st.wSecond);
@@ -2794,13 +2794,13 @@ int menubar::HeightOn(HMONITOR mon) {
 }
 
 static bool AllMonitors() { return shell::Setting(L"barra_todos_monitores", L"1") != L"0"; }
-// O que a barra ocupa no topo do monitor (área de trabalho, Dock lateral): 0 nos secundários sem barra
+// What the bar occupies at the top of the monitor (desktop, side Dock): 0 on the secondary ones without a bar
 int menubar::ReservedOn(HMONITOR mon) {
     MONITORINFO mi{ sizeof(mi) };
     bool prim = GetMonitorInfoW(mon, &mi) && (mi.dwFlags & MONITORINFOF_PRIMARY);
     if (Desligada()) return 0;
-    if (menubar::Embaixo()) return 0;  // o topo de todos os monitores volta para as janelas
-    if (Ocultar()) return 0;  // ocultar automaticamente: o topo é das janelas, a barra aparece por cima
+    if (menubar::Embaixo()) return 0;  // the top of every monitor goes back to the windows
+    if (Ocultar()) return 0;  // hide automatically: the top belongs to the windows, the bar appears on top
     if (prim) return Height();
     return AllMonitors() ? HeightOn(mon) : 0;
 }
@@ -2809,27 +2809,27 @@ bool menubar::Embaixo() {
     if (!dock::Hwnd() || dock::Posicao() != 0) return false;
     HMONITOR prim = MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
     if (dock::MonitorHandle() != prim) return false;
-    // Dock largo demais (muitos apps ou janelas minimizadas, tela de notebook): sem lugar dos lados para a maçã, o
-    // nome do app e o relógio, a barra ficava por trás do Dock (issue #29, foto de um ThinkPad). Aí ela volta para
-    // cima até o Dock encolher. Folga de 30 pt entre entrar e sair, para não ficar pulando.
+    // Dock too wide (many apps or minimized windows, notebook screen): with no room on the sides for the apple, the
+    // app name and the clock, the bar ended up behind the Dock (issue #29, photo of a ThinkPad). So it goes back
+    // to the top until the Dock shrinks. 30 pt of slack between entering and leaving, so it doesn't keep jumping.
     static bool cabia = true;
     RECT v; MONITORINFO mi{ sizeof(mi) };
     POINT pt; GetCursorPos(&pt);
-    if (dock::Vidro(&v) && !PtInRect(&v, pt) && GetMonitorInfoW(prim, &mi)) {  // ampliado pelo ponteiro: não conta
+    if (dock::Vidro(&v) && !PtInRect(&v, pt) && GetMonitorInfoW(prim, &mi)) {  // magnified by the pointer: doesn't count
         float sc = GetDpiForWindow(dock::Hwnd()) / 96.f;
         float esq = (v.left - mi.rcMonitor.left) / sc, dir = (mi.rcMonitor.right - v.right) / sc;
-        float precisa = cabia ? 150.f : 180.f;  // maçã + nome do app à esquerda; relógio e Central à direita
+        float precisa = cabia ? 150.f : 180.f;  // apple + app name on the left; clock and Control Center on the right
         cabia = esq >= precisa && dir >= precisa;
     }
     return cabia;
 }
 int menubar::ReservedBottom(HMONITOR mon) {
     if (!menubar::Embaixo() || mon != MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY)) return 0;
-    return std::max(dock::ReservedHeight(), HeightOn(mon));  // com o Dock oculto sobra a altura da barra
+    return std::max(dock::ReservedHeight(), HeightOn(mon));  // with the Dock hidden, the bar's height is what's left
 }
 int menubar::TopInset() { return menubar::Embaixo() ? 0 : Height(); }
 
-// Uma barra em cada monitor (como no Mac): a principal no monitor principal e uma igual em cada um dos outros.
+// One bar per monitor (like on the Mac): the primary one on the primary monitor and an equal one on each of the others.
 void menubar::Displays() {
     if (!g_bar) return;
     struct Mon { HMONITOR hm; RECT r; };
@@ -2845,12 +2845,12 @@ void menubar::Displays() {
         return TRUE;
     }, (LPARAM)&ctx);
     if (!prim.hm) { prim.hm = MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY); MONITORINFO mi{ sizeof(mi) }; GetMonitorInfoW(prim.hm, &mi); prim.r = mi.rcMonitor; }
-    // "Mostrar a barra de menus em todos os monitores" desligado (barra_todos_monitores=0): só a do principal
+    // "Show the menu bar on all monitors" off (barra_todos_monitores=0): only the primary one's
     const bool baixo = menubar::Embaixo();
     if (!AllMonitors() || baixo) others.clear();
     Assenta();
     if (!baixo) { auto alheias = shell::AlheiasNoTopo(); SetWindowPos(g_bar, HWND_TOPMOST, prim.r.left, prim.r.top, prim.r.right - prim.r.left, HeightOn(prim.hm), SWP_NOACTIVATE); shell::DevolveAlheias(alheias); }
-    // sobrando (monitor desligado): fecha
+    // left over (monitor turned off): closes
     while (g_extras.size() > others.size()) {
         HWND b = g_extras.back();
         g_extras.pop_back();
@@ -2860,7 +2860,7 @@ void menubar::Displays() {
         DestroyWindow(b);
         g_state.erase(b);
     }
-    // faltando (monitor novo): cria
+    // missing (new monitor): creates
     while (g_extras.size() < others.size()) {
         HWND b = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"ShellBarraDeMenus", L"Barra de menus", WS_POPUP,
                                  0, 0, 100, 20, nullptr, nullptr, (HINSTANCE)GetWindowLongPtrW(g_bar, GWLP_HINSTANCE), nullptr);
@@ -2904,19 +2904,19 @@ bool menubar::Create(HINSTANCE hi) {
     apps::ours.push_back(g_bar);
     apps::ours.push_back(g_owner);
     g_s.hwnd = g_bar;
-    DWORD corner = 1;  // sem cantos arredondados
+    DWORD corner = 1;  // no rounded corners
     DwmSetWindowAttribute(g_bar, 33, &corner, sizeof(corner));
     BarGlass(g_bar);
-    g_tf = ui::Format(13.5f, DWRITE_FONT_WEIGHT_MEDIUM);  // o Mac desenha a barra com vibrância: as letras parecem mais cheias
+    g_tf = ui::Format(13.5f, DWRITE_FONT_WEIGHT_MEDIUM);  // the Mac draws the bar with vibrancy: the letters look fuller
     g_tfBold = ui::Format(13.5f, DWRITE_FONT_WEIGHT_BOLD);
-    g_tfBadge = ui::Format(10, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_CENTER);  // sem negrito (issue #8)
+    g_tfBadge = ui::Format(10, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_CENTER);  // not bold (issue #8)
     if (g_tfBadge) g_tfBadge->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     g_tfIcon = ui::Format(14, DWRITE_FONT_WEIGHT_NORMAL, true, DWRITE_TEXT_ALIGNMENT_CENTER);
     RefreshStatus();
     ShowWindow(g_bar, SW_SHOWNOACTIVATE);
     SetTimer(g_bar, 1, 1000, nullptr);
     Update();
-    Displays();  // uma barra igual em cada um dos outros monitores
+    Displays();  // an equal bar on each of the other monitors
     return true;
 }
 
@@ -2953,7 +2953,7 @@ void menubar::Update() {
     g_appName = a ? (a->finder ? a->name : apps::NomeVisivel(a->name, a->exe.empty() ? a->id : a->exe)) : L"Finder";
     if (wchar_t cls[32] = {}; g_fg && GetClassNameW(g_fg, cls, 32) && !wcscmp(cls, L"AjustesJanela")) g_appName = TrPick(L"Ajustes do Sistema", L"System Settings");
     g_hmenu = (g_fg && !g_finderActive) ? GetMenu(g_fg) : nullptr;
-    if (!g_hmenu && g_fg && !g_finderActive) g_hmenu = (HMENU)GetPropW(g_fg, L"MacJanelaMenu");  // tirada da janela pela MacJanela.dll
+    if (!g_hmenu && g_fg && !g_finderActive) g_hmenu = (HMENU)GetPropW(g_fg, L"MacJanelaMenu");  // taken from the window by MacJanela.dll
     g_titles.clear();
     g_hmenuIndices.clear();
     if (g_hmenu && IsMenu(g_hmenu)) {

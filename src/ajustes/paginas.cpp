@@ -1,7 +1,7 @@
-﻿// As páginas do Ajustes do Sistema, na ordem e com os nomes do macOS Sequoia (pt-BR). Cada uma
-// mostra e muda o equivalente do Windows; o que não tem como ser feito aqui abre a página do Windows.
+﻿// The System Settings pages, in the order and with the names of macOS Sequoia (pt-BR). Each
+// shows and changes the Windows equivalent; what cannot be done here opens the Windows page.
 #include "ajustes.h"
-#include "../comum/fonte_cjk.h" // a reserva para coreano, japonês e chinês
+#include "../comum/fonte_cjk.h" // the reservation for Korean, Japanese and Chinese
 #include <set>
 #include <mutex>
 #include <thread>
@@ -15,8 +15,8 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
-#include "../comum/simbolos.h"  // símbolos SF da prévia do Liquid Glass (Golden Gate)
-#include "../comum/siri.h"      // Siri com a chave do usuário (issue #39)
+#include "../comum/simbolos.h"  // SF symbols from Liquid Glass (Golden Gate) preview
+#include "../comum/siri.h"      // Siri with user key (issue #39)
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -26,10 +26,10 @@ void AskText(const std::wstring& title, const std::wstring& message, const std::
 
 using namespace aj;
 
-// Issue #346: os nomes embaixo das miniaturas (Estilo de ícones e widgets) passavam um por cima do outro nos idiomas
-// de palavras compridas (vietnamita: "Trong suốt", "Nhuộm màu"). O espaço entre elas cresce com o nome mais largo.
-static float g_estiloPasso = 0;   // passo entre as miniaturas do macOS 26/27, medido no último desenho (o clique usa o mesmo)
-static float g_estiloCelula = 0;  // o mesmo para a versão antiga (Tahoe)
+// Issue #346: Names under thumbnails (Icon and Widget Style) went over each other in languages
+// of long words (Vietnamese: "Trong suốt", "Nhuộm màu"). The space between them grows with the wider name.
+static float g_estiloPasso = 0;   // step between macOS 26/27 thumbnails, measured in last drawing (click uses the same)
+static float g_estiloCelula = 0;  // the same for the old version (Tahoe)
 static float LarguraRotulo(const wchar_t* pt, IDWriteTextFormat* tf) {
     static IDWriteFactory* dw = [] { IDWriteFactory* f = nullptr; DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&f); return f; }();
     if (!dw || !tf) return 0;
@@ -44,13 +44,13 @@ Page Armazenamento();
 
 namespace {
 
-// cores dos quadradinhos (as do Ajustes do Mac)
+// square colors (those in Mac Settings)
 const UINT32 C_BLUE = 0x0A84FF, C_GREEN = 0x34C759, C_GRAY = 0x8E8E93, C_DARK = 0x2C2C2E, C_RED = 0xFF3B30, C_PINK = 0xFF2D55,
              C_INDIGO = 0x5856D6, C_PURPLE = 0xAF52DE, C_CYAN = 0x32ADE6, C_ORANGE = 0xFF9500, C_TEAL = 0x30B0C7;
 
 std::wstring Fmt(const wchar_t* f, ...) {
     wchar_t buf[512];
-    va_list a; va_start(a, f); vswprintf_s(buf, Tr(f), a); va_end(a);  // o formato no idioma escolhido (mesmos %d/%ls)
+    va_list a; va_start(a, f); vswprintf_s(buf, Tr(f), a); va_end(a);  // the format in the chosen language (same %d/%ls)
     return buf;
 }
 
@@ -80,7 +80,7 @@ Row Uri(const std::wstring& label, const std::wstring& uri, wchar_t icon = 0, UI
 Row Button(const std::wstring& label, const std::wstring& button, std::function<void()> click, const std::wstring& detail = L"") {
     Row r; r.kind = Kind::Button; r.label = label; r.button = button; r.click = click; r.detail = detail; return r;
 }
-Row Note(const std::wstring& text) {  // linha só de texto cinza (explicação)
+Row Note(const std::wstring& text) {  // line of gray text only (explanation)
     Row r; r.kind = Kind::Custom;
     r.height = 0;
     r.draw = [text](Ctx& c, D2D1_RECT_F rr) {
@@ -93,7 +93,7 @@ Row Note(const std::wstring& text) {  // linha só de texto cinza (explicação)
 }
 Group G(std::vector<Row> rows, const std::wstring& title = L"", const std::wstring& sub = L"") { Group g; g.rows = std::move(rows); g.title = title; g.subtitle = sub; return g; }
 
-// botões alinhados à direita, fora das caixas (ex.: "Avançado…", "Relatório do Sistema…")
+// buttons aligned to the right, outside the boxes (e.g. "Advanced…", "System Report…")
 Row Buttons(std::vector<std::pair<std::wstring, std::function<void()>>> bs) {
     Row r; r.kind = Kind::Custom; r.height = 34;
     r.draw = [bs](Ctx& c, D2D1_RECT_F rr) {
@@ -126,7 +126,7 @@ Row Buttons(std::vector<std::pair<std::wstring, std::function<void()>>> bs) {
 }
 Group Plain(Row r) { Group g; g.box = false; g.rows.push_back(r); return g; }
 
-// cabeçalho grande no topo de páginas como Wi-Fi e Bluetooth (ícone + título + descrição)
+// large header at the top of pages like Wi-Fi and Bluetooth (icon + title + description)
 Row Hero(wchar_t glyph, UINT32 color, const std::wstring& title, const std::wstring& text) {
     Row r; r.kind = Kind::Custom; r.height = 112;
     r.draw = [=](Ctx& c, D2D1_RECT_F rr) {
@@ -144,7 +144,7 @@ Row Hero(wchar_t glyph, UINT32 color, const std::wstring& title, const std::wstr
     return r;
 }
 
-// ---- reaproveitados por várias páginas
+// ----reused across multiple pages
 const std::vector<int> MINUTES = { 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 120, 180, 300, 0 };
 std::vector<std::wstring> MinuteLabels(const wchar_t* prefix) {
     std::vector<std::wstring> r;
@@ -157,7 +157,7 @@ int MinuteIndex(int m) {
     return (int)MINUTES.size() - 2;
 }
 
-// ================= Conta
+// ================= Account
 Page Conta() {
     const sys::Info& inf = sys::About();
     Page p;
@@ -192,7 +192,7 @@ Page Conta() {
     return p;
 }
 
-// ================= Wi-Fi
+// ================= And loyal
 Page WiFi() {
     Page p;
     int st = sys::RadioState(sys::RADIO_WIFI);
@@ -201,14 +201,14 @@ Page WiFi() {
         p.groups.push_back(G({ Link(L"Rede", [] { int i = SidebarIndexFor(L"rede"); (void)i; OpenUri(L"ms-settings:network"); }, 0xE774, C_BLUE) }));
         return p;
     }
-    // como no macOS 26: ícone, título com a explicação embaixo e a chave à direita
+    // as in macOS 26: icon, title with explanation below and key on the right
     Row t = Toggle(L"Wi‑Fi", [] { return sys::RadioState(sys::RADIO_WIFI) == 1; }, [](bool on) { sys::SetRadio(sys::RADIO_WIFI, on); },
                    L"Configure o Wi‑Fi para conectar este computador à internet sem fio. Ligue o Wi‑Fi e escolha uma rede.");
     t.icon = 0xE701; t.iconColor = C_BLUE;
     t.height = 64;
     std::wstring cur = sys::WifiCurrent();
     Group top = G({ t });
-    if (!cur.empty() && st != 0) {  // rede atual: nome, "● Conectado" em verde, cadeado, sinal e Detalhes…
+    if (!cur.empty() && st != 0) {  // current network: name, "● Connected" in green, padlock, signal and Details…
         int sig = 100; bool sec = true;
         for (auto& n : sys::WifiNetworks()) if (n.connected) { sig = n.signal; sec = n.secure; }
         Row r; r.kind = Kind::Custom; r.height = 54;
@@ -274,12 +274,12 @@ Page Bluetooth() {
     if (st == 0) return p;
     Group mine = G({}, L"Meus Dispositivos");
     for (auto& d : sys::BluetoothDevices()) {
-        // ícone pelo tipo (classe Bluetooth: periférico = mouse/teclado, áudio = fone), nome e o estado embaixo, (i) à direita
+        // icon by type (Bluetooth class: peripheral = mouse/keyboard, audio = headset), name and status at the bottom, (i) on the right
         Row r; r.kind = Kind::Custom; r.height = 52;
         std::wstring nm = d.name; bool con = d.connected; ULONG cls = d.cls;
         r.draw = [nm, con, cls](Ctx& c, D2D1_RECT_F rr) {
             ULONG major = (cls >> 8) & 0x1F, minor = (cls >> 2) & 0x3F;
-            wchar_t g = major == 4 ? 0xE7F6 /*fone*/ : major == 5 ? ((minor & 0x10) ? 0xE765 /*teclado*/ : 0xE962 /*mouse*/) : major == 2 ? 0xE8EA /*celular*/ : 0xE702;
+            wchar_t g = major == 4 ? 0xE7F6 /*Fone*/ : major == 5 ? ((minor & 0x10) ? 0xE765 /*Keyboard*/ : 0xE962 /*Mouse*/) : major == 2 ? 0xE8EA /*Cell phone*/ : 0xE702;
             Text(c, std::wstring(1, g), D2D1::RectF(rr.left + 10, rr.top, rr.left + 36, rr.bottom), c.glyph, c.text2);
             Text(c, nm, D2D1::RectF(rr.left + 46, rr.top + 7, rr.right - 50, rr.top + 27), c.body, c.text);
             Text(c, con ? L"Conectado" : L"Não Conectado", D2D1::RectF(rr.left + 46, rr.top + 27, rr.right - 50, rr.top + 45), c.note, c.text2);
@@ -301,7 +301,7 @@ Page Bluetooth() {
     return p;
 }
 
-// ================= Rede
+// ================= Network
 Page RedeDetalhe(sys::NetIf n) {
     Page p;
     p.groups.push_back(G({ Value(L"Status", n.up ? L"Conectado" : L"Não conectado"), Value(L"Tipo", n.kind), Value(L"Endereço IP", n.ip.empty() ? L"—" : n.ip) }));
@@ -325,7 +325,7 @@ Page Rede() {
     return p;
 }
 
-// ================= Energia / Bateria
+// ================= Power/Battery
 Page Energia() {
     Page p;
     int pct = 0; bool charging = false;
@@ -337,11 +337,11 @@ Page Energia() {
                                  [](int i) { sys::SetDisplayOffMinutes(MINUTES[i]); }),
                            Popup(L"Repousar quando inativo", MinuteLabels(L"Após "), [] { return MinuteIndex(sys::SleepMinutes()); },
                                  [](int i) { sys::SetSleepMinutes(MINUTES[i]); }) }));
-    // App Nap do Mac (shell\memoria.cpp): o Shell põe no modo eficiência do Windows quem está fora de vista
+    // Mac Nap App (shell\memoria.cpp): Shell puts those out of sight into Windows efficiency mode
     p.groups.push_back(G({ Toggle(L"Soneca de Apps", [] { return Setting(L"app_nap", L"1") != L"0"; },
                                   [](bool v) { SetSetting(L"app_nap", v ? L"1" : L"0"); },
                                   L"Programas com todas as janelas escondidas, minimizadas ou cobertas por 30 segundos passam a gastar menos processador, como o App Nap do Mac. Voltam ao normal assim que aparecem. Não vale para o que está tocando ou gravando som.") }));
-    // Modo Jogo do Mac (shell\jogo.cpp): jogo na frente → o Shell desliga o que mais pesa até o jogo fechar
+    // Mac Game Mode (shell\game.cpp): game in front → the Shell turns off what weighs the most until the game closes
     p.groups.push_back(G({ Toggle(L"Modo Jogo", [] { return Setting(L"modo_jogo", L"1") != L"0"; },
                                   [](bool v) { SetSetting(L"modo_jogo", v ? L"1" : L"0"); },
                                   L"Quando um jogo vem para a frente, o WacOS desliga o vidro real, os efeitos que acompanham o mouse e os Cantos Ativos e passa a usar menos processador, até o jogo fechar. Jogos que não forem reconhecidos podem ser postos em jogos.txt, na pasta de ajustes.") }));
@@ -349,7 +349,7 @@ Page Energia() {
     return p;
 }
 
-// ================= Geral
+// ================= General
 Page Sobre() {
     const sys::Info& i = sys::About();
     Page p;
@@ -357,7 +357,7 @@ Page Sobre() {
     std::wstring model = i.model.empty() ? L"PC" : i.model;
     head.draw = [model](Ctx& c, D2D1_RECT_F rr) {
         float cx = (rr.left + rr.right) / 2;
-        // monitor desenhado (no lugar da foto do Mac)
+        // drawn monitor (in place of Mac photo)
         D2D1_RECT_F scr = D2D1::RectF(cx - 52, rr.top + 14, cx + 52, rr.top + 80);
         c.br->SetColor(D2D1::ColorF(0.12f, 0.12f, 0.13f, 1));
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(scr, 5, 5), c.br);
@@ -377,7 +377,7 @@ Page Sobre() {
     };
     p.groups.push_back(Plain(head));
     p.groups.push_back(G({ Value(L"Nome", i.computer), Value(L"Processador", i.cpu), Value(L"Memória", i.ram), Value(L"Gráficos", i.gpu) }));
-    // Experimental > "Ocultar menções ao Windows" (issue #159): sem a linha do Windows e da compilação
+    // Experimental > "Hide mentions of Windows" (issue #159): without Windows and compilation line
     if (Setting(L"ocultar_windows", L"0") != L"1")
         p.groups.push_back(G({ Value(L"Windows", i.windows), Value(L"Compilação", i.build) }, L"Sistema"));
     auto mode = sys::CurrentResolution();
@@ -389,7 +389,7 @@ Page Sobre() {
                                [] { Push(L"Armazenamento", Armazenamento); },
                                Size(d.free) + Tr(L" disponíveis de ") + Size(d.total)));
     if (!disks.empty()) p.groups.push_back(G(disks, L"Armazenamento"));
-    // o que o "Sobre Este Mac" do menu da Apple mostra (sobre_mac=, src\shell\sobre.cpp): este PC ou o Mac Studio de enfeite
+    // what the Apple menu's "About This Mac" shows (about_mac=, src\shell\about.cpp): this PC or Mac Studio for decoration
     p.groups.push_back(G({ Popup(L"Sobre Este Mac mostra", { L"Este PC", L"Mac Studio" },
                                  [] { return Setting(L"sobre_mac", L"pc") == L"macstudio" ? 1 : 0; },
                                  [](int i) { SetSetting(L"sobre_mac", i == 1 ? L"macstudio" : L"pc"); }),
@@ -398,7 +398,7 @@ Page Sobre() {
     return p;
 }
 
-}  // namespace
+}  // Namespace
 
 Page Armazenamento() {
     Page p;
@@ -424,9 +424,9 @@ Page Armazenamento() {
 
 namespace {
 
-// ---- Atualização do WacOS pelo GitHub (tools\atualizar-github.ps1). Ao abrir a página o Ajustes confere sozinho,
-// numa thread, a versão instalada (bin\versao.txt), a mais nova publicada e os commits que faltam; o botão só
-// aparece quando há o que instalar e roda o mesmo script, que baixa e troca só o que mudou.
+// ----WacOS update via GitHub (tools\update-github.ps1). When opening the page, Settings checks itself,
+// in a thread, the installed version (bin\versao.txt), the newest published version and the missing commits; the button only
+// appears when you have something to install and runs the same script, which downloads and changes only what changed.
 static std::wstring BinDir();
 struct Upd { int state = 0; std::wstring atual, novo, data, erro; std::vector<std::wstring> faltam; };  // 0 nada, 1 procurando, 2 pronto
 static Upd g_upd;
@@ -443,7 +443,7 @@ static void UpdCheck() {
         std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"" + UpdScript() + L"\" -Verificar -Saida \"" + f + L"\" -Bin \"" + BinDir() + L"\"";
         STARTUPINFOW si{ sizeof(si) }; PROCESS_INFORMATION pi{};
         if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            // rede parada: encerra o script (antes ele seguia rodando escondido depois de o Ajustes desistir)
+            // network stopped: closes the script (previously it continued to run hidden after Adjustments gave up)
             if (WaitForSingleObject(pi.hProcess, 45000) == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 1);
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         }
@@ -484,7 +484,7 @@ Page Atualizacao() {
         std::wstring label = u.faltam.empty() ? Tr(L"Há uma versão nova do WacOS.")
                            : std::to_wstring(u.faltam.size()) + (u.faltam.size() == 1 ? Tr(L" mudança para instalar.") : Tr(L" mudanças para instalar."));
         rows.push_back(Button(label, L"Atualizar Agora", [] {
-            // o instalador do WacOS (WacOSSetup.exe, na pasta da instalação): baixa, confere e instala, com janela própria
+            // the WacOS installer (WacOSSetup.exe, in the installation folder): download, check and install, with its own window
             std::wstring setup = BinDir().substr(0, BinDir().find_last_of(L'\\')) + L"\\WacOSSetup.exe";
             if (GetFileAttributesW(setup.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 ShellExecuteW(nullptr, L"open", setup.c_str(), L"--atualizar", nullptr, SW_SHOWNORMAL);
@@ -547,7 +547,7 @@ Page DataHora() {
     return p;
 }
 
-// ================= O próprio WacOS (Geral): abrir ao entrar no Windows, pastas no Finder, desligar
+// ================= WacOS itself (General): open when entering Windows, folders in Finder, shutdown
 // A tarefa agendada "WacOS" (a mesma do instalador e do docs\iniciar-com-windows.ps1) abre o Shell no login.
 static std::wstring BinDir() {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -564,10 +564,10 @@ static DWORD RunHidden(std::wstring cmd, DWORD waitMs = 15000) {
     return code;
 }
 static bool ShellAutoStart() { return RunHidden(L"schtasks.exe /Query /TN WacOS", 5000) == 0; }
-// A chave "Abrir ao entrar no Windows" lia o estado rodando o schtasks.exe A CADA DESENHO da linha (13-33 ms por
-// processo, medido em 20/11/2026): rolar a página Geral até o fim, onde ela fica, travava a rolagem (cada quadro
-// esperava um processo). Agora o estado é lido uma vez, numa thread, e guardado; o clique muda o guardado na hora.
-static std::atomic<int> g_autoStart{ -1 };  // -1 não lido, -2 lendo, 0/1
+// The "Open when entering Windows" key read the status of running schtasks.exe EVERY DRAW of the line (13-33 ms per
+// process, measured on 11/20/2026): scrolling the General page to the end, where it is, blocked the scrolling (each frame
+// expected a lawsuit). Now the status is read once, in a thread, and saved; Clicking changes what is saved instantly.
+static std::atomic<int> g_autoStart{ -1 };  // -1 unread, -2 reading, 0/1
 static bool ShellAutoStartCached() {
     int v = g_autoStart.load();
     if (v == -1 && g_autoStart.compare_exchange_strong(v, -2))
@@ -581,18 +581,18 @@ static void SetShellAutoStartAsync(bool on) {
 }
 static void SetShellAutoStart(bool on) {
     if (!on) { RunHidden(L"schtasks.exe /Delete /TN WacOS /F"); return; }
-    // texto entre aspas simples do PowerShell: a aspa simples dobra (pasta de um usuário como O'Brien)
+    // text in PowerShell single quotes: single quote doubles (folder from a user like O'Brien)
     auto lit = [](std::wstring s) { for (size_t i = 0; (i = s.find(L'\'', i)) != std::wstring::npos; i += 2) s.insert(i, 1, L'\''); return L"'" + s + L"'"; };
     std::wstring exe = BinDir() + L"\\WacOSShell.exe";
-    // ao fazer logon, só para este usuário, sem administrador (o schtasks /SC ONLOGON pediria administrador)
+    // when logging in, only for this user, without administrator (schtasks /SC ONLOGON would ask for administrator)
     std::wstring ps = L"$u = $env:USERDOMAIN + '\\' + $env:USERNAME; Register-ScheduledTask -TaskName WacOS -Force "
                       L"-Action (New-ScheduledTaskAction -Execute " + lit(exe) + L" -WorkingDirectory " + lit(BinDir()) + L") "
                       L"-Trigger (New-ScheduledTaskTrigger -AtLogOn -User $u) "
                       L"-Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 4 -MultipleInstances IgnoreNew) "
                       L"-Principal (New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited) | Out-Null";
-    // O comando vai codificado (-EncodedCommand: UTF-16 em base64), sem aspas na linha de comando. Antes ia em
+    // The command is encoded (-EncodedCommand: UTF-16 in base64), without quotes on the command line. Before I went to
     // -Command "...", e as aspas duplas de dentro ($u="...") fechavam o argumento no meio: erro de sintaxe, a tarefa
-    // nunca era criada e "Abrir ao entrar no Windows" voltava a desligado sem aviso (PR #17 apontou, 21/11/2026).
+    // was never created and "Open when entering Windows" was turned off again without warning (PR #17 pointed out, 11/21/2026).
     static const char* B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string bytes;
     for (wchar_t c : ps) { bytes += (char)(c & 0xFF); bytes += (char)((c >> 8) & 0xFF); }
@@ -605,9 +605,9 @@ static void SetShellAutoStart(bool on) {
     }
     RunHidden(L"powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + enc, 30000);
 }
-// "Abrir no lugar da área de trabalho do Windows" (issue #39): o WacOSShell vira o shell do Windows deste usuário
-// (HKCU\...\Winlogon, valor Shell). Ele abre logo no login, no lugar em que o Explorador abriria, e o Shell põe o Explorador
-// no fundo sozinho (mesa.cpp, StartExplorer). Desligado, o valor é apagado e vale o do Windows (explorer.exe).
+// "Open in place of the Windows desktop" (issue #39): WacOSShell becomes this user's Windows shell
+// (HKCU\...\Winlogon, Shell value). It opens right at login, in the place where Explorer would open, and the Shell puts Explorer
+// in the background alone (mesa.cpp, StartExplorer). When turned off, the value is erased and is valid for Windows (explorer.exe).
 static const wchar_t* WINLOGON_K = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
 static bool ShellDoWindows() {
     wchar_t b[1024]; DWORD cb = sizeof(b);
@@ -615,8 +615,8 @@ static bool ShellDoWindows() {
     std::wstring v = b; for (auto& c : v) c = (wchar_t)towlower(c);
     return v.find(L"wacosshell.exe") != std::wstring::npos || v.find(L"sequoiashell.exe") != std::wstring::npos;
 }
-// O valor que já estava lá (outro shell personalizado do usuário) fica guardado em winlogon_shell_antes e volta ao
-// desligar; antes ele era sobrescrito e, ao desligar, apagado. Desligar só mexe no valor quando ele é o do WacOS.
+// The value that was already there (another user's custom shell) is stored in winlogon_shell_antes and returns to
+// turn off; Before it was overwritten and, when turned off, it was erased. Turning off only changes the value when it is that of WacOS.
 static void SetShellDoWindows(bool on) {
     if (!on) {
         if (!ShellDoWindows()) return;
@@ -634,7 +634,7 @@ static void SetShellDoWindows(bool on) {
            L"Explorador, ou desligue esta opção. Desinstalar o WacOS também desfaz isso."),
         Tr(L"Abrir no lugar da área de trabalho do Windows?"), MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2);
     if (r != IDOK) return;
-    if (!ShellDoWindows()) {  // o que estava antes (vazio = o do Windows)
+    if (!ShellDoWindows()) {  // what was before (empty = the Windows one)
         wchar_t b[1024] = {}; DWORD cb = sizeof(b);
         bool tem = RegGetValueW(HKEY_CURRENT_USER, WINLOGON_K, L"Shell", RRF_RT_REG_SZ, nullptr, b, &cb) == ERROR_SUCCESS && b[0];
         SetSetting(L"winlogon_shell_antes", tem ? std::wstring(b) : std::wstring());
@@ -651,18 +651,18 @@ static void TurnShellOff() {
     if (r != IDOK) return;
     SetShellAutoStart(false);
     g_autoStart = 0;
-    SetShellDoWindows(false);  // o próximo login volta a abrir o Explorador
-    RunHidden(L"\"" + BinDir() + L"\\WacOSFinder.exe\" --padrao off --quieto");  // pastas voltam para o Explorador
+    SetShellDoWindows(false);  // the next login opens the Explorer again
+    RunHidden(L"\"" + BinDir() + L"\\WacOSFinder.exe\" --padrao off --quieto");  // folders return to Explorer
     SetSetting(L"finder_padrao", L"0");
-    SetSetting(L"finder_volta", L"1");  // o Shell, ao abrir de novo, religa o Finder (issue #1: o Win+E ficava no Explorador)
-    if (HWND h = FindWindowW(L"ShellMensagens", nullptr)) PostMessageW(h, WM_HOTKEY, 1, 0);  // o mesmo do "sair do Shell"
+    SetSetting(L"finder_volta", L"1");  // the Shell, when opened again, reconnects the Finder (issue #1: Win+E was in the Explorer)
+    if (HWND h = FindWindowW(L"ShellMensagens", nullptr)) PostMessageW(h, WM_HOTKEY, 1, 0);  // the same as "exit shell"
 }
 
 Page Geral() {
     Page p;
     if (Setting(L"liquid_glass", L"0") == L"1" && Setting(L"golden_gate", L"0") == L"1") {
-        // macOS 27 (captura Settings-General, 2x): cartão de 163,5 no alto com o ícone de 50 (centro a 50), "Geral" em
-        // negrito de 22 (centro a 99) e a descrição cinza de 13 centrada embaixo
+        // macOS 27 (Settings-General capture, 2x): 163.5 card at top with 50 icon (center at 50), "General" at
+        // bold 22 (center at 99) and gray description 13 centered below
         Row hero; hero.kind = Kind::Custom; hero.height = 163.5f;
         hero.draw = [](Ctx& c, D2D1_RECT_F rr) {
             float cx = (rr.left + rr.right) / 2;
@@ -685,8 +685,8 @@ Page Geral() {
     p.groups.push_back(G({ Link(L"Armazenamento", [] { Push(L"Armazenamento", Armazenamento); }, 0xEDA2, C_GRAY) }));
     p.groups.push_back(G({ Uri(L"Compartilhamento por Proximidade", L"ms-settings:crossdevice", 0xE72D, C_BLUE),
                            Link(L"Itens de Início", [] { Push(L"Itens de Início", Inicio); }, 0xE8FD, C_GRAY) }));
-    // Idioma do WacOS (idioma=<código> no ajustes.txt, idioma.h): o Shell troca na hora; este app também;
-    // os outros apps abertos leem o idioma ao abrir. Cada idioma aparece com o nome na própria língua.
+    // WacOS language (language=<code> in settings.txt, language.h): the Shell changes on the fly; this app too;
+    // other open apps read the language when opened. Each language appears with its name in the language itself.
     std::vector<std::wstring> langs;
     for (int l : idioma::kMenuOrder) langs.push_back(idioma::kInfo[l].native);
     Row lang = Popup(L"Idioma", langs, [] {
@@ -713,11 +713,11 @@ Page Geral() {
                            Toggle(L"Abrir pastas no Finder", [] { return Setting(L"finder_padrao", L"1") == L"1"; },
                                   [](bool on) {
                                       SetSetting(L"finder_padrao", on ? L"1" : L"0");
-                                      // numa thread: o Finder grava no Registro e o Ajustes esperava até 15 s parado
+                                      // in a thread: Finder writes to the Registry and Settings waits for up to 15 s while stopped
                                       std::thread([on] { RunHidden(L"\"" + BinDir() + L"\\WacOSFinder.exe\" --quieto --padrao " + (on ? L"on" : L"off")); }).detach();
                                   }, L"Downloads do navegador, \"Mostrar na pasta\" e o Win+E também"),
-                           // Só o Dock e a barra de menus (modo=dock, shell::SoDock): o resto fica com o Windows. Pastas voltam ao
-                           // Explorador (o "Abrir pastas no Finder" de antes é guardado e volta no modo completo). Reinicia o Shell.
+                           // Just the Dock and the menu bar (modo=dock, shell::SoDock): the rest is up to Windows. Folders return to
+                           // Explorer (the "Open folders in Finder" from before is saved and returns to full mode). Restarts the shell.
                            Popup(L"Modo do WacOS", { L"Completo", L"Só o Dock e a barra de menus" },
                                  [] { return Setting(L"modo", L"completo") == L"dock" ? 1 : 0; },
                                  [](int i) {
@@ -737,13 +737,13 @@ Page Geral() {
                                      if (!sh) sh = FindWindowW(L"ShellMensagens", nullptr);
                                      if (sh) PostMessageW(sh, msg, 0, 0);
                                  }),
-                           // reinicia só o Shell (barra, Dock, mesa, vidro): o mesmo do "ShellReiniciar" que a atualização usa
+                           // restarts only the Shell (bar, Dock, table, glass): the same as "ShellRestart" that the update uses
                            Button(L"Reiniciar o WacOS", L"Reiniciar", [] {
                                static UINT msg = RegisterWindowMessageW(L"ShellReiniciar");
                                HWND sh = FindWindowExW(HWND_MESSAGE, nullptr, L"ShellMensagens", nullptr);
                                if (!sh) sh = FindWindowW(L"ShellMensagens", nullptr);
                                if (sh) PostMessageW(sh, msg, 0, 0);
-                               else ShellExecuteW(nullptr, L"open", (BinDir() + L"\\WacOSShell.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);  // o Shell não está rodando: abre
+                               else ShellExecuteW(nullptr, L"open", (BinDir() + L"\\WacOSShell.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);  // the shell is not running: open
                            }, L"Fecha e abre de novo a barra de menus, o Dock, a mesa e o vidro, sem sair do Windows. Os seus apps continuam abertos."),
                            Button(L"Parar de usar o WacOS", L"Desligar…", [] { TurnShellOff(); },
                                   L"Fecha o Shell e devolve a barra de tarefas e o Explorador do Windows") }, L"WacOS",
@@ -751,7 +751,7 @@ Page Geral() {
     return p;
 }
 
-// ================= Acessibilidade
+// ================= Accessibility
 Page Acessibilidade() {
     Page p;
     p.groups.push_back(G({ Uri(L"Narrador", L"ms-settings:easeofaccess-narrator", 0xE7F5, C_DARK),
@@ -764,15 +764,15 @@ Page Acessibilidade() {
     p.groups.push_back(G({ Uri(L"Controle por Voz", L"ms-settings:easeofaccess-speechrecognition", 0xE720, C_BLUE),
                            Uri(L"Teclado", L"ms-settings:easeofaccess-keyboard", 0xE765, C_GRAY),
                            Uri(L"Ponteiro do Mouse", L"ms-settings:easeofaccess-mousepointer", 0xE962, C_GRAY) }, L"Motor"));
-    // Reduzir Movimento do Mac (Acessibilidade > Tela): janelas, Spotlight e Central de Notificações aparecem na hora,
-    // a Central de Controle só com fade (medido no macOS 26; Shell: anim::reduceMotion)
+    // Reduce Mac Motion (Accessibility > Display): Windows, Spotlight, and Notification Center appear instantly,
+    // Control Center with fade only (measured on macOS 26; Shell: anim::reduceMotion)
     p.groups.push_back(G({ Toggle(L"Reduzir movimento", [] { return Setting(L"reduzir_movimento", L"0") == L"1"; },
                                   [](bool v) { SetSetting(L"reduzir_movimento", v ? L"1" : L"0"); Rebuild(); },
                                   L"Troca os movimentos e as mudanças de tamanho por cortes secos ou fades curtos.") }, L"Movimento"));
     return p;
 }
 
-// ================= Aparência
+// ================= Appearance
 const std::vector<std::pair<std::wstring, UINT32>> ACCENTS = {
     { L"multicor", 0 }, { L"azul", 0x007AFF }, { L"roxo", 0x953D96 }, { L"rosa", 0xF74F9E }, { L"vermelho", 0xE0383E },
     { L"laranja", 0xF7821B }, { L"amarelo", 0xFCB827 }, { L"verde", 0x62BA46 }, { L"grafite", 0x8C8C8C } };
@@ -781,16 +781,16 @@ const wchar_t* ACCENT_NAMES[] = { L"Multicor", L"Azul", L"Roxo", L"Rosa", L"Verm
 Page TransparenciaEfeitos();
 
 Row TemaRow() {
-    // Tema: o vidro do Sequoia, o Liquid Glass do macOS Tahoe ou o macOS Golden Gate (macOS 27: o Tahoe com botões
-    // Aqua de vidro, um canto só e menor em todas as janelas e o controle de transparência). Golden Gate =
-    // liquid_glass=1 + golden_gate=1, então tudo o que só conhece o Tahoe continua funcionando. Detalhes do vidro em
-    // Transparência e Efeitos.
-    // Mac OS X Leopard (10.5, 2007) = leopard=1 SEM o liquid_glass: o Sequoia por baixo (tudo o que não conhece o
-    // Leopard continua no visual do Sequoia) e, por cima, o Aqua de 2007: barra de menus clara com a maçã grafite, Dock
-    // em prateleira espelhada, botões de gel e barras cinza metálico. Ligar o Liquid Glass em outro lugar desliga o
-    // Leopard sozinho (leopard só vale com liquid_glass=0).
-    // Lançado em 20/11/2026 (antes só aparecia com leopard_previa=1): o pacote leva icones\leopard e cursor\Leopard.
-    // ordem do usuário: o mais novo primeiro (0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard)
+    // Topic: Sequoia's glass, macOS Tahoe's Liquid Glass, or macOS Golden Gate (macOS 27: the Tahoe with buttons
+    // Aqua glass, a single, smaller corner on all windows and transparency control). Golden Gate =
+    // liquid_glass=1 + golden_gate=1, so everything that only knows the Tahoe continues to work. Glass details in
+    // Transparency and Effects.
+    // Mac OS X Leopard (10.5, 2007) = leopard=1 WITHOUT liquid_glass: Sequoia underneath (anything that doesn't
+    // Leopard continues in the Sequoia look) and, above, Aqua from 2007: clear menu bar with graphite apple, Dock
+    // on a mirrored shelf, gel buttons and metallic gray bars. Turning the Liquid Glass on elsewhere turns off the
+    // Leopard alone (leopard is only valid with liquid_glass=0).
+    // Released on 11/20/2026 (previously it only appeared with leopard_previa=1): the package includes icons\leopard and cursor\Leopard.
+    // user order: newest first (0 Golden Gate, 1 Tahoe, 2 Sequoia, 3 Leopard)
     std::vector<std::wstring> temas = { L"macOS Golden Gate", L"macOS Tahoe", L"macOS Sequoia", L"Mac OS X Leopard" };
     return Popup(L"Tema", temas,
                      [] {
@@ -798,16 +798,16 @@ Row TemaRow() {
                          return Setting(L"golden_gate", L"0") == L"1" ? 0 : 1;
                      },
                      [](int i) {
-                         if (i == 0) SetSetting(L"liquid_estilo", L"nitido");  // o vidro do Golden Gate é o controle deslizante
+                         if (i == 0) SetSetting(L"liquid_estilo", L"nitido");  // the Golden Gate glass is the slider
                          SetSetting(L"leopard", i == 3 ? L"1" : L"0");
                          SetSetting(L"golden_gate", i == 0 ? L"1" : L"0");
                          SetSetting(L"liquid_glass", i == 0 || i == 1 ? L"1" : L"0");
-                         // o papel de parede do usuário nunca muda ao trocar de tema (o usuário pediu)
+                         // user's wallpaper never changes when switching themes (user asked for it)
                          Rebuild();
                      });
 }
 
-Row GlassEstiloRow(bool title = true) {  // title = false: embaixo da foto da página nova, que já tem o título
+Row GlassEstiloRow(bool title = true) {  // title = false: under the photo of the new page, which already has the title
     Row glass; glass.kind = Kind::Custom; glass.height = 96;
     glass.enabled = Setting(L"reduzir_transparencia", L"0") != L"1";
     glass.draw = [title](Ctx& c, D2D1_RECT_F rr) {
@@ -817,7 +817,7 @@ Row GlassEstiloRow(bool title = true) {  // title = false: embaixo da foto da p�
         float w = 66, h = 44, gap = 16, x = rr.right - 10 - 2 * w - gap;
         for (int k = 0; k < 2; k++, x += w + gap) {
             D2D1_RECT_F t = D2D1::RectF(x, rr.top + 12, x + w, rr.top + 12 + h);
-            // papel de parede colorido atrás e uma placa de vidro por cima: clara (transparente) ou fosca (tingida)
+            // colored wallpaper behind and a glass plate on top: clear (transparent) or matte (tinted)
             ID2D1GradientStopCollection* gs = nullptr;
             D2D1_GRADIENT_STOP st[2] = { { 0, D2D1::ColorF(0.30f, 0.55f, 0.98f, 1) }, { 1, D2D1::ColorF(0.95f, 0.50f, 0.55f, 1) } };
             c.dc->CreateGradientStopCollection(st, 2, &gs);
@@ -845,10 +845,10 @@ Row GlassEstiloRow(bool title = true) {  // title = false: embaixo da foto da p�
 Page AparenciaGolden();
 Page AparenciaLeopard();
 Page Aparencia() {
-    // Mac OS X Leopard: o painel Aparência do 10.5 (pop-ups Aqua em vez das miniaturas do macOS moderno)
+    // Mac OS X Leopard: 10.5's Appearance panel (Aqua pop-ups instead of modern macOS thumbnails)
     if (Setting(L"leopard", L"0") == L"1" && Setting(L"liquid_glass", L"0") != L"1") return AparenciaLeopard();
-    // a página do macOS 27 vale para os três temas (o usuário pediu): no Tahoe a foto ganha a escolha Transparente /
-    // Tingido no lugar do controle; no Sequoia (sem Liquid Glass) só Aparência, Tema e o resto. A antiga fica de reserva.
+    // the macOS 27 page is valid for the three themes (the user requested): on the Tahoe the photo is chosen Transparent /
+    // Dyed in place of control; in Sequoia (without Liquid Glass) just Appearance, Theme and the rest. The old one is in reserve.
     if (true) return AparenciaGolden();
     Page p;
     Row modes; modes.kind = Kind::Custom; modes.height = 108;
@@ -860,7 +860,7 @@ Page Aparencia() {
         float w = 66, h = 44, gap = 16, x = rr.right - 10 - 3 * w - 2 * gap;
         for (int k = 0; k < 3; k++) {
             D2D1_RECT_F t = D2D1::RectF(x, rr.top + 14, x + w, rr.top + 14 + h);
-            // miniatura: fundo + janelinha clara/escura (automático: metade de cada)
+            // thumbnail: background + light/dark window (automatic: half of each)
             auto mini = [&](bool dark, D2D1_RECT_F clip) {
                 c.dc->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 c.br->SetColor(dark ? D2D1::ColorF(0.12f, 0.2f, 0.42f, 1) : D2D1::ColorF(0.45f, 0.68f, 0.95f, 1));
@@ -885,7 +885,7 @@ Page Aparencia() {
         float w = 66, gap = 16, x = rr.right - 10 - 3 * w - 2 * gap;
         for (int k = 0; k < 3; k++, x += w + gap) {
             if (pt.x < x - 6 || pt.x > x + w + 6) continue;
-            if (k == 0) {  // automático: claro de dia, escuro à noite (o Shell troca na hora certa)
+            if (k == 0) {  // automatic: bright during the day, dark at night (Shell switches at the right time)
                 SetSetting(L"aparencia_auto", L"1");
                 SYSTEMTIME st; GetLocalTime(&st);
                 sys::SetTheme(st.wHour >= 7 && st.wHour < 19 ? 0 : 1);
@@ -904,7 +904,7 @@ Page Aparencia() {
         float x = rr.right - 10 - 9 * 22 + 8;
         for (int k = 0; k < 9; k++, x += 22) {
             D2D1_POINT_2F m{ x, rr.top + 19 };
-            if (k == 0) {  // multicor: arco-íris
+            if (k == 0) {  // multicolor: rainbow
                 const UINT32 cols[6] = { 0xE0383E, 0xF7821B, 0xFCB827, 0x62BA46, 0x007AFF, 0x953D96 };
                 for (int s = 0; s < 6; s++) {
                     c.br->SetColor(D2D1::ColorF(((cols[s] >> 16) & 255) / 255.f, ((cols[s] >> 8) & 255) / 255.f, (cols[s] & 255) / 255.f, 1));
@@ -930,16 +930,16 @@ Page Aparencia() {
     acc.clickAt = [](D2D1_POINT_2F pt, D2D1_RECT_F rr) {
         float x = rr.right - 10 - 9 * 22 + 8;
         for (int k = 0; k < 9; k++, x += 22)
-            if (std::fabs(pt.x - x) <= 10 && std::fabs(pt.y - (rr.top + 19)) <= 10) { SetSetting(L"destaque", ACCENTS[k].first);  /* multicor fica multicor (issue #240); a cor é o azul */ Rebuild(); }
+            if (std::fabs(pt.x - x) <= 10 && std::fabs(pt.y - (rr.top + 19)) <= 10) { SetSetting(L"destaque", ACCENTS[k].first);  /* multicolor stays multicolor (issue #240); the color is blue */ Rebuild(); }
     };
     Row tema = TemaRow();
-    // o Tema fica sempre livre: com "Reduzir transparência" o vidro só fica opaco (como no Mac)
+    // the Theme is always free: with "Reduce transparency" the glass only becomes opaque (like on Mac)
     bool tahoeOn = Setting(L"liquid_glass", L"0") == L"1";
     if (!tahoeOn) { p.groups.push_back(G({ tema, modes, acc })); }
     else {
-        // macOS 26 (Aparência): "Liquid Glass" com a escolha Transparente / Tingido (26.1) e "Estilo de ícones e widgets"
-        // em miniaturas — Padrão, Escuro, Transparente (o modo translúcido) e Tingido. A transparência fina continua em
-        // Transparência e Efeitos.
+        // macOS 26 (Appearance): "Liquid Glass" with choice of Clear/Tyed (26.1) and "Icons and Widgets Style"
+        // in thumbnails — Standard, Dark, Transparent (the translucent mode), and Tinted. Fine transparency remains in
+        // Transparency and Effects.
         Row glass = GlassEstiloRow();
         p.groups.push_back(G({ tema, modes, glass }));
         static const wchar_t* ESTILOS[] = { L"padrao", L"escuro", L"transparente", L"tingido" };
@@ -960,7 +960,7 @@ Page Aparencia() {
                 D2D1_RECT_F t = D2D1::RectF(x, rr.top + 12, x + w, rr.top + 12 + h);
                 c.br->SetColor(c.dark ? D2D1::ColorF(0.22f, 0.22f, 0.24f, 1) : D2D1::ColorF(0.88f, 0.89f, 0.92f, 1));
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(t, 6, 6), c.br);
-                // o ícone de exemplo (quadrado arredondado com uma folha) em cada estilo
+                // the example icon (rounded square with a leaf) in each style
                 float s = 28, cx = (t.left + t.right) / 2, cy = (t.top + t.bottom) / 2;
                 D2D1_RECT_F ic = D2D1::RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
                 D2D1_COLOR_F bg, fg;
@@ -984,7 +984,7 @@ Page Aparencia() {
         };
         p.groups.push_back(G({ acc, icons }, L"Tema"));
     }
-    // barras de rolagem: "Sempre" = barras do Windows sempre visíveis (DynamicScrollbars = 0)
+    // scrollbars: "Always" = Windows bars always visible (DynamicScrollbars = 0)
     p.groups.push_back(G({ Popup(L"Mostrar barras de rolagem", { L"Ao rolar", L"Sempre" },
                                  [] { DWORD v = 1, cb = sizeof(v); RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility", L"DynamicScrollbars", RRF_RT_REG_DWORD, nullptr, &v, &cb); return v ? 0 : 1; },
                                  [](int i) {
@@ -997,20 +997,20 @@ Page Aparencia() {
     return p;
 }
 
-// ================= Aparência no macOS 27 Golden Gate
+// ================= Appearance in macOS 27 Golden Gate
 // Copiada da captura 2x dos Ajustes do macOS 27 (512 Pixels, Settings-Appearance.png), medidas em pt a partir da
-// caixa (ver Documents\macOS27-Theme-Reference\MEDIDAS.md):
-//   caixa 1: Aparência (85,5) com miniaturas 71,5 x 48,5 de passo 82 (Claro, Escuro, Automático), a última a 11 da
-//            borda, 10,5 do alto, rótulos centrados a 69; Liquid Glass (196 + 36) com a foto 267,5 x 179,5 a 10 da
+// box (see Documents\macOS27-Theme-Reference\MEDIDAS.md):
+//   box 1: Appearance (85.5) with thumbnails 71.5 x 48.5 pitch 82 (Light, Dark, Auto), the last one at 11 of the
+//            edge, 10.5 from top, labels centered at 69; Liquid Glass (196 + 36) with photo 267.5 x 179.5 at 10 da
 //            borda e 11 do alto, e o controle (trilho a 213 / 33,5 das bordas)
-//   "Tema" (57,5 entre as caixas); caixa 2: Cor (61) com bolinhas de 23,5, passo 36, a última a 21,75 da borda e o
+//   "Theme" (57.5 between boxes); box 2: Color (61) with 23.5 dots, step 36, the last one at 21.75 from the edge and the
 //            centro a 21,25 do alto, nome da escolhida embaixo; Cor do realce do texto (37,5)
-//   caixa 3: Estilo de ícones e widgets (87,5) com quadrinhos de 29,5, passo 51,5, a 13 da borda e 24 do alto, rótulos
-//            a 54; Cor das pastas (40). Menus: bolinha de 16, texto a 8,5 dela e o botão redondo a 13,5 da borda.
+//   box 3: Icon and widget style (87.5) with 29.5 comics, step 51.5, 13 from the edge and 24 from the top, labels
+//            at 54; Folder color (40). Menus: 16 dot, text at 8.5 from the edge and the round button at 13.5 from the edge.
 static D2D1_COLOR_F GGRgb(UINT32 c, float a = 1) { return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a); }
 
-// Cor do realce do texto: a cor de seleção do Windows (HKCU\Control Panel\Colors\Hilight + SetSysColors, vale na hora
-// para os programas clássicos). A original é guardada em realce_original na 1ª troca e volta com "Automática"
+// Text highlight color: Windows selection color (HKCU\Control Panel\Colors\Hilight + SetSysColors, valid immediately
+// for classic programs). The original is saved in highlight_original on the first change and returns with "Automatic"
 // (registrado em docs\registro-mudancas.txt).
 static const UINT32 GG_REALCE[9] = { 0, 0x007AFF, 0x953D96, 0xF74F9E, 0xE0383E, 0xF7821B, 0xFFC726, 0x62BA46, 0x989898 };
 static void GGAplicaRealce(int i) {
@@ -1037,9 +1037,9 @@ static void GGAplicaRealce(int i) {
     SetSetting(L"realce_texto", std::to_wstring(i));
 }
 
-// "Usar o Aurora": o da coleção de papéis de parede do usuário (Imagens\Wallpapers macOS\Leopard) ou, sem ela, o que
-// vem com o WacOS (icones\leopard\aurora.jpg). Antes só procurava na pasta Imagens do perfil: em quem não tinha a
-// coleção o botão não fazia nada (21/11/2026).
+// "Use Aurora": that of the user's wallpaper collection (Images\Wallpapers macOS\Leopard) or, without it, what
+// comes with WacOS (icones\leopard\aurora.jpg). Before, I only looked in the Profile Images folder: for those who didn't have the
+// collection the button did nothing (11/21/2026).
 static void UsarAurora() {
     const wchar_t* nome = L"\\Wallpapers macOS\\Leopard\\os-x-leopard-aurora-5120x3200-24048.jpg";
     std::vector<std::wstring> cands;
@@ -1048,7 +1048,7 @@ static void UsarAurora() {
     PWSTR pics = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pics))) { cands.push_back(std::wstring(pics) + nome); CoTaskMemFree(pics); }
     wchar_t exe[MAX_PATH] = {}; GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring inst = exe; inst = inst.substr(0, inst.find_last_of(L'\\')); inst = inst.substr(0, inst.find_last_of(L'\\'));  // bin\ -> instalação
+    std::wstring inst = exe; inst = inst.substr(0, inst.find_last_of(L'\\')); inst = inst.substr(0, inst.find_last_of(L'\\'));  // bin\ -> installation
     cands.push_back(inst + L"\\icones\\leopard\\aurora.jpg");
     for (auto& f : cands)
         if (GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES) { sys::SetWallpaper(f); break; }
@@ -1057,7 +1057,7 @@ static void UsarAurora() {
 
 Page AparenciaGolden() {
     Page p;
-    // ---- Aparência: Claro, Escuro, Automático
+    // ----Appearance: Light, Dark, Automatic
     Row modes; modes.kind = Kind::Custom; modes.height = 85.5f;
     auto modeIdx = [] { return Setting(L"aparencia_auto", L"0") == L"1" ? 2 : sys::Theme() == 0 ? 0 : 1; };
     modes.draw = [modeIdx](Ctx& c, D2D1_RECT_F rr) {
@@ -1072,7 +1072,7 @@ Page AparenciaGolden() {
             c.dc->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), rg), nullptr);
             auto mini = [&](bool dark, D2D1_RECT_F clip) {
                 c.dc->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
-                // o papel de parede azul das miniaturas do macOS 27 (claro: céu pálido -> azul; escuro: anil profundo)
+                // the blue macOS 27 thumbnails wallpaper (light: pale sky -> blue; dark: deep indigo)
                 D2D1_GRADIENT_STOP st[3] = { { 0, dark ? D2D1::ColorF(0.33f, 0.33f, 0.72f, 1) : D2D1::ColorF(0.80f, 0.82f, 0.86f, 1) },
                                              { 0.55f, dark ? D2D1::ColorF(0.14f, 0.16f, 0.52f, 1) : D2D1::ColorF(0.35f, 0.58f, 0.92f, 1) },
                                              { 1, dark ? D2D1::ColorF(0.05f, 0.07f, 0.28f, 1) : D2D1::ColorF(0.10f, 0.36f, 0.85f, 1) } };
@@ -1082,13 +1082,13 @@ Page AparenciaGolden() {
                     c.dc->FillRectangle(t, lb);
                 if (lb) lb->Release();
                 if (gs) gs->Release();
-                // janelinha de cima à esquerda com a barra na cor de destaque
+                // top left window with the bar in the highlight color
                 D2D1_RECT_F top = D2D1::RectF(t.left + 3, t.top + 3, t.left + 44, t.top + 21);
                 c.br->SetColor(dark ? D2D1::ColorF(0.10f, 0.10f, 0.22f, 0.85f) : D2D1::ColorF(1, 1, 1, 0.72f));
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(top, 3.5f, 3.5f), c.br);
                 c.br->SetColor(c.accent);
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(top.left + 3, top.top + 8, top.right - 3, top.top + 14), 1.5f, 1.5f), c.br);
-                // janela de baixo à direita com os três botões
+                // bottom right window with three buttons
                 D2D1_RECT_F win = D2D1::RectF(t.left + 19, t.top + 26, t.right + 6, t.bottom + 6);
                 c.br->SetColor(dark ? D2D1::ColorF(0.07f, 0.07f, 0.09f, 1) : D2D1::ColorF(0.97f, 0.97f, 0.97f, 1));
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(win, 5, 5), c.br);
@@ -1107,7 +1107,7 @@ Page AparenciaGolden() {
             c.br->SetColor(c.dark ? D2D1::ColorF(1, 1, 1, 0.12f) : D2D1::ColorF(0, 0, 0, 0.10f));
             c.dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(t.left + 0.25f, t.top + 0.25f, t.right - 0.25f, t.bottom - 0.25f), 7, 7), c.br, 0.5f);
             if (k == cur) { c.br->SetColor(c.accent); c.dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(t.left - 2, t.top - 2, t.right + 2, t.bottom + 2), 9, 9), c.br, 3); }
-            // rótulo de 11 pt (escolhido em negrito), centrado a 69 do alto da linha
+            // 11 pt label (chosen in bold), centered at 69 from the top of the line
             Text(c, names[k], D2D1::RectF(t.left - 20, rr.top + 61, t.right + 20, rr.top + 77), k == cur && c.noteBoldCenter ? c.noteBoldCenter : c.noteCenter, k == cur ? c.text : c.text2);
         }
     };
@@ -1115,7 +1115,7 @@ Page AparenciaGolden() {
         float w = 71.5f, pitch = 82, x = rr.right - 11 - w - 2 * pitch;
         for (int k = 0; k < 3; k++, x += pitch) {
             if (pt.x < x - 4 || pt.x > x + w + 4) continue;
-            if (k == 2) {  // automático: claro de dia, escuro à noite (o Shell troca na hora certa)
+            if (k == 2) {  // automatic: bright during the day, dark at night (Shell switches at the right time)
                 SetSetting(L"aparencia_auto", L"1");
                 SYSTEMTIME st; GetLocalTime(&st);
                 sys::SetTheme(st.wHour >= 7 && st.wHour < 19 ? 0 : 1);
@@ -1127,14 +1127,14 @@ Page AparenciaGolden() {
             Rebuild();
         }
     };
-    // ---- Liquid Glass: a foto com a barra de vidro de exemplo e o controle embaixo
+    // ----Liquid Glass: the photo with the example glass bar and the control below
     bool reduce = Setting(L"reduzir_transparencia", L"0") == L"1";
     const bool liquidOn = Setting(L"liquid_glass", L"0") == L"1", goldenOn = liquidOn && Setting(L"golden_gate", L"0") == L"1";
     Row prev; prev.kind = Kind::Custom; prev.height = 196;
     prev.enabled = !reduce;
-    // issue #33 ("no Tahoe ou no Golden Gate, rolar a Aparência enlouquece"): a foto era procurada A CADA QUADRO, e
-    // onde a foto do Golden Gate não existe (no PC de quem baixou) isso perguntava o papel de parede ao Explorador por
-    // COM, entre processos, a cada quadro da rolagem. Agora é lido uma vez, ao montar a página.
+    // issue #33 ("at Tahoe or Golden Gate, scrolling Appearance goes crazy"): the photo was searched for EVERY FRAME, and
+    // where the photo of the Golden Gate does not exist (on the PC of the person who downloaded it) this asked Explorer for the wallpaper
+    // COM, between processes, at each scrolling frame. It is now read once, when assembling the page.
     std::wstring photo;
     {
         wchar_t prof[MAX_PATH];
@@ -1151,7 +1151,7 @@ Page AparenciaGolden() {
         c.br->SetColor(D2D1::ColorF(0.45f, 0.62f, 0.80f, 1));
         c.dc->FillRectangle(t, c.br);
         D2D1_RECT_F card = D2D1::RectF(t.left, t.bottom - 34.5f, t.right, t.bottom);
-        if (ID2D1Bitmap* b = BitmapFromFile(photo, 640)) {  // a foto ocupa o que fica acima do cartão
+        if (ID2D1Bitmap* b = BitmapFromFile(photo, 640)) {  // the photo occupies what is above the card
             auto s2 = b->GetSize();
             float ph = card.top - t.top, k = std::max(w / s2.width, ph / s2.height);
             float bw = s2.width * k, bh = s2.height * k, cx = (t.left + t.right) / 2, cy = t.top + ph / 2;
@@ -1159,12 +1159,12 @@ Page AparenciaGolden() {
             c.dc->DrawBitmap(b, D2D1::RectF(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2), 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
             c.dc->PopAxisAlignedClip();
         }
-        // cartão de baixo (medido: 234,230,224 no claro) com o título em negrito, cortado pela borda como na referência
+        // bottom card (measured: 234,230,224 in light) with the title in bold, cut by the edge as in the reference
         c.br->SetColor(c.dark ? D2D1::ColorF(0.16f, 0.16f, 0.17f, 1) : GGRgb(0xEAE6E0));
         c.dc->FillRectangle(card, c.br);
         Text(c, L"Golden Gate Bridge", D2D1::RectF(card.left + 16.5f, card.top + 9, card.right - 10, card.top + 42), c.title, c.dark ? c.text : D2D1::ColorF(0, 0, 0, 0.85f));
         // barra de vidro: quanto mais para a direita o controle, mais opaco o vidro
-        // Golden Gate: o controle; Tahoe: Transparente (quase nada) ou Tingido (fosco)
+        // Golden Gate: control; Tahoe: Clear (almost nothing) or Tinted (matte)
         float v = Setting(L"golden_gate", L"0") == L"1" ? std::clamp((float)_wtof(Setting(L"vidro_tinta", L"0.5").c_str()), 0.f, 1.f)
                                                         : Setting(L"liquid_estilo", L"nitido") == L"tingido" ? 0.85f : 0.15f;
         D2D1_COLOR_F fill = c.dark ? D2D1::ColorF(0.20f, 0.20f, 0.21f, 0.18f + 0.72f * v) : D2D1::ColorF(1, 1, 1, 0.28f + 0.66f * v);
@@ -1214,7 +1214,7 @@ Page AparenciaGolden() {
         ID2D1Factory* f = nullptr; c.dc->GetFactory(&f);
         for (int k = 0; k < 10; k++) {
             D2D1_POINT_2F m{ rr.right - 21.75f - (9 - k) * 36.f, rr.top + 21.25f };
-            if (k == 0) {  // multicor: disco de cores feito em fatias
+            if (k == 0) {  // multicolor: color wheel made into slices
                 for (int s = 0; s < 36 && f; s++) {
                     float a0 = s * 10.f * 3.14159f / 180, a1 = (s + 1.2f) * 10.f * 3.14159f / 180;
                     float hue = s / 36.f;
@@ -1251,7 +1251,7 @@ Page AparenciaGolden() {
     color.clickAt = [](D2D1_POINT_2F pt, D2D1_RECT_F rr) {
         for (int k = 0; k < 10; k++) {
             float x = rr.right - 21.75f - (9 - k) * 36.f;
-            if (std::fabs(pt.x - x) <= 15 && std::fabs(pt.y - (rr.top + 21.25f)) <= 15) { SetSetting(L"destaque", GG_KEYS[k]);  /* multicor fica multicor (issue #240) */ Rebuild(); }
+            if (std::fabs(pt.x - x) <= 15 && std::fabs(pt.y - (rr.top + 21.25f)) <= 15) { SetSetting(L"destaque", GG_KEYS[k]);  /* multicolor becomes multicolor (issue #240) */ Rebuild(); }
         }
     };
     Row hl = Popup(L"Cor do realce do texto", { L"Automática", L"Azul", L"Roxo", L"Rosa", L"Vermelho", L"Laranja", L"Amarelo", L"Verde", L"Grafite" },
@@ -1260,10 +1260,10 @@ Page AparenciaGolden() {
     hl.dot = [](int i) { return i <= 0 ? D2D1::ColorF(0, 0, 0, -1) : GGRgb(GG_REALCE[std::clamp(i, 0, 8)]); };
     p.groups.push_back(G({ color, hl }, L"Tema"));
 
-    // ---- Estilo de ícones e widgets (o símbolo do Tempo em cada estilo) e cor das pastas
+    // ----Style of icons and widgets (the Weather symbol in each style) and color of folders
     static const wchar_t* ESTILOS[] = { L"padrao", L"escuro", L"transparente", L"tingido" };
     Row icons; icons.kind = Kind::Custom;
-    // com Escuro escolhido o macOS 27 mostra embaixo "Sempre / Auto" (Auto: escuro só no modo escuro) e a linha cresce
+    // with Dark chosen, macOS 27 shows "Always /Auto" underneath (Auto: dark only in dark mode) and the line grows
     icons.height = Setting(L"estilo_icones", L"padrao") == L"escuro" ? 102.5f : 87.5f;
     icons.draw = [](Ctx& c, D2D1_RECT_F rr) {
         Text(c, L"Estilo de ícones e widgets", D2D1::RectF(rr.left + 10, rr.top + 8, rr.left + 220, rr.top + 28), c.body, c.text);
@@ -1281,7 +1281,7 @@ Page AparenciaGolden() {
         }
         for (int k = 0; k < 4; k++) {
             float x = rr.right - 13 - s - (3 - k) * pitch;
-            D2D1_RECT_F t = D2D1::RectF(x, rr.top + 13, x + s, rr.top + 13 + s);  // medido: 13 do alto da linha
+            D2D1_RECT_F t = D2D1::RectF(x, rr.top + 13, x + s, rr.top + 13 + s);  // measured: 13 from the top of the line
             D2D1_COLOR_F top, bot;
             if (k == 0) { top = GGRgb(0x5AB8F5); bot = GGRgb(0x1E7AE6); }
             else if (k == 1) { top = GGRgb(0x2A2A2C); bot = GGRgb(0x0E0E10); }
@@ -1294,7 +1294,7 @@ Page AparenciaGolden() {
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(t, 7, 7), lb);
             if (lb) lb->Release();
             if (gs) gs->Release();
-            // nuvem com o sol atrás (o ícone do Tempo da referência)
+            // cloud with the sun behind (the reference Weather icon)
             float cx = (t.left + t.right) / 2, cy = (t.top + t.bottom) / 2;
             if (k <= 1) { c.br->SetColor(GGRgb(0xFFC52E)); c.dc->FillEllipse(D2D1::Ellipse({ cx + 4.5f, cy - 4 }, 5.5f, 5.5f), c.br); }
             c.br->SetColor(k == 2 ? D2D1::ColorF(0.93f, 0.93f, 0.95f, 1) : D2D1::ColorF(1, 1, 1, 1));
@@ -1333,8 +1333,8 @@ Page AparenciaGolden() {
             else if (pt.x >= rr.right - 60) { SetSetting(L"estilo_escuro_auto", L"1"); Rebuild(); }
         }
     };
-    // Cor das pastas: "Automática" segue a cor de destaque; as outras retingem as pastas comuns do Finder (as mesmas cores
-    // de Personalizar Pasta, finder\pastacor.cpp), gravado em cor_pastas (-1 = automática)
+    // Folder color: "Automatic" follows the highlight color; the others reflect the common Finder folders (the same colors
+    // from Customize Folder, finder\pastacor.cpp), saved in color_folders (-1 = automatic)
     static const UINT32 GG_PASTAS[9] = { 0xFF453A, 0xFF9F0A, 0xFFD60A, 0x30D158, 0x64D2FF, 0x0A84FF, 0xBF5AF2, 0xFF375F, 0x8E8E93 };
     Row folder = Popup(L"Cor das pastas", { L"Automática", L"Vermelho", L"Laranja", L"Amarelo", L"Verde", L"Menta", L"Azul", L"Roxo", L"Rosa", L"Cinza" },
                        [] { return std::clamp(_wtoi(Setting(L"cor_pastas", L"-1").c_str()) + 1, 0, 9); },
@@ -1343,7 +1343,7 @@ Page AparenciaGolden() {
     folder.dot = [](int i) { return i <= 0 ? Accent() : GGRgb(GG_PASTAS[std::clamp(i - 1, 0, 8)]); };
     p.groups.push_back(G({ icons, folder }));
 
-    // ---- Janelas (barras de rolagem), Transparência e Efeitos e o tema do WacOS
+    // ----Windows (scrollbars), Transparency and Effects and the WacOS theme
     p.groups.push_back(G({ Popup(L"Mostrar barras de rolagem", { L"Ao rolar", L"Sempre" },
                                  [] { DWORD v = 1, cb = sizeof(v); RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility", L"DynamicScrollbars", RRF_RT_REG_DWORD, nullptr, &v, &cb); return v ? 0 : 1; },
                                  [](int i) {
@@ -1355,17 +1355,17 @@ Page AparenciaGolden() {
     Row tema = TemaRow();
     tema.label = L"Estilo do WacOS";
     if (Setting(L"leopard", L"0") == L"1" && Setting(L"liquid_glass", L"0") != L"1") {
-        // Leopard: o Aurora (o papel de parede padrão do 10.5) só como sugestão; trocar de tema nunca muda o papel de
-        // parede do usuário (pedido dele), quem troca é este botão
+        // Leopard: Aurora (the default wallpaper in 10.5) just as a suggestion; changing the theme never changes the role of
+        // user's wall (his request), this button is the one who changes
         Row aurora = Button(L"Papel de parede do Leopard", L"Usar o Aurora", UsarAurora, L"Aurora, o papel de parede original do Mac OS X Leopard. Trocar de tema não muda o seu papel de parede.");
         p.groups.push_back(G({ tema, aurora }));
     } else p.groups.push_back(G({ tema }));
     return p;
 }
 
-// ================= Aparência no Mac OS X Leopard
-// O painel "Aparência" das Preferências do Sistema do 10.5: Aparência (Azul / Grafite: botões, menus e janelas), Cor
-// de realce (a seleção do texto), barras de rolagem, a barra de menus translúcida (10.5.2) e o tema do WacOS.
+// ================= Appearance on Mac OS X Leopard
+// The 10.5 System Preferences "Appearance" pane: Appearance (Blue/Graphite: buttons, menus, and windows), Color
+// highlighting (text selection), scroll bars, the translucent menu bar (10.5.2), and the WacOS theme.
 Page AparenciaLeopard() {
     Page p;
     p.groups.push_back(G({
@@ -1393,18 +1393,18 @@ Page AparenciaLeopard() {
     return p;
 }
 
-// ================= Aparência > Transparência e Efeitos
-// O vidro do Shell (Dock, barra de menus, menus, Central de Controle, Spotlight e painéis): o do
-// Sequoia, ou o Liquid Glass do macOS Tahoe (lente nas bordas, brilho especular, cantos redondos)
-// em "Nítido" ou "Tingido", como no 26.1. Tudo vai para %APPDATA%\Shell\ajustes.txt e o Shell
-// reaplica na hora (mensagem ShellAjustesMudaram).
+// ================= Appearance > Transparency and Effects
+// The Shell glass (Dock, menu bar, menus, Control Center, Spotlight and panels): the
+// Sequoia, or macOS Tahoe's Liquid Glass (edge lens, specular glow, round corners)
+// in "Sharp" or "Tinted", as in 26.1. Everything goes to %APPDATA%\Shell\ajustes.txt and the Shell
+// reapply immediately (ShellAjustesMudaram message).
 Page TransparenciaEfeitos() {
     Page p;
     auto on = [](const wchar_t* k, const wchar_t* d) { return Setting(k, d) == L"1"; };
     auto num = [](const wchar_t* k, const wchar_t* d) { return (float)_wtof(Setting(k, d).c_str()); };
     bool liquid = on(L"liquid_glass", L"0"), reduce = on(L"reduzir_transparencia", L"0");
-    // modo leve ligado (a mesma conta do src/shell/leve.cpp): o Shell não liga o vidro real e o vidro fica fosco
-    // mesmo com o botão ligado (issue #31: parecia quebrado, "Reiniciar o Liquid Glass" não fazia nada)
+    // light mode on (same account as src/shell/leve.cpp): Shell does not turn on the real glass and the glass becomes frosted
+    // even with the button turned on (issue #31: seemed broken, "Reset Liquid Glass" did nothing)
     bool leveOn = [] {
         auto m = Setting(L"modo_leve", L"auto");
         if (m == L"1") return true;
@@ -1416,7 +1416,7 @@ Page TransparenciaEfeitos() {
         return bat || ms.ullTotalPhys / (1024.0 * 1024 * 1024) <= 10.0 || si.dwNumberOfProcessors <= 4;
     }();
 
-    // material: três miniaturas (papel de parede com um Dock de vidro em cima)
+    // material: three miniatures (wallpaper with a glass Dock on top)
     Row mat; mat.kind = Kind::Custom; mat.height = 112;
     auto current = [] {
         if (Setting(L"liquid_glass", L"0") != L"1") return 0;
@@ -1429,7 +1429,7 @@ Page TransparenciaEfeitos() {
         float w = 92, h = 58, gap = 16, x = rr.right - 10 - 3 * w - 2 * gap;
         for (int k = 0; k < 3; k++, x += w + gap) {
             D2D1_RECT_F t = D2D1::RectF(x, rr.top + 12, x + w, rr.top + 12 + h);
-            // papel de parede: degradê com duas manchas de cor
+            // wallpaper: gradient with two spots of color
             ID2D1GradientStopCollection* gs = nullptr;
             D2D1_GRADIENT_STOP st[3] = { { 0, c.dark ? D2D1::ColorF(0.10f, 0.16f, 0.38f, 1) : D2D1::ColorF(0.38f, 0.62f, 0.98f, 1) },
                                          { 0.55f, c.dark ? D2D1::ColorF(0.30f, 0.12f, 0.40f, 1) : D2D1::ColorF(0.78f, 0.52f, 0.95f, 1) },
@@ -1443,7 +1443,7 @@ Page TransparenciaEfeitos() {
             c.dc->FillEllipse(D2D1::Ellipse({ t.left + 30, t.bottom - 14 }, 10, 10), c.br);
             c.br->SetColor(D2D1::ColorF(0.2f, 0.85f, 0.75f, 0.8f));
             c.dc->FillEllipse(D2D1::Ellipse({ t.right - 24, t.bottom - 20 }, 8, 8), c.br);
-            // "Dock" de vidro
+            // Glass dock
             D2D1_RECT_F d = D2D1::RectF(t.left + 12, t.bottom - 22, t.right - 12, t.bottom - 7);
             float rad = k == 0 ? 3.5f : 7.5f;
             float a = k == 0 ? 0.42f : k == 1 ? 0.16f : 0.62f;
@@ -1452,7 +1452,7 @@ Page TransparenciaEfeitos() {
             if (k == 0) {
                 c.br->SetColor(D2D1::ColorF(1, 1, 1, 0.5f));
                 c.dc->DrawRoundedRectangle(D2D1::RoundedRect(d, rad, rad), c.br, 0.6f);
-            } else {  // contorno especular (claro em cima à esquerda e embaixo à direita)
+            } else {  // specular contour (clear top left and bottom right)
                 D2D1_GRADIENT_STOP rs[3] = { { 0, D2D1::ColorF(1, 1, 1, 0.95f) }, { 0.5f, D2D1::ColorF(1, 1, 1, 0.15f) }, { 1, D2D1::ColorF(1, 1, 1, 0.7f) } };
                 gs = nullptr; lg = nullptr;
                 c.dc->CreateGradientStopCollection(rs, 3, &gs);
@@ -1463,7 +1463,7 @@ Page TransparenciaEfeitos() {
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(d.left + 3, d.top + 1.5f, d.right - 3, d.top + 4.5f), 1.5f, 1.5f), c.br);
             }
             const UINT32 col[4] = { 0x0A84FF, 0x34C759, 0xFF9500, 0xFF2D55 };
-            for (int i = 0; i < 4; i++) {  // ícones
+            for (int i = 0; i < 4; i++) {  // Icons
                 c.br->SetColor(D2D1::ColorF(((col[i] >> 16) & 255) / 255.f, ((col[i] >> 8) & 255) / 255.f, (col[i] & 255) / 255.f, 1));
                 float ix = d.left + 7 + i * ((d.right - d.left - 14 - 9) / 3);
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(ix, d.top + 3, ix + 9, d.top + 12), 2.2f, 2.2f), c.br);
@@ -1476,7 +1476,7 @@ Page TransparenciaEfeitos() {
         float w = 92, gap = 16, x = rr.right - 10 - 3 * w - 2 * gap;
         for (int k = 0; k < 3; k++, x += w + gap) {
             if (pt.x < x - 6 || pt.x > x + w + 6) continue;
-            if (k == 0) { SetSetting(L"liquid_glass", L"0"); SetSetting(L"golden_gate", L"0"); SetSetting(L"leopard", L"0"); }  // Sequoia: sai do Golden Gate e do Leopard também
+            if (k == 0) { SetSetting(L"liquid_glass", L"0"); SetSetting(L"golden_gate", L"0"); SetSetting(L"leopard", L"0"); }  // Sequoia: leaves the Golden Gate and Leopard too
             else { SetSetting(L"liquid_estilo", k == 1 ? L"nitido" : L"tingido"); SetSetting(L"liquid_glass", L"1"); }
             Rebuild();
         }
@@ -1485,8 +1485,8 @@ Page TransparenciaEfeitos() {
                     [](bool v) { SetSetting(L"liquid_glass", v ? L"1" : L"0"); if (!v) SetSetting(L"golden_gate", L"0"); else SetSetting(L"leopard", L"0"); Rebuild(); },
                     L"O vidro do macOS Tahoe: pouco fosco e mais vivo, com brilho nas bordas e cantos mais redondos.");
     lg.enabled = !reduce;
-    // vidro real: a tela por baixo, com refração de verdade na borda (como o Tahoe); desligado, o vidro
-    // fosco (aparece em gravações de outros programas, que não veem as peças do vidro real)
+    // real glass: the screen underneath, with real refraction at the edge (like the Tahoe); off, the glass
+    // matte (appears in recordings of other programs, which do not see the real glass pieces)
     Row real = Toggle(L"Vidro real (refração)", [] { return Setting(L"vidro_real", L"1") == L"1"; },
                       [](bool v) { SetSetting(L"vidro_real", v ? L"1" : L"0"); Rebuild(); },
                       L"O fundo aparece através do vidro e dobra nas bordas, com o brilho da luz na borda, como no Tahoe. Desligado, o vidro fica fosco.");
@@ -1495,7 +1495,7 @@ Page TransparenciaEfeitos() {
                       [](float v) { wchar_t b[16]; swprintf_s(b, L"%.2f", v); SetSetting(L"liquid_refracao", b); }, L"Nenhum", L"Forte");
     refr.enabled = liquid && !reduce;
     refr.hasDef = true; refr.def = 0.6f;
-    // (o vidro real é montado pelas janelas de trás e aparece nas gravações: não há mais o que trocar para gravar)
+    // (the real glass is mounted on the rear windows and appears in the recordings: there is nothing else to change to record)
     Row redo = Button(L"Se o vidro ficar fosco, preto ou parado, refaz o Liquid Glass sem reiniciar o Shell.", L"Reiniciar o Liquid Glass", [] {
         static UINT msg = RegisterWindowMessageW(L"ShellReiniciarVidro");
         HWND sh = FindWindowExW(HWND_MESSAGE, nullptr, L"ShellMensagens", nullptr);
@@ -1503,8 +1503,8 @@ Page TransparenciaEfeitos() {
         if (sh) PostMessageW(sh, msg, 0, 0);
     });
     redo.enabled = liquid && !reduce;
-    // issues #138 e #140: "Efeitos de transparência" do Windows desligado deixa o desfoque do Windows sólido, e com ele o
-    // vidro fosco do WacOS (Dock, barra, notificações, segundo monitor). Diz isso aqui e liga com um clique.
+    // issues #138 and #140: Windows "transparency effects" turned off leaves the Windows blur solid, and with it the
+    // WacOS frosted glass (Dock, bar, notifications, second monitor). Say it here and call with one click.
     {
         DWORD v = 1, n = sizeof(v);
         bool semTransp = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -1521,7 +1521,7 @@ Page TransparenciaEfeitos() {
             });
             p.groups.push_back(G({ liga }, L"Transparência do Windows"));
         }
-        // issue #174: a Economia de energia do Windows também desliga o desfoque do Windows (sem mexer no ajuste acima)
+        // issue #174: Windows Power Saver also turns off Windows blur (without touching the above setting)
         SYSTEM_POWER_STATUS ps{};
         if (!semTransp && !reduce && GetSystemPowerStatus(&ps) && ps.SystemStatusFlag == 1)
             p.groups.push_back(G({ Note(L"A Economia de energia do Windows está ligada e desliga a transparência do Windows: o vidro fosco fica sólido até ela desligar (Configurações do Windows > Sistema > Energia e bateria).") },
@@ -1530,7 +1530,7 @@ Page TransparenciaEfeitos() {
     if (liquid && !reduce && leveOn)
         p.groups.push_back(G({ mat, lg, real, Note(L"O Modo leve está ligado e deixa o vidro fosco. Para usar o vidro real, mude o Modo leve para Desligado, em Desempenho, mais abaixo."), refr, redo },
                              L"Vidro", L"Vale para o Dock, a barra de menus, os menus, a Central de Controle, o Spotlight e os painéis do Shell."));
-    else if (reduce)  // issue #140: as opções de vidro ficam cinza; aqui diz por quê
+    else if (reduce)  // issue #140: glass options are grayed out; here it says why
         p.groups.push_back(G({ mat, lg, Note(L"\"Reduzir transparência\" está ligado, mais abaixo: ele deixa o vidro quase opaco e trava o Liquid Glass e o vidro real. Desligue para mudar estas opções."), real, refr, redo },
                              L"Vidro", L"Vale para o Dock, a barra de menus, os menus, a Central de Controle, o Spotlight e os painéis do Shell."));
     else
@@ -1557,7 +1557,7 @@ Page TransparenciaEfeitos() {
                            [](bool v) { SetSetting(L"menu_vidro", v ? L"1" : L"0"); },
                            L"Os menus (clique direito, barra de menus e Dock) ficam com o vidro claro do Dock, com refração na borda.");
     menuGlass.enabled = !reduce && liquid;
-    // macOS 26: "Permitir tingir janelas com o papel de parede" (a barra lateral dos apps pega a cor dele)
+    // macOS 26: "Allow to tint windows with the wallpaper" (the apps sidebar takes the color from it)
     Row wtint = Toggle(L"Permitir tingir janelas com o papel de parede", [] { return Setting(L"tingir_janelas", L"1") != L"0"; },
                        [](bool v) { SetSetting(L"tingir_janelas", v ? L"1" : L"0"); },
                        L"A barra lateral dos apps (Lembretes, Calendário, Contatos, Fotos, Música) ganha um pouco da cor do papel de parede. Vale ao abrir o app de novo.");
@@ -1569,7 +1569,7 @@ Page TransparenciaEfeitos() {
                       [](bool v) { SetSetting(L"animar_abertura", v ? L"1" : L"0"); });
     p.groups.push_back(G({ genie, anim }, L"Efeitos"));
 
-    // Modo leve (src/shell/leve.cpp): PC fraco ou notebook na bateria
+    // Light mode (src/shell/leve.cpp): Weak PC or notebook on battery
     Row leve = Popup(L"Modo leve", { L"Automático", L"Ligado", L"Desligado" },
                      [] { auto v = Setting(L"modo_leve", L"auto"); return v == L"1" ? 1 : v == L"0" ? 2 : 0; },
                      [](int i) { SetSetting(L"modo_leve", i == 1 ? L"1" : i == 2 ? L"0" : L"auto"); Rebuild(); });
@@ -1578,9 +1578,9 @@ Page TransparenciaEfeitos() {
     return p;
 }
 
-// ================= Apple Intelligence e Siri → Copilot e Fala
-// Siri com a chave do próprio usuário (issue #39): src/comum/siri.h. O Ajustes não tem campo de texto, então a chave e um
-// modelo fora da lista entram pela área de transferência (copiar no site do provedor, "Colar").
+// ================= Apple Intelligence and Siri → Copilot and Speech
+// Siri with the user's own key (issue #39): src/comum/siri.h. Settings does not have a text field, so the key is a
+// model outside the list enter via the clipboard (copy on the provider's website, "Paste").
 static std::wstring TextoCopiado() {
     std::wstring t;
     if (!OpenClipboard(nullptr)) return t;
@@ -1590,7 +1590,7 @@ static std::wstring TextoCopiado() {
     size_t i = 0; while (i < t.size() && iswspace(t[i])) i++;
     return t.substr(i);
 }
-// a lista de modelos do serviço (siri::ListaModelos) numa thread: guarda em siri_modelos_<n> e, se o modelo escolhido não está
+// the list of service models (siri::ListaModelos) in a thread: saved in siri_modelos_<n> and, if the chosen model is not
 // nela (saiu do ar), troca pelo preferido da lista
 static std::atomic<int> g_siriBuscando{ 0 };
 static std::wstring g_siriErro;
@@ -1600,8 +1600,8 @@ static void SiriBuscaModelos(int prov) {
     std::thread([prov] {
         std::wstring erro;
         auto l = siri::ListaModelos(prov, erro);
-        // o resultado vale na thread da interface: Setting/SetSetting e o g_siriErro (lido ao desenhar a página) não são
-        // para duas threads ao mesmo tempo
+        // the result is valid in the interface thread: Setting/SetSetting and g_siriErro (read when drawing the page) are not
+        // for two threads at the same time
         aj::NaInterface([prov, l, erro] {
             if (!l.empty()) {
                 std::wstring junta; for (auto& m : l) junta += (junta.empty() ? L"" : L"|") + m;
@@ -1609,7 +1609,7 @@ static void SiriBuscaModelos(int prov) {
                 std::wstring atual = Setting(L"siri_modelo", L"");
                 if (_wtoi(Setting(L"siri_provedor", L"0").c_str()) == prov && std::find(l.begin(), l.end(), atual) == l.end()) SetSetting(L"siri_modelo", l[0]);
                 g_siriErro.clear();
-            } else g_siriErro = Tr(erro);  // "sem chave" / "sem conexão" (siri.h) no idioma do WacOS
+            } else g_siriErro = Tr(erro);  // "keyless" /"connectionless" (siri.h) in WacOS language
             g_siriBuscando = 0;
             aj::Rebuild();
         });
@@ -1626,11 +1626,11 @@ Page Inteligencia() {
         SetSetting(L"siri_provedor", std::to_wstring(i));
         const auto& v = siri::Provedores();
         if (i <= 0 || i >= (int)v.size()) { Rebuild(); return; }
-        // o modelo: o primeiro da última lista que o serviço deu, ou a sugestão
+        // the model: the first from the last list that the service gave, or the suggestion
         std::wstring lista = Setting((L"siri_modelos_" + std::to_wstring(i)).c_str(), L"");
         std::wstring primeiro = lista.substr(0, lista.find(L'|'));
         SetSetting(L"siri_modelo", !primeiro.empty() ? primeiro : !v[i].modelos.empty() ? std::wstring(v[i].modelos[0]) : L"");
-        // sem chave a pedir (local) ou com a chave já colada: busca a lista atual
+        // without a key to request (local) or with the key already attached: searches the current list
         if (*v[i].caminhoModelos && (!v[i].precisaChave || !siri::LeChave(i).empty())) SiriBuscaModelos(i);
         Rebuild();
     });
@@ -1641,7 +1641,7 @@ Page Inteligencia() {
         if (pv.fmt == siri::F_CLI) {
             nota = std::wstring(Tr(L"Usa o app instalado neste PC, com a conta que já está entrada nele (sem chave aqui). As respostas demoram um pouco mais.")) + L" " + pv.site;
         } else {
-            // a lista do serviço (a última que veio) ou as sugestões
+            // the service list (the last one that came) or the suggestions
             std::vector<std::wstring> ms;
             std::wstring lista = Setting((L"siri_modelos_" + std::to_wstring(prov)).c_str(), L"");
             for (size_t a = 0; a < lista.size();) {
@@ -1650,7 +1650,7 @@ Page Inteligencia() {
                 a = b + 1;
             }
             if (ms.empty()) for (auto m : pv.modelos) ms.push_back(m);
-            if (ms.size() > 60) ms.resize(60);  // o OpenRouter tem centenas: os 60 primeiros (o preferido vem antes)
+            if (ms.size() > 60) ms.resize(60);  // OpenRouter has hundreds: the first 60 (the preferred one comes first)
             std::wstring atual = Setting(L"siri_modelo", ms.empty() ? L"" : ms[0].c_str());
             if (!atual.empty() && std::find(ms.begin(), ms.end(), atual) == ms.end()) ms.insert(ms.begin(), atual);
             if (!ms.empty()) {
@@ -1661,7 +1661,7 @@ Page Inteligencia() {
                              : !g_siriErro.empty() ? std::wstring(Tr(L"Não deu para buscar:")) + L" " + g_siriErro
                              : Tr(L"Busca no serviço os modelos que a sua conta pode usar agora.");
             rows.push_back(Button(L"Lista de modelos", L"Atualizar", [prov] { SiriBuscaModelos(prov); }, det));
-            if (pv.fmt == siri::F_GEMINI)  // issue #42: respostas com a pesquisa do Google (o Gemini deixa pela própria API)
+            if (pv.fmt == siri::F_GEMINI)  // issue #42: answers with Google search (Gemini leaves it to the API itself)
                 rows.push_back(Toggle(L"Pesquisar na web", [] { return Setting(L"siri_web", L"1") != L"0"; }, [](bool v) { SetSetting(L"siri_web", v ? L"1" : L"0"); },
                                       L"Para notícias, clima e o que aconteceu hoje, o Gemini pesquisa no Google antes de responder."));
             rows.push_back(Button(L"Usar outro modelo", L"Colar nome", [] {
@@ -1682,7 +1682,7 @@ Page Inteligencia() {
         }
     }
     p.groups.push_back(G(rows, L"Siri", nota));
-    {   // issue #38: instruções personalizadas (o que a Siri sabe sobre você e como responder), num .txt editável
+    {   // issue #38: personalized instructions (what Siri knows about you and how to respond), in an editable .txt
         std::wstring ins = siri::Instrucoes();
         std::wstring det = ins.empty() ? std::wstring(Tr(L"Nenhuma. Escreva o que a Siri deve saber sobre você e como ela deve responder."))
                                        : (ins.size() > 90 ? ins.substr(0, 90) + L"…" : ins);
@@ -1706,7 +1706,7 @@ Page Inteligencia() {
     return p;
 }
 
-// ================= Central de Controle (a nossa barra de menus)
+// ================= Control Center (our menu bar)
 Page CentralControle() {
     Page p;
     auto showHide = [](const wchar_t* key, const wchar_t* def) {
@@ -1717,16 +1717,16 @@ Page CentralControle() {
     auto wifi = showHide(L"barra_wifi", L"1"), spot = showHide(L"barra_spotlight", L"1");
     Row w = Popup(L"Wi‑Fi", { L"Mostrar na Barra de Menus", L"Não Mostrar na Barra de Menus" }, wifi.first, wifi.second); w.icon = 0xE701; w.iconColor = C_BLUE;
     Row s = Popup(L"Spotlight", { L"Mostrar na Barra de Menus", L"Não Mostrar na Barra de Menus" }, spot.first, spot.second); s.icon = 0xE721; s.iconColor = C_GRAY;
-    // som e Bluetooth: fora da barra por padrão, como no Mac
+    // sound and Bluetooth: off bar by default, like on Mac
     auto som = showHide(L"barra_som", L"0"), bt = showHide(L"barra_bluetooth", L"0");
     Row so = Popup(L"Som", { L"Mostrar na Barra de Menus", L"Não Mostrar na Barra de Menus" }, som.first, som.second); so.icon = 0xE767; so.iconColor = C_PURPLE;
     Row b = Popup(L"Bluetooth", { L"Mostrar na Barra de Menus", L"Não Mostrar na Barra de Menus" }, bt.first, bt.second); b.icon = 0xE702; b.iconColor = C_BLUE;
-    // a Siri no canto da barra (aparece com um serviço escolhido em Apple Intelligence e Siri)
+    // Siri in the corner of the bar (appears with a service chosen in Apple Intelligence and Siri)
     auto siriB = showHide(L"barra_siri", L"1");
     Row si = Popup(L"Siri", { L"Mostrar na Barra de Menus", L"Não Mostrar na Barra de Menus" }, siriB.first, siriB.second); si.icon = 0xE720; si.iconColor = C_PURPLE;
     p.groups.push_back(G({ w, b, so, s, si }, L"Módulos da Central de Controle", L"Estes módulos ficam na Central de Controle. Você pode escolher quando eles também aparecem na barra de menus."));
-    // ícones da bandeja: guardados (lista no botão direito da Central de Controle, como o Mac sem setinha),
-    // na setinha » ou todos na barra
+    // tray icons: saved (list on the right button of the Control Center, like a Mac without an arrow),
+    // on the little arrow » or all on the bar
     Row tray = Popup(L"Ícones dos aplicativos", { L"Guardados (botão direito na Central de Controle)", L"Agrupados no menu »", L"Sempre na barra de menus" },
                      [] { return Setting(L"barra_icones_todos", L"0") == L"1" ? 2 : Setting(L"barra_seta", L"0") == L"1" ? 1 : 0; },
                      [](int i) { SetSetting(L"barra_icones_todos", i == 2 ? L"1" : L"0"); SetSetting(L"barra_seta", i == 1 ? L"1" : L"0"); });
@@ -1739,14 +1739,14 @@ Page CentralControle() {
                           [](bool v) { SetSetting(L"barra_icone_cinza", v ? L"1" : L"0"); },
                           L"Aplica um filtro monocromático aos ícones originais na barra de menus. O estilo Minimal usa ícones macOS integrados apenas para aplicativos compatíveis.");
     trayGray.icon = 0xE771; trayGray.iconColor = C_GRAY;
-    // o vidro da barra também aqui, à vista (antes só em Aparência > Transparência e Efeitos); o mesmo barra_vidro
+    // the bar glass is also visible here (previously only in Appearance > Transparency and Effects); the same glass bar
     Row barGlass = Toggle(L"Barra de menus de vidro (Liquid Glass)", [] { return Setting(L"barra_vidro", L"0") == L"1"; },
                           [](bool v) { SetSetting(L"barra_vidro", v ? L"1" : L"0"); },
                           L"O vidro do Dock atrás da barra de menus: as letras ficam legíveis em qualquer papel de parede.");
     barGlass.icon = 0xE790; barGlass.iconColor = C_BLUE;
     barGlass.enabled = Setting(L"liquid_glass", L"0") == L"1" && Setting(L"reduzir_transparencia", L"0") != L"1" && Setting(L"leopard", L"0") != L"1";
     p.groups.push_back(G({ tray, trayStyle, trayGray, barGlass }, L"Barra de Menus", L"Ícones que os aplicativos põem na área de notificação do Windows."));
-    // issue #44: uso do sistema na barra (como o Stats e o iStat Menus no Mac)
+    // issue #44: system usage in the bar (like Stats and iStat Menus on Mac)
     auto uso = [](const wchar_t* rotulo, const wchar_t* chave, wchar_t icone) {
         std::wstring k = chave;
         Row r = Toggle(rotulo, [k] { return Setting(k.c_str(), L"0") == L"1"; }, [k](bool v) { SetSetting(k.c_str(), v ? L"1" : L"0"); });
@@ -1759,26 +1759,26 @@ Page CentralControle() {
     Row clock = Popup(L"Relógio", { L"Dia, data e hora", L"Só a hora" }, [] { return Setting(L"relogio_curto", L"0") == L"1" ? 1 : 0; },
                       [](int i) { SetSetting(L"relogio_curto", i == 1 ? L"1" : L"0"); });
     clock.icon = 0xE787; clock.iconColor = C_GRAY;
-    // issue #43: 24 horas ou 12 horas (AM/PM); Automático segue o formato de hora do Windows
+    // issue #43: 24 hours or 12 hours (AM/PM); Automatic follows Windows time format
     Row formato = Popup(L"Formato da hora", { L"Automático", L"24 horas", L"12 horas (AM/PM)" },
                         [] { auto v = Setting(L"relogio_formato", L"auto"); return v == L"24" ? 1 : v == L"12" ? 2 : 0; },
                         [](int i) { SetSetting(L"relogio_formato", i == 1 ? L"24" : i == 2 ? L"12" : L"auto"); });
     formato.icon = 0xE916; formato.iconColor = C_GRAY;
-    // issues #247 e #264: Celsius ou Fahrenheit (widgets, app Tempo); Automático segue a região do Windows
+    // issues #247 and #264: Celsius or Fahrenheit (widgets, Weather app); Automatic follows Windows region
     Row temp = Popup(L"Temperatura", { L"Automático", L"Celsius (°C)", L"Fahrenheit (°F)" },
                      [] { auto v = Setting(L"temperatura", L"auto"); return v == L"c" ? 1 : v == L"f" ? 2 : 0; },
                      [](int i) { SetSetting(L"temperatura", i == 1 ? L"c" : i == 2 ? L"f" : L"auto"); });
     temp.icon = 0xE9CA; temp.iconColor = C_GRAY;
-    // issue #38: os segundos no relógio da barra
+    // issue #38: seconds on bar clock
     Row segundos = Toggle(L"Mostrar os segundos", [] { return Setting(L"relogio_segundos", L"0") == L"1"; },
                           [](bool v) { SetSetting(L"relogio_segundos", v ? L"1" : L"0"); });
     segundos.icon = 0xE916; segundos.iconColor = C_GRAY;
-    // Reddit (dougnite, 20/11/2026): sem barra nos monitores secundários (o topo deles volta para as janelas)
+    // Reddit (dognite, 11/20/2026): no bar on secondary monitors (the top of them goes back to the windows)
     Row todos = Toggle(L"Mostrar a barra de menus em todos os monitores", [] { return Setting(L"barra_todos_monitores", L"1") != L"0"; },
                        [](bool v) { SetSetting(L"barra_todos_monitores", v ? L"1" : L"0"); },
                        L"Desligado, a barra de menus fica só no monitor principal e os outros usam a tela inteira.");
     todos.icon = 0xE7F4; todos.iconColor = C_GRAY;
-    // issue #8: a bolinha laranja (microfone) / verde (câmera) entre a Central de Controle e a data, como no macOS
+    // issue #8: the orange (microphone) /green (camera) dot between Control Center and the date, like on macOS
     Row priv = Toggle(L"Mostrar o uso do microfone e da câmera", [] { return Setting(L"barra_privacidade", L"1") != L"0"; },
                       [](bool v) { SetSetting(L"barra_privacidade", v ? L"1" : L"0"); },
                       L"Uma bolinha laranja (microfone) ou verde (câmera) aparece ao lado da data enquanto um app usa um deles.");
@@ -1808,7 +1808,7 @@ Page CentralControle() {
                        [] { std::wstring a = Setting(L"barra_altura", L"padrao"); return a == L"menor" ? 0 : a == L"maior" ? 2 : 1; },
                        [](int i) { SetSetting(L"barra_altura", i == 0 ? L"menor" : i == 2 ? L"maior" : L"padrao"); });
     altura.icon = 0xE8A7; altura.iconColor = C_GRAY;
-    // issue #150: o logo do Windows no lugar da maçã, no canto da barra
+    // issue #150: the Windows logo instead of the apple, in the corner of the bar
     Row logo = Popup(L"Logo da barra de menus", { L"Maçã", L"Windows" },
                      [] { return Setting(L"logo_barra", L"apple") == L"windows" ? 1 : 0; },
                      [](int i) { SetSetting(L"logo_barra", i == 1 ? L"windows" : L"apple"); });
@@ -1820,16 +1820,16 @@ Page CentralControle() {
 static float NumSetting(const wchar_t* k, float def) { std::wstring v = Setting(k, L""); return v.empty() ? def : (float)_wtof(v.c_str()); }
 static std::function<void(float)> SetNum(const wchar_t* k) { std::wstring kk = k; return [kk](float v) { SetSetting(kk.c_str(), std::to_wstring((int)std::lround(v))); }; }
 
-// ================= Ilha Dinâmica (issue #8: página própria; antes ficava no fim da Central de Controle)
+// ================= Dynamic Island (issue #8: own page; previously it was at the end of the Control Center)
 Page IlhaDinamica() {
     Page p;
-    // Ilha Dinâmica (src/shell/ilha.cpp): desligada por padrão; as outras opções só valem com ela ligada
+    // Dynamic Island (src/shell/ilha.cpp): off by default; the other options are only valid with it turned on
     auto on = [](const wchar_t* k, const wchar_t* d) { std::wstring kk = k, dd = d; return std::function<bool()>([kk, dd] { return Setting(kk.c_str(), dd.c_str()) == L"1"; }); };
     auto set = [](const wchar_t* k) { std::wstring kk = k; return std::function<void(bool)>([kk](bool v) { SetSetting(kk.c_str(), v ? L"1" : L"0"); Rebuild(); }); };
     std::vector<Row> ilha = { Toggle(L"Ilha Dinâmica", on(L"ilha", L"0"), set(L"ilha"),
                                      L"Mostra no topo da tela a música tocando, timers, notificações, downloads, o volume e uma estante de arquivos. Passe o ponteiro sobre ela para abrir.") };
     if (Setting(L"ilha", L"0") == L"1") {
-        // estilo: notch (entalhe grudado no topo), ilha (pílula sempre na barra) ou só quando acontece algo
+        // style: notch (notch stuck to the top), island (pill always in the bar) or only when something happens
         Row est = Popup(L"Estilo", { L"Notch", L"Ilha", L"Só quando houver algo" },
                         [] { std::wstring v = Setting(L"ilha_estilo", L"notch"); return v == L"ilha" ? 1 : v == L"notificacao" ? 2 : 0; },
                         [](int i) { SetSetting(L"ilha_estilo", i == 1 ? L"ilha" : i == 2 ? L"notificacao" : L"notch"); });
@@ -1840,7 +1840,7 @@ Page IlhaDinamica() {
         ilha.push_back(Toggle(L"Avisar “Copiado” ao copiar", on(L"ilha_copiado", L"1"), set(L"ilha_copiado"),
                               L"Um aviso rápido na ilha quando você copia um texto, uma imagem ou arquivos."));
     }
-    // issue #40: com a ilha desligada (ou no estilo "Só quando houver algo"), aparece na Estante ao arrastar um arquivo até o topo
+    // issue #40: with the island turned off (or in the "Only when there is something" style), it appears on the Shelf when dragging a file to the top
     if (Setting(L"ilha", L"0") != L"1" || Setting(L"ilha_estilo", L"notch") == L"notificacao")
         ilha.push_back(Toggle(L"Mostrar ao arrastar arquivos", on(L"ilha_arrastar", L"1"), set(L"ilha_arrastar"),
                               L"Arraste um arquivo até o topo da tela e a ilha aparece aberta na Estante, mesmo quando ela não fica à mostra."));
@@ -1866,9 +1866,9 @@ Page IlhaDinamica() {
     return p;
 }
 
-// ================= Personalizar o Dock / a Mesa (pedido de 20/11/2026, na linha do MyDockFinder)
-// O Shell lê cada chave (dock.cpp ReadSettings, mesa.cpp LerMedidas, widgets.cpp SettingsChanged) assim que o
-// ajustes.txt muda. Chave vazia = o padrão medido do Mac em cada tema.
+// ================= Customizing the Dock /Table (request dated 11/20/2026, in the MyDockFinder line)
+// The Shell reads each key (dock.cpp ReadSettings, mesa.cpp ReadMedidas, widgets.cpp SettingsChanged) as soon as the
+// settings.txt changes. Empty key = the measured standard of the Mac in each theme.
 static Row Flag(const std::wstring& label, const wchar_t* k, const wchar_t* def, const std::wstring& detail = L"") {
     std::wstring kk = k, dd = def;
     return Toggle(label, [kk, dd] { return Setting(kk.c_str(), dd.c_str()) != L"0"; }, [kk](bool on) { SetSetting(kk.c_str(), on ? L"1" : L"0"); }, detail);
@@ -1903,7 +1903,7 @@ Page PersonalizarDock() {
     p.groups.push_back(G({ raio, cor, opac }, L"Fundo"));
     Row ind = Popup(L"Indicador de app aberto", { L"Ponto", L"Traço" }, [] { return Setting(L"dock_indicador", L"ponto") == L"traco" ? 1 : 0; },
                     [](int i) { SetSetting(L"dock_indicador", i == 1 ? L"traco" : L"ponto"); });
-    // issue #40: ícones do Launchpad menores (a grade continua a mesma)
+    // issue #40: Launchpad icons smaller (grid remains the same)
     Row lpIcones = Popup(L"Tamanho dos ícones do Launchpad", { L"Large", L"Médio", L"Small" },
                          [] { double v = _wtof(Setting(L"launchpad_icones", L"1").c_str()); return v < 0.78 ? 2 : v < 0.93 ? 1 : 0; },
                          [](int i) { SetSetting(L"launchpad_icones", i == 2 ? L"0.7" : i == 1 ? L"0.85" : L"1"); });
@@ -1985,7 +1985,7 @@ static void ApplyWorkspaceProfile(const std::wstring& id) {
     Rebuild();
 }
 
-// ================= Mesa e Dock
+// ================= Mesa is Dotsk
 Page MesaDock() {
     Page p;
     auto num = [](const wchar_t* k, const wchar_t* d) { return (float)_wtof(Setting(k, d).c_str()); };
@@ -2004,8 +2004,8 @@ Page MesaDock() {
         return v == L"esquerda" ? 0 : v == L"direita" ? 2 : 1;
     }, [](int i) { SetSetting(L"dock_posicao", i == 0 ? L"esquerda" : i == 2 ? L"direita" : L"baixo"); });
     // Monitor do Dock (dock_monitor = nome do monitor, ex. \\.\DISPLAY2; vazio = o principal). A barra de
-    // menus fica em todos; o Dock só neste.
-    std::vector<std::wstring> monDev{ L"", L"todos" }, monName{ L"Tela principal", L"Todos os monitores" };  // PR #355: "todos" é opção, o padrão segue o principal
+    // menus are available on everyone; the Dock only in this one.
+    std::vector<std::wstring> monDev{ L"", L"todos" }, monName{ L"Tela principal", L"Todos os monitores" };  // PR #355: "all" is an option, the default follows the main one
     {
         struct Ctx { std::vector<std::wstring>*dev, *name; } ctx{ &monDev, &monName };
         EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR hm, HDC, LPRECT, LPARAM p) -> BOOL {
@@ -2025,21 +2025,21 @@ Page MesaDock() {
                        [monDev] { std::wstring v = Setting(L"dock_monitor", L""); for (int i = 0; i < (int)monDev.size(); i++) if (!_wcsicmp(v.c_str(), monDev[i].c_str())) return i; return 0; },
                        [monDev](int i) { SetSetting(L"dock_monitor", monDev[std::clamp(i, 0, (int)monDev.size() - 1)]); });
     monRow.enabled = monDev.size() > 2;
-    // Inteligente: só esconde quando uma janela encosta no Dock (pedido de um usuário no Reddit)
-    // issue #179: "Desligado" tira o Dock de vez (para usar outro, como o MyDockFinder), sem reservar espaço
+    // Smart: only hides when a window touches the Dock (request from a user on Reddit)
+    // issue #179: "Off" removes the Dock for good (to use another one, like MyDockFinder), without reserving space
     Row hide = Popup(L"Ocultar o Dock", { L"Nunca", L"Automaticamente", L"Quando uma janela encostar nele", L"Desligado (nunca aparece)" },
                      [] { std::wstring v = Setting(L"ocultar", L"0"); return v == L"1" ? 1 : v == L"inteligente" ? 2 : v == L"desligado" ? 3 : 0; },
                      [](int i) { SetSetting(L"ocultar", i == 1 ? L"1" : i == 2 ? L"inteligente" : i == 3 ? L"desligado" : L"0"); });
-    // issue #8 (macOS: "Minimizar janelas no ícone do aplicativo"): a janela minimizada vai para o ícone do app, sem a
-    // miniatura entre Downloads e a Lixeira; clicar no ícone traz de volta
+    // issue #8 (macOS: "Minimize windows to app icon"): The minimized window goes to the app icon, without the
+    // thumbnail between Downloads and the Recycle Bin; clicking the icon brings back
     Row minIcon = Toggle(L"Minimizar janelas no ícone do aplicativo", flag(L"dock_minimizar_no_icone", L"0"), setFlag(L"dock_minimizar_no_icone"));
     Row anim = Toggle(L"Animar aplicativos ao abrir", flag(L"animar_abertura", L"1"), setFlag(L"animar_abertura"));
     Row ind = Toggle(L"Mostrar indicadores de aplicativos abertos", flag(L"indicadores", L"1"), setFlag(L"indicadores"));
     Row dl = Toggle(L"Mostrar a pasta Downloads no Dock", flag(L"dock_downloads", L"1"), setFlag(L"dock_downloads"));
     Row pers = Link(L"Personalizar o Dock…", [] { Push(L"Personalizar o Dock", PersonalizarDock); });
     p.groups.push_back(G({ size, mag, magSize, pos, monRow, hide, minIcon, anim, ind, dl, pers }, L"Dock"));
-    // como no macOS 15/26 (Mesa e Dock > Área de Trabalho e Organizador Visual)
-    // macOS 14+: "Mostrar Itens: Na Mesa" (o mesmo que o menu da mesa "Ocultar Ícones da Mesa")
+    // as in macOS 15/26 (Desk & Dock > Desktop & Visual Organizer)
+    // macOS 14+: "Show Items: On Table" (same as "Hide Table Icons" table menu)
     Row icons = Toggle(L"Mostrar ícones na mesa", [] { return Setting(L"mesa_icones", L"1") != L"0"; }, [](bool v) { SetSetting(L"mesa_icones", v ? L"1" : L"0"); });
     Row persMesa = Link(L"Personalizar a Mesa…", [] { Push(L"Personalizar a Mesa", PersonalizarMesa); });
     p.groups.push_back(G({ icons, persMesa, Popup(L"Clicar no papel de parede para mostrar a mesa", { L"Sempre", L"Só no Organizador Visual", L"Nunca" },
@@ -2047,15 +2047,15 @@ Page MesaDock() {
                                  [](int i) { SetSetting(L"clique_mostra_mesa", i == 0 ? L"1" : i == 2 ? L"0" : L"palco"); }) }, L"Área de Trabalho"));
     p.groups.push_back(G({ Toggle(L"Arrastar janelas para as bordas da tela para organizar", [] { return sys::SnapEnabled(); },
                                   [](bool on) { sys::SetSnapEnabled(on); if (on && Setting(L"encaixe_windows", L"0") == L"1") SystemParametersInfoW(0x0083, TRUE, nullptr, 0); }),
-                           // o Snap do Windows no lugar do nosso: arrastar um app maximizado (Chrome, Discord) o desmaximiza (PR #14)
+                           // Windows Snap instead of ours: dragging a maximized app (Chrome, Discord) demaximizes it (PR #14)
                            Toggle(L"Usar o encaixe do Windows (Snap)", [] { return Setting(L"encaixe_windows", L"0") == L"1"; },
                                   [](bool v) {
                                       SetSetting(L"encaixe_windows", v ? L"1" : L"0");
-                                      // na hora, sem reiniciar o Shell (0x0083 = SPI_SETWINARRANGING, só nesta sessão)
+                                      // right away, without restarting the Shell (0x0083 = SPI_SETWINARRANGING, only in this session)
                                       if (v && sys::SnapEnabled()) SystemParametersInfoW(0x0083, TRUE, nullptr, 0);
                                       else if (!v && FindWindowW(L"ShellMensagens", nullptr)) SystemParametersInfoW(0x0083, FALSE, nullptr, 0);
                                   }),
-                           // issue #4: como no Mac, o Finder fica no Alt+Tab mesmo sem janela; desligado, só com janela aberta
+                           // issue #4: as on Mac, the Finder remains in Alt+Tab even without a window; off, only with window open
                            Toggle(L"Mostrar o Finder no Alt+Tab mesmo sem janelas", [] { return Setting(L"seletor_finder", L"1") != L"0"; },
                                   [](bool v) { SetSetting(L"seletor_finder", v ? L"1" : L"0"); }),
                            Uri(L"Navegador padrão", L"ms-settings:defaultapps") }, L"Janelas"));
@@ -2074,10 +2074,10 @@ Page MesaDock() {
         profiles.push_back(Note(L"Salve e aplique até três perfis de personalização. Os atalhos e as posições dos ícones da mesa não são alterados."));
         p.groups.push_back(G(std::move(profiles), L"Perfis do Espaço de Trabalho"));
     }
-    // Organizador Visual (Stage Manager): só o app da frente na tela, os outros numa faixa à esquerda
+    // Visual Organizer (Stage Manager): only the front app on the screen, the others in a strip to the left
     p.groups.push_back(G({ Toggle(L"Organizador Visual", flag(L"organizador", L"0"), setFlag(L"organizador")) }, L"",
                          L"Os outros apps ficam numa faixa à esquerda; clique numa miniatura para trazer o app."));
-    // Cantos Ativos (como no Mac): uma ação por canto da tela; o Shell lê canto_se/sd/ie/id
+    // Active Corners (as on Mac): one action per corner of the screen; the shell reads canto_se/sd/ie/id
     {
         static const wchar_t* vals[] = { L"nada", L"mission", L"janelas", L"mesa", L"launchpad", L"notificacoes", L"central", L"spotlight", L"bloquear", L"tela", L"nota" };
         static const std::vector<std::wstring> names = { L"Nada", L"Mission Control", L"Janelas do Aplicativo", L"Mesa", L"Launchpad", L"Central de Notificações",
@@ -2136,8 +2136,8 @@ Page BoasVindas() {
     return p;
 }
 
-// ================= Telas
-static bool g_allRes;  // Telas: "Mostrar todas as resoluções"
+// ================= Screens
+static bool g_allRes;  // Screens: "Show all resolutions"
 
 Page Telas() {
     Page p;
@@ -2147,7 +2147,7 @@ Page Telas() {
         if (dd.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) { if (EnumDisplayDevicesW(dd.DeviceName, 0, &mon, 0) && mon.DeviceString[0]) name = mon.DeviceString; break; }
     auto mode = sys::CurrentResolution();
     std::wstring wall = sys::Wallpaper();
-    // monitor com a imagem de fundo na tela e o pé, como no macOS 26; nome embaixo
+    // monitor with the background image on the screen and the foot, as in macOS 26; name below
     Row head; head.kind = Kind::Custom; head.height = 150;
     head.draw = [name, mode, wall](Ctx& c, D2D1_RECT_F rr) {
         float cx = (rr.left + rr.right) / 2;
@@ -2165,7 +2165,7 @@ Page Telas() {
             c.dc->DrawBitmap(b, D2D1::RectF(mx - dw / 2, my - dh / 2, mx + dw / 2, my + dh / 2), 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
             c.dc->PopAxisAlignedClip();
         } else { c.br->SetColor(c.accent); c.dc->FillRectangle(in, c.br); }
-        c.br->SetColor(D2D1::ColorF(0.55f, 0.55f, 0.57f, 1));  // pé
+        c.br->SetColor(D2D1::ColorF(0.55f, 0.55f, 0.57f, 1));  // Late
         c.dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 22, scr.bottom, cx + 22, scr.bottom + 6), 1.5f, 1.5f), c.br);
         Text(c, name, D2D1::RectF(rr.left, scr.bottom + 14, rr.right, scr.bottom + 34), c.center, c.text);
         // setinha embaixo do nome (a tela escolhida), como no Mac
@@ -2174,7 +2174,7 @@ Page Telas() {
     };
     p.groups.push_back(Plain(head));
 
-    // resoluções numa lista dentro da caixa (a atual destacada); "Mostrar todas" abre as de outras proporções
+    // resolutions in a list inside the box (the current one highlighted); "Show all" opens those of other proportions
     auto res = sys::Resolutions();
     std::vector<sys::Mode> shown;
     float curAr = mode.h ? (float)mode.w / mode.h : 0;
@@ -2186,7 +2186,7 @@ Page Telas() {
         shown.push_back(m);
     }
     std::sort(shown.begin(), shown.end(), [](const sys::Mode& a, const sys::Mode& b) { return a.w * a.h > b.w * b.h; });
-    if (!g_allRes && shown.size() > 6) {  // as 6 em volta da atual
+    if (!g_allRes && shown.size() > 6) {  // at 6 around the current
         int ci = 0;
         for (int k = 0; k < (int)shown.size(); k++) if (shown[k].w == mode.w && shown[k].h == mode.h) ci = k;
         int from = std::clamp(ci - 2, 0, (int)shown.size() - 6);
@@ -2230,7 +2230,7 @@ Page Telas() {
     return p;
 }
 
-// ================= Protetor de Tela
+// ================= Screen Saver
 const wchar_t* SAVER_FILES[] = { L"", L"scrnsave.scr", L"Bubbles.scr", L"Ribbons.scr", L"Mystify.scr", L"PhotoScreensaver.scr", L"ssText3d.scr" };
 const wchar_t* SAVER_NAMES[] = { L"Nenhum", L"Em Branco", L"Bolhas", L"Fitas", L"Mistificar", L"Fotos", L"Texto 3D" };
 
@@ -2269,7 +2269,7 @@ Page Protetor() {
 // ================= Spotlight
 Page Spotlight() {
     Page p;
-    // issue #50: o atalho que abre o Spotlight (o Shell lê atalho_spotlight; Win+Espaço é o do Mac, Cmd+Espaço)
+    // issue #50: the shortcut that opens Spotlight (in the Shell it reads shortcut_spotlight; Win+Space is the Mac's, Cmd+Space)
     Row atalho = Popup(L"Atalho do Spotlight", { L"Win+Espaço", L"Alt+Espaço", L"Ctrl+Espaço" },
                        [] { std::wstring v = Setting(L"atalho_spotlight", L"win"); return v == L"alt" ? 1 : v == L"ctrl" ? 2 : 0; },
                        [](int i) { SetSetting(L"atalho_spotlight", i == 1 ? L"alt" : i == 2 ? L"ctrl" : L"win"); });
@@ -2280,10 +2280,10 @@ Page Spotlight() {
     return p;
 }
 
-// ================= Imagem de Fundo
+// ================= Background Image
 const wchar_t* FIT_NAMES[] = { L"Centralizar", L"Lado a Lado", L"Esticar", L"Ajustar à Tela", L"Preencher Tela", L"Estender" };
 
-static bool g_allPhotos;  // Imagem de Fundo: "Mostrar Todas"
+static bool g_allPhotos;  // Background Image: "Show All"
 
 void AddPhoto() {
     IFileOpenDialog* d = nullptr;
@@ -2302,7 +2302,7 @@ void AddPhoto() {
     Rebuild();
 }
 
-// Papel de parede animado: escolhe o vídeo (o Media Foundation decide o que toca: mp4, m4v, wmv, avi, mov…)
+// Live wallpaper: you choose the video (the Media Foundation decides what plays: mp4, m4v, wmv, avi, mov…)
 void EscolherVideo() {
     IFileOpenDialog* d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
@@ -2317,8 +2317,8 @@ void EscolherVideo() {
             PWSTR path = nullptr;
             if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
                 SetSetting(L"papel_animado_arquivo", path);
-                SetSetting(L"papel_animado", L"1");         // escolher o vídeo já liga o papel de parede animado
-                SetSetting(L"papel_animado_pausado", L"0"); // e já dá o play
+                SetSetting(L"papel_animado", L"1");         // Choosing the video now turns on the animated wallpaper
+                SetSetting(L"papel_animado_pausado", L"0"); // and now play
                 CoTaskMemFree(path);
             }
             it->Release();
@@ -2331,13 +2331,13 @@ void EscolherVideo() {
 Page Fundo() {
     Page p;
     std::wstring cur = sys::Wallpaper();
-    // como no macOS 26: a imagem atual à esquerda; à direita, numa caixa, o nome e o ajuste (menu), e embaixo
-    // os botões
+    // as in macOS 26: the current image on the left; on the right, in a box, the name and setting (menu), and below
+    // the buttons
     Row head; head.kind = Kind::Custom; head.height = 128;
     auto layout = [](D2D1_RECT_F rr, D2D1_RECT_F& t, D2D1_RECT_F& box, D2D1_RECT_F& b1, D2D1_RECT_F& b2) {
         t = D2D1::RectF(rr.left, rr.top + 6, rr.left + 190, rr.top + 6 + 112);
         box = D2D1::RectF(t.right + 16, rr.top + 6, rr.right, rr.top + 6 + 50);
-        // botões embaixo da caixa, alinhados à direita dela (sem passar por cima da imagem em janela estreita)
+        // buttons below the box, aligned to the right of it (without going over the image in a narrow window)
         float bw = std::min(146.f, (box.right - box.left - 10) / 2);
         b2 = D2D1::RectF(box.right - bw, box.bottom + 12, box.right, box.bottom + 38);
         b1 = D2D1::RectF(b2.left - 10 - bw, box.bottom + 12, b2.left - 10, box.bottom + 38);
@@ -2381,12 +2381,12 @@ Page Fundo() {
         else if (in(b2)) AddPhoto();
     };
     p.groups.push_back(Plain(head));
-    // Papel de parede animado: um vídeo atrás dos ícones da mesa (sem som; pausa sozinho com a tela apagada, o
-    // computador suspenso, a sessão bloqueada ou um app em tela cheia)
+    // Animated wallpaper: a video behind the desktop icons (no sound; pauses alone with the screen off, the
+    // computer suspended, session locked, or an app in full screen)
     {
         std::wstring arq = Setting(L"papel_animado_arquivo", L"");
         std::wstring nomeArq = arq.empty() ? Tr(L"No video selected") : PathFindFileNameW(arq.c_str());
-        // o arquivo pode ter sido movido ou apagado: o Shell volta ao papel de parede estático e aqui aparece o motivo
+        // the file may have been moved or deleted: the Shell returns to the static wallpaper and the reason appears here
         if (!arq.empty() && GetFileAttributesW(arq.c_str()) == INVALID_FILE_ATTRIBUTES)
             nomeArq = std::wstring(Tr(L"File not found")) + L": " + nomeArq;
         p.groups.push_back(G({
@@ -2424,10 +2424,10 @@ Page Fundo() {
         }
         if (!rows.empty()) p.groups.push_back(G(std::move(rows), L"Histórico de Papéis de Parede"));
     }
-    // seções como no Ajustes do macOS 26: Papéis de Parede Dinâmicos (um por versão do sistema, do mais novo
-    // ao mais antigo; "Mostrar Todas" abre todos), Suas Fotos (com "Adicionar Foto…" primeiro), os Aerials por
-    // categoria (Paisagem, Cidades, Debaixo d'Água, Terra) e Mac. Os do sistema ficam em
-    // Pictures\Wallpapers macOS\<versão> e os Aerials em Pictures\Wallpapers macOS\Aerials\<categoria>.
+    // sections like in macOS 26 Settings: Dynamic Wallpapers (one per system version, from newest
+    // to the oldest; "Show All" opens them all), Your Photos (with "Add Photo…" first), the Aerials by
+    // category (Landscape, Cities, Underwater, Earth) and Mac. The system ones are in
+    // Pictures\Wallpapers macOS\<version> and the Aerials in Pictures\Wallpapers macOS\Aerials\<category>.
     struct Item { std::wstring path, label; };
     struct Sec { std::wstring title; std::vector<Item> items; };
     static std::vector<Sec> secs;
@@ -2435,8 +2435,8 @@ Page Fundo() {
     if (secs.empty() || GetTickCount() - at > 30000) {
         secs.clear();
         at = GetTickCount();
-        // na pasta Pictures do perfil (fora do OneDrive: são ~2 GB que não precisam ir para a nuvem); se não
-        // existir, na pasta Imagens do Windows
+        // in the profile's Pictures folder (outside OneDrive: that's ~2 GB that doesn't need to go to the cloud); if not
+        // exists, in the Windows Pictures folder
         std::wstring macDir;
         wchar_t prof[MAX_PATH];
         if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH)) {
@@ -2466,7 +2466,7 @@ Page Fundo() {
             size_t dot = n.rfind(L'.');
             return dot == std::wstring::npos ? n : n.substr(0, dot);
         };
-        // dinâmicos: o primeiro de cada versão vem antes (a fileira fechada mostra Tahoe, Sequoia, Sonoma…)
+        // dynamic: the first of each version comes first (the closed row shows Tahoe, Sequoia, Sonoma…)
         static const wchar_t* VERS[] = { L"Tahoe", L"macOS 27", L"Sequoia", L"Sonoma", L"Ventura", L"Monterey", L"Big Sur", L"Catalina", L"Mojave",
                                          L"High Sierra", L"Sierra", L"El Capitan", L"Yosemite", L"Mavericks", L"Mountain Lion", L"Lion",
                                          L"Snow Leopard", L"Leopard", L"Tiger", L"Panther", L"Jaguar", L"Cheetah" };
@@ -2478,7 +2478,7 @@ Page Fundo() {
         }
         dyn.items.insert(dyn.items.end(), rest.begin(), rest.end());
         if (!dyn.items.empty()) secs.push_back(dyn);
-        // suas fotos: as outras pastas de papel de parede (sem as do macOS); "Adicionar Foto…" é o primeiro quadro
+        // your photos: the other wallpaper folders (without the macOS ones); "Add Photo…" is the first frame
         Sec mine{ L"Suas Fotos", { { L"*adicionar*", L"Adicionar Foto…" } } };
         for (auto& f : sys::WallpaperChoices())
             if (macDir.empty() || _wcsnicmp(f.c_str(), macDir.c_str(), macDir.size())) mine.items.push_back({ f, stem(f) });
@@ -2489,7 +2489,7 @@ Page Fundo() {
             if (!a.items.empty()) secs.push_back(a);
         }
         Sec mac{ L"Mac", {} };
-        for (auto& f : list(macDir + L"\\Mac")) {  // nome do arquivo do site sem resolução e número
+        for (auto& f : list(macDir + L"\\Mac")) {  // website file name without resolution and number
             std::wstring n = stem(f), nice;
             std::vector<std::wstring> parts; std::wstring cur2;
             for (wchar_t ch : n) { if (ch == L'-' || ch == L'_') { if (!cur2.empty()) parts.push_back(cur2); cur2.clear(); } else cur2 += ch; }
@@ -2504,7 +2504,7 @@ Page Fundo() {
         }
         if (!mac.items.empty()) secs.push_back(mac);
     }
-    static std::set<std::wstring> openSecs;  // seções abertas ("Mostrar Todas")
+    static std::set<std::wstring> openSecs;  // open sections ("Show All")
     const float TW = 104, TH = 64, LABEL = 20, GAP = 12, HEAD = 30;
     for (size_t si = 0; si < secs.size(); si++) {
         std::wstring title = secs[si].title;
@@ -2530,7 +2530,7 @@ Page Fundo() {
                 c.br->SetColor(c.dark ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.05f));
                 c.dc->FillRoundedRectangle(D2D1::RoundedRect(t, 6, 6), c.br);
                 const Item& it = (*items)[i];
-                if (it.path == L"*adicionar*") {  // quadro "Adicionar Foto…": foto com um + no meio
+                if (it.path == L"*adicionar*") {  // "Add Photo…" frame: photo with a + in the middle
                     float cx = (t.left + t.right) / 2, cy = (t.top + t.bottom) / 2;
                     c.br->SetColor(c.text2);
                     c.dc->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 13, cy - 10, cx + 11, cy + 8), 3, 3), c.br, 1.5f);
@@ -2580,7 +2580,7 @@ Page Fundo() {
     return p;
 }
 
-// ================= Notificações
+// ================= Notifications
 Page Notificacoes() {
     Page p;
     const wchar_t* key = L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
@@ -2589,7 +2589,7 @@ Page Notificacoes() {
                                   [key](bool on) { DWORD v = on; RegSetKeyValueW(HKEY_CURRENT_USER, key, L"ToastEnabled", REG_DWORD, &v, sizeof(v)); },
                                   L"Desligado, os aplicativos não mostram avisos (pode ser preciso reiniciar a sessão).") }));
     p.groups.push_back(G({ Uri(L"Notificações por Aplicativo", L"ms-settings:notifications", 0xEA8F, C_RED) }, L"Notificações dos Aplicativos"));
-    // banners e Central de Notificações do WacOS (notificacoes.cpp)
+    // banners and WacOS Notification Center (notificacoes.cpp)
     Row dur = Slider(L"Tempo do banner na tela", 2, 30, [] { return NumSetting(L"notif_duracao", 5); }, SetNum(L"notif_duracao"), L"2 s", L"30 s");
     dur.hasDef = true; dur.def = 5;
     p.groups.push_back(G({ Flag(L"Banners do Mac", L"banners_mac", L"1", L"Os avisos dos aplicativos aparecem no canto de cima, no visual do Mac."), dur,
@@ -2598,7 +2598,7 @@ Page Notificacoes() {
     return p;
 }
 
-// ================= Som
+// ================= Which
 int g_soundTab = 0;
 Page Som() {
     Page p;
@@ -2643,7 +2643,7 @@ Page Som() {
     return p;
 }
 
-// ================= Foco, Tempo de Uso
+// ================= Focus, Usage Time
 Page Foco() {
     Page p;
     p.groups.push_back(Plain(Hero(0xE708, C_INDIGO, L"Foco", L"O Foco silencia notificações enquanto você trabalha. No Windows ele se chama Não Incomodar e Sessões de Foco.")));
@@ -2657,10 +2657,10 @@ Page TempoUso() {
     return p;
 }
 
-// ================= Tela Bloqueada
+// ================= Lock Screen
 Page TelaBloqueada() {
     Page p;
-    // a imagem de fundo da tela de bloqueio do WacOS saiu junto com ela (21/11/2026); fica o que é do Windows
+    // the WacOS lock screen background image came out with it (11/21/2026); Here's what's on Windows
     p.groups.push_back(G({
         Popup(L"Desligar a tela quando inativo", MinuteLabels(L"Após "), [] { return MinuteIndex(sys::DisplayOffMinutes()); }, [](int i) { sys::SetDisplayOffMinutes(MINUTES[i]); }),
         Toggle(L"Exigir senha ao sair do protetor de tela",
@@ -2670,7 +2670,7 @@ Page TelaBloqueada() {
     return p;
 }
 
-// ================= Privacidade e Segurança
+// ================= Privacy and Security
 Page Privacidade() {
     Page p;
     p.groups.push_back(G({ Uri(L"Serviços de Localização", L"ms-settings:privacy-location", 0xE707, C_BLUE),
@@ -2688,7 +2688,7 @@ Page Privacidade() {
     return p;
 }
 
-// ================= Touch ID e Senha → Windows Hello
+// ================= Touch ID and Password → Windows Hello
 Page Senha() {
     Page p;
     p.groups.push_back(Plain(Hero(0xE928, C_PINK, L"Windows Hello e Senha", L"Digital, rosto, PIN e a senha de início de sessão.")));
@@ -2698,7 +2698,7 @@ Page Senha() {
     return p;
 }
 
-// ================= Usuários e Grupos
+// ================= Users and Groups
 Page Usuarios() {
     Page p;
     const sys::Info& inf = sys::About();
@@ -2732,10 +2732,10 @@ Page Nuvem() {
     return p;
 }
 
-// ================= Teclado, Mouse, Trackpad, Impressoras
-// Captura de Tela: onde as capturas vão (issue #8, 21/11/2026: "não encontrei a opção na configuração"). O app de
-// captura guarda as opções em %APPDATA%\Shell\captura.txt (destino=0 Mesa, 1 Documentos, 2 Área de Transferência,
-// 3 Imagens › Capturas de Tela (o padrão), 4 Outro Local com outro=<pasta>); aqui lê e grava só essas duas linhas.
+// ================= Keyboard, Mouse, Trackpad, Printers
+// Screenshot: where the screenshots go (issue #8, 11/21/2026: "I didn't find the option in the configuration"). The app
+// capture stores the options in %APPDATA%\Shell\captura.txt (destination=0 Desktop, 1 Documents, 2 Clipboard,
+// 3 Images › Screenshots (the default), 4 Other Location with other=<folder>); here it reads and writes only these two lines.
 static std::wstring CapturaTxt() {
     PWSTR p = nullptr; std::wstring d;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) { d = std::wstring(p) + L"\\Shell\\captura.txt"; CoTaskMemFree(p); }
@@ -2793,7 +2793,7 @@ static bool EscolherPastaCaptura(std::wstring& out) {
 Page Teclado() {
     Page p;
     {
-        // ordem do menu: Mesa, Documentos, Imagens › Capturas de Tela, Área de Transferência, Outro Local
+        // menu order: Desktop, Documents, Pictures › Screenshots, Clipboard, Other Location
         static const int kDest[5] = { 0, 1, 3, 2, 4 };
         std::wstring outro = CapturaValor(L"outro", L"");
         std::wstring outroNome = outro.empty() ? std::wstring(Tr(L"Outro Local…")) : std::wstring(PathFindFileNameW(outro.c_str()));
@@ -2873,9 +2873,9 @@ Page Impressoras() {
     return p;
 }
 
-}  // namespace
+}  // Namespace
 
-// ================= Experimental: o que ainda está em teste, num lugar só (pedido do usuário, 23/11/2026)
+// ================= Experimental: what is still being tested, in one place (user request, 11/23/2026)
 static void ReiniciaShell() {
     static UINT msg = RegisterWindowMessageW(L"ShellReiniciar");
     HWND sh = FindWindowExW(HWND_MESSAGE, nullptr, L"ShellMensagens", nullptr);
@@ -2885,25 +2885,25 @@ static void ReiniciaShell() {
 Page Experimental() {
     Page p;
     p.groups.push_back(Plain(Hero(0xE945, C_ORANGE, L"Experimental", L"Recursos que ainda estão em teste. Podem mudar ou ter falhas: ligue para experimentar e conte o que achou no GitHub do WacOS.")));
-    // a barra de título do Mac nos programas do Windows (WacOSWindow.dll): ligada por padrão; desligar reinicia o Shell
+    // Mac title bar in Windows programs (WacOSWindow.dll): on by default; turning off restarts the shell
     Row tit = Toggle(L"Barra de título do Mac em todos os apps", [] { return Setting(L"janelas_mac", L"1") != L"0"; },
                      [](bool v) { SetSetting(L"janelas_mac", v ? L"1" : L"0"); ReiniciaShell(); },
                      L"Os programas do Windows ganham a barra de título e os três botões do Mac. Ao mudar, o WacOS reinicia (os apps continuam abertos).");
-    // Edge, Chrome, Figma, Discord, VS Code...: os três botões do Mac na barra deles; desligado por padrão (22/11/2026)
+    // Edge, Chrome, Figma, Discord, VS Code...: the three Mac buttons in their bar; off by default (11/22/2026)
     Row propria = Toggle(L"Botões do Mac nos apps com barra própria", [] { return Setting(L"barra_mac_propria", L"0") == L"1"; },
                          [](bool v) { SetSetting(L"barra_mac_propria", v ? L"1" : L"0"); },
                          L"Edge, Chrome, Figma, Discord, VS Code e outros apps que desenham a própria barra ganham os botões do Mac no lugar dos do Windows. Vale para as janelas abertas depois de mudar.");
     p.groups.push_back(G({ tit, propria }, L"Janelas"));
     Row shellWin = Toggle(L"Abrir no lugar da área de trabalho do Windows", [] { return ShellDoWindows(); }, [](bool on) { SetShellDoWindows(on); Rebuild(); },
                           L"O WacOS abre já no login, sem a área de trabalho do Windows piscar antes. Vale no próximo login.");
-    // Issue #159: esconde o nome do Windows no Sobre deste Mac (Ajustes e a janela "Sobre Este Mac")
+    // Issue #159: Hides the Windows name in About this Mac (Settings and the “About This Mac” window)
     Row semWin = Toggle(L"Ocultar menções ao Windows", [] { return Setting(L"ocultar_windows", L"0") == L"1"; },
                         [](bool v) { SetSetting(L"ocultar_windows", v ? L"1" : L"0"); Rebuild(); },
                         L"Tira a versão e a compilação do Windows do Sobre. Reabra a janela \"Sobre Este Mac\" para ver a mudança.");
     p.groups.push_back(G({ shellWin, semWin }, L"Sistema"));
-    // BETA-TEST (27/11/2026): trocar para a edição em Rust pelo WacOSTroca (feito na edição Rust: --para-rust troca a
-    // tarefa do login, reaponta o Abrir/Salvar e abre o Shell em Rust; sem ele subir bem em 90 s, ou com duas quedas em
-    // 10 min, volta sozinho). Aqui o estado é sempre "desligado": com o beta ligado, quem roda é o Ajustes do Rust.
+    // BETA-TEST (27/11/2026): switch to the Rust edition with WacOSTrack (done in the Rust edition: --para-rust changes the
+    // login task, redirects Open/Save and opens the shell in Rust; without it rising well in 90 s, or with two falls in
+    // 10 min, come back alone). Here the state is always "off": with the beta on, Rust Settings is running.
     {
         Row beta = Toggle(L"Usar a edição em Rust", [] { return false; }, [](bool on) {
             if (!on) return;
@@ -2916,15 +2916,15 @@ Page Experimental() {
             std::wstring rust = std::wstring(loc) + L"\\Programs\\WacOS-Rust\\bin\\WacOSTroca.exe";
             std::wstring cmd = GetFileAttributesW(rust.c_str()) != INVALID_FILE_ATTRIBUTES
                 ? L"\"" + rust + L"\" --para-rust"
-                : L"\"" + BinDir() + L"\\WacOSTroca.exe\" --instalar --para-rust";  // ainda não instalada: baixa da release
+                : L"\"" + BinDir() + L"\\WacOSTroca.exe\" --instalar --para-rust";  // not yet installed: download the release
             STARTUPINFOW si{ sizeof(si) }; PROCESS_INFORMATION pi{};
             if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
-                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);  // solto: o Ajustes pode fechar
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);  // loose: Settings may close
             }
             Rebuild();
         }, L"Versão nova do WacOS, reescrita em Rust: mais leve e em teste. Se ela não abrir direito, ou fechar sozinha duas vezes em 10 minutos, o WacOS de sempre volta sozinho.");
         std::vector<Row> linhas{ beta };
-        // por que voltou sozinho da última vez (WacOSTroca grava ultima_volta= no %APPDATA%\Shell\beta.txt)
+        // why did it come back alone last time (WacOSTroca writes ultima_volta= in %APPDATA%\Shell\beta.txt)
         PWSTR ad = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &ad))) {
             std::wstring f = std::wstring(ad) + L"\\Shell\\beta.txt";
@@ -2990,7 +2990,7 @@ std::vector<SideItem>& SidebarItems() {
     return items;
 }
 
-// SF Symbol usado no Ajustes do Sequoia para cada item (nome do .svg em icones\simbolos)
+// SF Symbol used in Sequoia Settings for each item (.svg name in icons\symbols)
 std::wstring SymbolFor(const std::wstring& label) {
     static const std::map<std::wstring, std::wstring> m = {
         { L"Wi‑Fi", L"wifi" }, { L"Rede", L"globe" }, { L"Energia", L"bolt.fill" }, { L"Bateria", L"battery.100percent" },
@@ -3004,7 +3004,7 @@ std::wstring SymbolFor(const std::wstring& label) {
         { L"Usuários e Grupos", L"person.2.fill" }, { L"Contas de Internet", L"at" }, { L"Game Center", L"gamecontroller.fill" },
         { L"iCloud", L"icloud.fill" }, { L"OneDrive", L"icloud.fill" }, { L"Teclado", L"keyboard.fill" }, { L"Mouse", L"computermouse.fill" },
         { L"Trackpad", L"rectangle.and.hand.point.up.left.fill" }, { L"Impressoras e Scanners", L"printer.fill" },
-        // linhas das páginas
+        // page lines
         { L"Sobre", L"desktopcomputer" }, { L"Atualização de Software", L"gear.badge" }, { L"Armazenamento", L"internaldrive.fill" },
         { L"Compartilhamento por Proximidade", L"airplay.audio" }, { L"Itens de Início", L"list.bullet" }, { L"Idioma e Região", L"globe" },
         { L"Data e Hora", L"calendar.badge.clock" }, { L"Compartilhamento", L"square.and.arrow.up.fill" },
@@ -3034,13 +3034,13 @@ std::wstring SymbolFor(const std::wstring& label) {
     return L"";
 }
 
-// --pagina=atualizacao (o aviso de versão nova do Shell): Geral > Atualização de Software
+// --pagina=update (new Shell version warning): General > Software Update
 void OpenUpdatePage() { aj::Push(L"Atualização de Software", Atualizacao); }
 
 int SidebarIndexFor(const std::wstring& idOrUri) {
     auto& items = SidebarItems();
     std::wstring id = idOrUri;
-    // links ms-settings: → página equivalente
+    // ms-settings links: → equivalent page
     static const std::pair<const wchar_t*, const wchar_t*> uris[] = {
         { L"ms-settings:network-wifi", L"wifi" }, { L"ms-settings:bluetooth", L"bluetooth" }, { L"ms-settings:network", L"rede" },
         { L"ms-settings:powersleep", L"energia" }, { L"ms-settings:batterysaver", L"energia" }, { L"ms-settings:about", L"geral" },

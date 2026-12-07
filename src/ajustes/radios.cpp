@@ -1,5 +1,5 @@
-// Ligar e desligar Wi-Fi e Bluetooth (Windows.Devices.Radios), o mesmo que a Central de Ações faz.
-// As chamadas são assíncronas: rodam numa thread própria e avisam a janela quando terminam.
+// Turn Wi-Fi and Bluetooth (Windows.Devices.Radios) on and off, the same as Action Center does.
+// The calls are asynchronous: they run in their own thread and notify the window when they are finished.
 #include "ajustes.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -46,7 +46,7 @@ void Load() {
     }
     aj::Rebuild();
 }
-}  // namespace
+}  // Namespace
 
 int sys::RadioState(Radio r) {
     if (!g_started.exchange(true)) std::thread(Load).detach();
@@ -54,7 +54,7 @@ int sys::RadioState(Radio r) {
 }
 
 void sys::SetRadio(sys::Radio which, bool on) {
-    g_state[which] = on ? 1 : 0;  // a chave já muda; o evento confirma
+    g_state[which] = on ? 1 : 0;  // the key already changes; the event confirms
     std::thread([which, on] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         wdr::Radio r{ nullptr };
