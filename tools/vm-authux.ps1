@@ -1,6 +1,6 @@
-﻿# Instala/desfaz o AuthUX DENTRO da VM AuthUX-Teste via PowerShell Direct (não toca no PC real).
-# Uso: tools\vm-authux.ps1 -Acao checkpoint|instalar|desfazer|estado   (pede administrador)
-# Credencial de teste da VM: docs\vm-authux.txt
+﻿# Installs/undoes AuthUX INSIDE AuthUX-Teste VM via PowerShell Direct (doesn't touch real PC).
+# Usage: tools\vm-authux.ps1 -Acao checkpoint|instalar|desfazer|estado   (asks for admin)
+# VM test credential: docs\vm-authux.txt
 param([switch]$Admin, [string]$Acao = 'estado', [string]$Nome = 'AuthUX-Teste')
 $root = Split-Path $PSScriptRoot -Parent
 $out  = Join-Path $root 'docs\ultima-execucao-vm.txt'
@@ -13,18 +13,18 @@ $r = @()
 try {
     if ($Acao -eq 'rede') {
         Connect-VMNetworkAdapter -VMName $Nome -SwitchName 'Default Switch'
-        $r += 'rede da VM religada (Default Switch)'
+        $r += 'VM network reconnected (Default Switch)'
     }
     if ($Acao -eq 'contas') {
         $sec  = ConvertTo-SecureString 'teste123' -AsPlainText -Force
         $cred = New-Object System.Management.Automation.PSCredential('.\Teste', $sec)
         $r += Invoke-Command -VMName $Nome -Credential $cred -ScriptBlock {
-            Get-LocalUser | Where-Object Enabled | ForEach-Object { "$($_.Name) | origem: $($_.PrincipalSource) | admin: $([bool](Get-LocalGroupMember Administrators -EA SilentlyContinue | Where-Object Name -like "*\$($_.Name)"))" }
+            Get-LocalUser | Where-Object Enabled | ForEach-Object { "$($_.Name) | source: $($_.PrincipalSource) | admin: $([bool](Get-LocalGroupMember Administrators -EA SilentlyContinue | Where-Object Name -like "*\$($_.Name)"))" }
         }
     } elseif ($Acao -eq 'rede') {
     } elseif ($Acao -eq 'checkpoint') {
         Checkpoint-VM -Name $Nome -SnapshotName 'antes do AuthUX'
-        $r += 'ponto de verificação "antes do AuthUX" criado'
+        $r += 'checkpoint "antes do AuthUX" created'
     } else {
         $sec  = ConvertTo-SecureString 'teste123' -AsPlainText -Force
         $cred = New-Object System.Management.Automation.PSCredential('.\Teste', $sec)
@@ -60,10 +60,10 @@ public static class RegBR {
                 if ($Acao -eq 'instalar') {
                     $dll = Get-Volume | Where-Object FileSystemLabel -eq 'PACOTES' | ForEach-Object { "$($_.DriveLetter):\authux\AuthUX.dll" } | Select-Object -First 1
                     Copy-Item $dll "$env:SystemRoot\System32\AuthUX.dll" -Force
-                    $o += "AuthUX.dll copiado para System32 da VM"
+                    $o += "AuthUX.dll copied to VM System32"
                     foreach ($k in 'LogonUX', 'LockScreenHost') { $o += "$k -> " + [RegBR]::Set($base + $k, '%SystemRoot%\System32\AuthUX.dll') }
                 } else {
-                    foreach ($k in 'LogonUX', 'LockScreenHost') { $o += "$k restaurado -> " + [RegBR]::Set($base + $k, $padrao[$k]) }
+                    foreach ($k in 'LogonUX', 'LockScreenHost') { $o += "$k restored -> " + [RegBR]::Set($base + $k, $padrao[$k]) }
                 }
             }
             foreach ($k in 'LogonUX', 'LockScreenHost') {
@@ -75,6 +75,6 @@ public static class RegBR {
     }
     ("ok`r`n" + ($r -join "`r`n")) | Set-Content $out -Encoding utf8
 } catch {
-    ("erro: $($_.Exception.Message)`r`n" + ($r -join "`r`n")) | Set-Content $out -Encoding utf8
+    ("error: $($_.Exception.Message)`r`n" + ($r -join "`r`n")) | Set-Content $out -Encoding utf8
     exit 1
 }

@@ -1,5 +1,5 @@
-﻿# Roda DENTRO da VM (C:\SequoiaMac\resolucao.ps1), na sessão aberta: muda a resolução do monitor (padrão 2560x1440).
-# O Hyper-V precisa permitir a resolução (tools\vm-windows-mac.ps1 -Acao video2k). Grava o resultado em C:\SequoiaMac\resumo.txt.
+﻿# Runs INSIDE VM (C:\SequoiaMac\resolucao.ps1), in open session: changes monitor resolution (default 2560x1440).
+# Hyper-V must allow the resolution (tools\vm-windows-mac.ps1 -Acao video2k). Writes result to C:\SequoiaMac\resumo.txt.
 param([int]$Largura = 2560, [int]$Altura = 1440)
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -22,7 +22,7 @@ public static class Tela {
     string antes = dm.dmPelsWidth + "x" + dm.dmPelsHeight;
     dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;
     int r = ChangeDisplaySettings(ref dm, 1);  // CDS_UPDATEREGISTRY
-    return "resolução " + antes + " -> " + w + "x" + h + ": " + (r == 0 ? "ok" : "erro " + r);
+    return "resolution " + antes + " -> " + w + "x" + h + ": " + (r == 0 ? "ok" : "error " + r);
   }
 }
 '@

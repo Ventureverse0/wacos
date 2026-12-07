@@ -1,7 +1,7 @@
-﻿# Registra o Música (WacOSMusic.exe) como app de áudio do usuário (HKCU): aparece em "Abrir com" e em
-# Ajustes > Aplicativos > Aplicativos padrão, onde o usuário escolhe o Música como padrão (o Windows não deixa
-# um programa trocar o padrão sozinho). -Desfazer apaga tudo o que foi criado aqui.
-#   powershell -File tools\musica-registrar.ps1 [-Exe <caminho do WacOSMusic.exe>] [-Desfazer] [-AbrirAjustes]
+﻿# Registers Music (WacOSMusic.exe) as user audio app (HKCU): appears in "Open with" and in
+# Settings > Apps > Default apps, where user chooses Music as default (Windows doesn't let
+# a program change the default on its own). -Desfazer deletes everything created here.
+#   powershell -File tools\musica-registrar.ps1 [-Exe <path to WacOSMusic.exe>] [-Desfazer] [-AbrirAjustes]
 param([string]$Exe = (Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\WacOSMusic.exe'), [switch]$Desfazer, [switch]$AbrirAjustes)
 $ErrorActionPreference = 'Stop'
 $prog = 'SequoiaMusic.Audio'
@@ -9,7 +9,7 @@ $exts = '.mp3', '.m4a', '.flac', '.wav', '.aac', '.ogg', '.wma', '.aif', '.aiff'
 $cls = 'HKCU:\Software\Classes'
 $capKey = 'HKCU:\Software\SequoiaShell\Musica\Capabilities'
 $regName = 'WacOS Music'
-$regAntigo = 'Música (Sequoia)'  # nome das versões antigas (em português: aparecia assim em Aplicativos padrão, issue #2)
+$regAntigo = 'Música (Sequoia)'  # old version name (in Portuguese: appeared like this in Default apps, issue #2)
 
 if ($Desfazer) {
     foreach ($e in $exts) { Remove-ItemProperty "$cls\$e\OpenWithProgids" -Name $prog -ErrorAction SilentlyContinue }
@@ -17,9 +17,9 @@ if ($Desfazer) {
     Remove-Item "$cls\Applications\WacOSMusic.exe" -Recurse -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name $regName, $regAntigo -ErrorAction SilentlyContinue
     Remove-Item 'HKCU:\Software\SequoiaShell\Musica' -Recurse -ErrorAction SilentlyContinue
-    "Música: registro desfeito"
+    "Music: registration undone"
 } else {
-    if (-not (Test-Path $Exe)) { throw "não achei $Exe" }
+    if (-not (Test-Path $Exe)) { throw "didn't find $Exe" }
     $cmd = "`"$Exe`" `"%1`""
     New-Item "$cls\$prog\shell\open\command" -Force | Out-Null
     Set-ItemProperty "$cls\$prog" -Name '(default)' -Value 'Audio File'
@@ -36,20 +36,20 @@ if ($Desfazer) {
     Set-ItemProperty $capKey -Name 'ApplicationDescription' -Value 'WacOS Music'
     Set-ItemProperty $capKey -Name 'ApplicationIcon' -Value "`"$Exe`",0"
     foreach ($e in $exts) {
-        # sem -Force numa chave que já existe: o New-Item -Force recria a chave e apagava os outros apps dela
+        # without -Force on existing key: New-Item -Force recreates key and erased other apps from it
         if (-not (Test-Path "$cls\$e\OpenWithProgids")) { New-Item "$cls\$e\OpenWithProgids" -Force | Out-Null }
         New-ItemProperty "$cls\$e\OpenWithProgids" -Name $prog -PropertyType None -Value ([byte[]]@()) -Force | Out-Null
         Set-ItemProperty "$cls\Applications\WacOSMusic.exe\SupportedTypes" -Name $e -Value ''
         Set-ItemProperty "$capKey\FileAssociations" -Name $e -Value $prog
     }
-    # idem: com -Force a chave era recriada e todos os apps registrados no Windows sumiam dela
+    # same: with -Force key was recreated and all apps registered in Windows disappeared from it
     if (-not (Test-Path 'HKCU:\Software\RegisteredApplications')) { New-Item 'HKCU:\Software\RegisteredApplications' -Force | Out-Null }
     Remove-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name $regAntigo -ErrorAction SilentlyContinue
     Set-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name $regName -Value 'Software\SequoiaShell\Musica\Capabilities'
-    "Música registrado ($Exe)"
+    "Music registered ($Exe)"
 }
-# avisa o Explorador que as associações mudaram
-# avisar o Explorador: pelo WacOSShell.exe (modo ajudante), sem C# embutido no script
+# notify Explorer that associations changed
+# notify Explorer: via WacOSShell.exe (helper mode), no embedded C# in script
 $ajudante = Join-Path $PSScriptRoot '..\bin\WacOSShell.exe'
 function AvisarIcones { if (Test-Path $ajudante) { Start-Process $ajudante -ArgumentList '--avisar-icones' -Wait } }
 AvisarIcones

@@ -1,55 +1,54 @@
-﻿# Instala o WacOS neste PC (só para o seu usuário; não precisa de administrador).
-#  - Programas em %LOCALAPPDATA%\Programs\WacOS (bin, icones, sons)
-#  - Fontes SF Pro só para o seu usuário (se vierem na pasta "fontes")
-#  - Atalho "WacOS" no Menu Iniciar e, se você quiser, início automático ao entrar no Windows
-# Tudo o que muda fica anotado em %LOCALAPPDATA%\Programs\WacOS\instalacao.log
-# Para desfazer: desinstalar.cmd
-# -Atualizar (atualizar.cmd): só troca os programas, ícones e sons de uma instalação que já existe; não mexe em
-# ajustes, fontes, cursor, atalho nem início automático, e não faz perguntas além de fechar o que está aberto.
-# -Silencioso (o botão Atualizar Agora do Ajustes, tools\atualizar-github.ps1): sem perguntas; fecha o que estiver aberto
-# O que instalar (perguntado no começo; fica em modo.txt e a atualização mantém): o WacOS completo, só os apps
-# escolhidos (atalhos no Menu Iniciar, pasta "WacOS"), só as barras de título do Mac nos outros programas
-# (WacOSTitleBars.exe) ou apps + barras. Fora do completo: a barra de tarefas do Windows, o Explorador e as pastas
-# ficam como estão e não há tarefa de login do Shell.
+﻿# Installs WacOS on this PC (current user only; no admin needed).
+#  - Programs in %LOCALAPPDATA%\Programs\WacOS (bin, icones, sons)
+#  - SF Pro fonts per-user only (if they come in the "fontes" folder)
+#  - "WacOS" shortcut in Start Menu and, if you want, auto-start on Windows sign-in
+# Everything changed is logged in %LOCALAPPDATA%\Programs\WacOS\instalacao.log
+# To undo: desinstalar.cmd
+# -Update (atualizar.cmd): only swaps programs, icons and sounds of an existing install; doesn't touch
+# settings, fonts, cursor, shortcut or auto-start, and doesn't ask beyond closing what's open.
+# -Silent (the Settings "Update Now" button, tools\atualizar-github.ps1): no prompts; closes whatever is open
+# What to install (asked at start; stored in modo.txt and update keeps it): full WacOS, only chosen apps
+# (shortcuts in Start Menu, "WacOS" folder), only Mac title bars on other programs
+# (WacOSTitleBars.exe) or apps + title bars. Outside full: Windows taskbar, Explorer and folders
+# stay as-is and there's no Shell login task.
 param([switch]$Atualizar, [switch]$Silencioso)
 $ErrorActionPreference = 'Stop'
 $src  = $PSScriptRoot
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\WacOS'
 $log  = Join-Path $dest 'instalacao.log'
-# o nome antigo (Sequoia Shell, até 16/11/2026): a instalação velha é trocada por esta
+# old name (Sequoia Shell, until 11/16/2026): old install is replaced by this
 $velho = Join-Path $env:LOCALAPPDATA 'Programs\SequoiaShell'
 $temVelho = Test-Path (Join-Path $velho 'bin\SequoiaShell.exe')
 
-function Pergunta($texto) { if ($Silencioso) { return $true }; (Read-Host "$texto (s/n)").Trim().ToLower().StartsWith('s') }
-function Sair { if (-not $Silencioso) { Read-Host 'Enter para sair' }; exit }
+function Pergunta($texto) { if ($Silencioso) { return $true }; (Read-Host "$texto (y/n)").Trim().ToLower().StartsWith('y') }
+function Sair { if (-not $Silencioso) { Read-Host 'Press Enter to exit' }; exit }
 function Anota($linha) { Add-Content -Encoding utf8 $log ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $linha) }
 
-Write-Host ("WacOS - " + $(if ($Atualizar) { "atualizar`n" } else { "instalador`n" }))
-# Rodado do código-fonte (o "Code > Download ZIP" do GitHub): não tem os programas compilados. O pacote certo é o
-# WacOS.zip da página de versões (17/11/2026: no outro PC deu "Start-Process ... cannot find the file specified")
+Write-Host ("WacOS - " + $(if ($Atualizar) { "update`n" } else { "installer`n" }))
+# Run from source code (GitHub "Code > Download ZIP"): doesn't have compiled programs. The correct package is
+# WacOS.zip from the releases page (11/17/2026: on the other PC got "Start-Process ... cannot find the file specified")
 if (-not (Test-Path (Join-Path $src '..\bin\WacOSShell.exe')) -and -not (Test-Path (Join-Path $src 'bin\WacOSShell.exe'))) {
-    Write-Host "Esta pasta é o código-fonte do WacOS, sem os programas compilados." -ForegroundColor Yellow
     Write-Host "This folder is the WacOS source code, without the compiled programs." -ForegroundColor Yellow
-    Write-Host "`nBaixe o WacOS.zip pronto em / Download the ready-made WacOS.zip from:"
+    Write-Host "`nDownload the ready-made WacOS.zip from:"
     Write-Host "  https://github.com/renzyxx/WacOS/releases/latest"
-    Write-Host "`nExtraia e rode o instalar.cmd de dentro dele. / Extract it and run instalar.cmd from inside it."
+    Write-Host "`nExtract it and run instalar.cmd from inside it."
     Start-Process 'https://github.com/renzyxx/WacOS/releases/latest' -ErrorAction SilentlyContinue
     Sair
 }
 if ($Atualizar -and -not (Test-Path (Join-Path $dest 'bin\WacOSShell.exe')) -and -not $temVelho) {
-    Write-Host "O WacOS ainda não está instalado neste PC ($dest). Use instalar.cmd."
+    Write-Host "WacOS is not yet installed on this PC ($dest). Use instalar.cmd."
     Sair
 }
 $shellAberto = [bool](Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue)
 $build = [Environment]::OSVersion.Version.Build
 if ($build -lt 22621) {
-    Write-Host "Aviso: este Windows (build $build) é mais antigo que o Windows 11 22H2. Partes do Shell (vidro, captura) podem não funcionar."
-    if (-not (Pergunta 'Continuar mesmo assim?')) { exit }
+    Write-Host "Warning: this Windows (build $build) is older than Windows 11 22H2. Parts of the Shell (glass, capture) may not work."
+    if (-not (Pergunta 'Continue anyway?')) { exit }
 }
 
-# Shell aberto (atualização): fecha do jeito certo, devolvendo a barra do Windows. Quem fecha é o WacOSShell.exe do
-# pacote (--sair, src\shell\ajudante.cpp), sem C# embutido no script (o antivírus estranhava)
-# um WacOSShell.exe que já tem o modo ajudante (os antigos abririam o Shell em vez de ajudar)
+# Shell open (update): closes properly, returning Windows taskbar. The package's WacOSShell.exe does the closing
+# (--sair, src\shell\ajudante.cpp), no embedded C# in script (antivirus flagged it)
+# a WacOSShell.exe that already has the helper mode (old ones would open the Shell instead of helping)
 function Ajudante([string[]]$lista) {
     foreach ($e in $lista) {
         if (-not (Test-Path $e)) { continue }
@@ -60,15 +59,15 @@ function Ajudante([string[]]$lista) {
 }
 $ajudante = Ajudante @((Join-Path $src '..\bin\WacOSShell.exe'), (Join-Path $src 'bin\WacOSShell.exe'), (Join-Path $dest 'bin\WacOSShell.exe'))
 if (Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue) {
-    if (-not $Atualizar -and -not (Pergunta 'O WacOS está aberto. Fechar para instalar a versão nova?')) { exit }
-    if ($Atualizar) { Write-Host 'Fechando o WacOS para atualizar (ele abre de novo no fim)...' }
-    if ($ajudante) { Start-Process $ajudante -ArgumentList '--sair' -Wait }  # o mesmo do atalho "sair do Shell"
-    else { Write-Host 'Feche o WacOS com Ctrl+Alt+Shift+F12. / Quit WacOS with Ctrl+Alt+Shift+F12.' }
+    if (-not $Atualizar -and -not (Pergunta 'WacOS is open. Close it to install the new version?')) { exit }
+    if ($Atualizar) { Write-Host 'Closing WacOS to update (it reopens at the end)...' }
+    if ($ajudante) { Start-Process $ajudante -ArgumentList '--sair' -Wait }  # same as "exit Shell" shortcut
+    else { Write-Host 'Quit WacOS with Ctrl+Alt+Shift+F12.' }
     for ($i = 0; $i -lt 40 -and (Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
-    if (Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue) { Write-Host 'O Shell não fechou. Feche-o (Ctrl+Alt+Shift+F12) e rode o instalador de novo.'; Sair }
+    if (Get-Process WacOSShell, SequoiaShell -ErrorAction SilentlyContinue) { Write-Host "Shell didn't close. Close it (Ctrl+Alt+Shift+F12) and run installer again."; Sair }
 }
-# os nossos apps abertos também seguram os arquivos
-# só as barras (WacOSTitleBars): ao sair devolve as janelas ao Windows; o --sair pede isso
+# our open apps also hold the files
+# title bars only (WacOSTitleBars): on exit returns windows to Windows; --sair requests that
 $barrasAbertas = [bool](Get-Process WacOSTitleBars -ErrorAction SilentlyContinue)
 if ($barrasAbertas) {
     $tb = Join-Path $dest 'bin\WacOSTitleBars.exe'
@@ -81,44 +80,44 @@ $apps = 'WacOSFinder','WacOSSettings','WacOSActivityMonitor','WacOSTerminal','Wa
         'SequoiaFinder','SequoiaSettings','SequoiaActivityMonitor','SequoiaTerminal','SequoiaCalculator','SequoiaNotes','SequoiaScreenshot','SequoiaWindow32Host'
 $abertos = Get-Process $apps -ErrorAction SilentlyContinue
 if ($abertos) {
-    Write-Host ("Abertos: " + (($abertos | Select-Object -ExpandProperty ProcessName -Unique) -join ', '))
-    if (-not (Pergunta 'Fechar esses apps?')) { exit }
+    Write-Host ("Open: " + (($abertos | Select-Object -ExpandProperty ProcessName -Unique) -join ', '))
+    if (-not (Pergunta 'Close these apps?')) { exit }
     $abertos | Stop-Process -Force
     Start-Sleep 1
 }
 
-# 1. Programas, ícones e sons
+# 1. Programs, icons and sounds
 New-Item -ItemType Directory -Force $dest | Out-Null
-Anota "instalando de $src"
-# cursor-leopard: o cursor do tema Mac OS X Leopard, em <instalação>\cursor\Leopard (o Shell aplica ao entrar no tema)
+Anota "installing from $src"
+# cursor-leopard: the Mac OS X Leopard theme cursor, in <install>\cursor\Leopard (Shell applies on theme enter)
 if (Test-Path "$src\cursor-leopard\Leopard") {
     robocopy "$src\cursor-leopard\Leopard" "$dest\cursor\Leopard" /E /NFL /NDL /NJH /NJS /NP | Out-Null
-    Anota 'copiado: cursor\Leopard'
+    Anota 'copied: cursor\Leopard'
 }
 foreach ($pasta in 'bin', 'icones', 'sons', 'tools') {
     if (Test-Path "$src\$pasta") {
         robocopy "$src\$pasta" "$dest\$pasta" /E /NFL /NDL /NJH /NJS /NP /XF *.log | Out-Null
-        Anota "copiado: $pasta"
+        Anota "copied: $pasta"
     }
 }
-Get-ChildItem $dest -Recurse -File | Unblock-File  # veio da internet/zip: sem o aviso de "arquivo baixado"
-# o hospedeiro de 32 bits virou o rundll32 do Windows (build-12): o exe antigo sai
+Get-ChildItem $dest -Recurse -File | Unblock-File  # came from internet/zip: no "downloaded file" warning
+# 32-bit host became Windows rundll32 (build-12): old exe removed
 Remove-Item "$dest\bin\WacOSWindow32Host.exe" -Force -ErrorAction SilentlyContinue
-# o instalador novo (build-15) vai junto: o "Atualizar Agora" do Ajustes abre ele (sem ele, cai neste script)
+# new installer (build-15) comes along: Settings "Update Now" opens it (without it, falls back to this script)
 if (Test-Path "$src\WacOSSetup.exe") { Copy-Item "$src\WacOSSetup.exe" "$dest\WacOSSetup.exe" -Force -ErrorAction SilentlyContinue; Unblock-File "$dest\WacOSSetup.exe" -ErrorAction SilentlyContinue }
-Write-Host "Programas copiados para $dest"
+Write-Host "Programs copied to $dest"
 
-# 1b. Instalação com o nome antigo (Sequoia Shell): a tarefa do login e o atalho passam para o WacOS e a pasta velha
-#     sai. Os caminhos que o Windows guardava (Win+E, Música, Shell do Windows) o WacOSShell corrige ao abrir.
+# 1b. Install with old name (Sequoia Shell): login task and shortcut switch to WacOS and old folder
+#     exits. Paths Windows saved (Win+E, Music, Windows Shell) WacOSShell fixes on open.
 if ($temVelho) {
     $exeNovo = Join-Path $dest 'bin\WacOSShell.exe'
     $t = Get-ScheduledTask -TaskName 'SequoiaShell' -ErrorAction SilentlyContinue
     if ($t) {
         $a = New-ScheduledTaskAction -Execute $exeNovo -WorkingDirectory (Split-Path $exeNovo)
         Register-ScheduledTask -TaskName 'WacOS' -Action $a -Trigger $t.Triggers -Settings $t.Settings -Principal $t.Principal `
-            -Description 'Inicia o WacOS ao entrar no Windows (desinstalar.cmd remove)' -Force | Out-Null
+            -Description 'Starts WacOS on Windows sign-in (desinstalar.cmd removes)' -Force | Out-Null
         Unregister-ScheduledTask -TaskName 'SequoiaShell' -Confirm:$false
-        Anota 'tarefa agendada: SequoiaShell trocada por WacOS'
+        Anota 'scheduled task: SequoiaShell replaced by WacOS'
     }
     $lnkVelho = Join-Path ([Environment]::GetFolderPath('Programs')) 'Sequoia Shell.lnk'
     if (Test-Path $lnkVelho) {
@@ -126,20 +125,20 @@ if ($temVelho) {
         $ws0 = New-Object -ComObject WScript.Shell
         $l0 = $ws0.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'WacOS.lnk'))
         $l0.TargetPath = $exeNovo; $l0.WorkingDirectory = Split-Path $exeNovo; $l0.IconLocation = "$exeNovo,0"
-        $l0.Description = 'WacOS (barra de menus e Dock do Mac)'; $l0.Save()
-        Anota 'atalho: Sequoia Shell.lnk trocado por WacOS.lnk'
+        $l0.Description = 'WacOS (Mac menu bar and Dock)'; $l0.Save()
+        Anota 'shortcut: Sequoia Shell.lnk replaced by WacOS.lnk'
     }
-    # só os programas com o nome velho saem: o cursor do Mac e os ícones do sistema no registro apontam para
-    # arquivos da pasta antiga (cursor\, bin\icones-sistema\), que ficam onde estão
+    # only programs with old name leave: Mac cursor and system icons in registry point to
+    # files in old folder (cursor\, bin\icones-sistema\), which stay where they are
     Get-ChildItem (Join-Path $velho 'bin') -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Sequoia*' } | Remove-Item -Force -ErrorAction SilentlyContinue
-    Anota "programas antigos (Sequoia*) removidos de $velho\bin; cursor e ícones do sistema continuam lá"
-    Write-Host 'A instalação antiga (Sequoia Shell) foi trocada pelo WacOS.'
+    Anota "old programs (Sequoia*) removed from $velho\bin; cursor and system icons remain there"
+    Write-Host 'Old install (Sequoia Shell) was replaced by WacOS.'
 }
 
-# 1d. O que instalar. Atualização e -Silencioso: o que já estava (modo.txt; sem ele, o completo)
+# 1d. What to install. Update and -Silent: what was there before (modo.txt; if missing, full)
 $modoArq = Join-Path $dest 'modo.txt'
 $modo = if (Test-Path $modoArq) { (Get-Content $modoArq -Encoding utf8 | Select-Object -First 1).Trim() } else { 'completo' }
-# os apps que dá para instalar avulsos: exe|nome no Menu Iniciar
+# apps that can be installed standalone: exe|name in Start Menu
 $catalogo = @(
     'WacOSFinder|Finder', 'WacOSSettings|System Settings', 'WacOSActivityMonitor|Activity Monitor', 'WacOSTerminal|Terminal',
     'WacOSCalculator|Calculator', 'WacOSNotes|Notes', 'WacOSScreenshot|Screenshot', 'WacOSPreview|Preview', 'WacOSReminders|Reminders',
@@ -149,48 +148,49 @@ $catalogo = @(
 ) | ForEach-Object { $p = $_ -split '\|'; [pscustomobject]@{ Exe = $p[0]; Nome = $p[1] } } | Where-Object { Test-Path (Join-Path $dest "bin\$($_.Exe).exe") }
 if (-not $Atualizar -and -not $Silencioso) {
     Write-Host ""
-    Write-Host "O que instalar? / What to install?"
-    Write-Host "  1) WacOS completo (barra de menus, Dock, Finder...) / Full WacOS (menu bar, Dock, Finder...)"
-    Write-Host "  2) Só os apps que eu escolher / Only the apps I choose"
-    Write-Host "  3) Só as barras de título do Mac nos outros programas / Only the Mac title bars on other apps"
-    Write-Host "  4) Apps + barras de título / Apps + title bars"
+    Write-Host "What to install? / What to install?"
+    Write-Host "  1) Full WacOS (menu bar, Dock, Finder...) / Full WacOS (menu bar, Dock, Finder...)"
+    Write-Host "  2) Only the apps I choose / Only the apps I choose"
+    Write-Host "  3) Only Mac title bars on other apps / Only the Mac title bars on other apps"
+    Write-Host "  4) Apps + title bars / Apps + title bars"
     $r = (Read-Host "1-4 [1]").Trim()
     $modo = switch ($r) { '2' { 'apps' } '3' { 'barras' } '4' { 'apps+barras' } default { 'completo' } }
 }
 $completo = $modo -eq 'completo'
 $escolhidos = @()
 if ($modo -like 'apps*') {
-    $ja = @(Get-Content $modoArq -Encoding utf8 -ErrorAction SilentlyContinue | Select-Object -Skip 1)  # os escolhidos da vez anterior
+    $ja = @(Get-Content $modoArq -Encoding utf8 -ErrorAction SilentlyContinue | Select-Object -Skip 1)  # chosen from previous run
     if ($Atualizar -or $Silencioso) { $escolhidos = @($catalogo | Where-Object { $ja -contains $_.Exe }) }
     else {
         Write-Host ""
         for ($i = 0; $i -lt $catalogo.Count; $i++) { Write-Host ("  {0,2}) {1}" -f ($i + 1), $catalogo[$i].Nome) }
-        $r = Read-Host "Números separados por vírgula, ou Enter para todos / Numbers separated by commas, or Enter for all"
+        $r = Read-Host "Numbers separated by commas, or Enter for all / Numbers separated by commas, or Enter for all"
         if ($r.Trim()) { $escolhidos = @($r -split '[,; ]+' | Where-Object { $_ -match '^\d+$' -and [int]$_ -ge 1 -and [int]$_ -le $catalogo.Count } | ForEach-Object { $catalogo[[int]$_ - 1] }) }
         else { $escolhidos = @($catalogo) }
     }
 }
 Set-Content -Encoding utf8 $modoArq (@($modo) + @($escolhidos | ForEach-Object { $_.Exe }))
-Anota ("modo: $modo " + (($escolhidos | ForEach-Object { $_.Exe }) -join ','))
+Anota ("mode: $modo " + (($escolhidos | ForEach-Object { $_.Exe }) -join ','))
 
-if ($Atualizar) {  # só os arquivos; o resto (ajustes, fontes, cursor, atalho, início automático) fica como estava
-    # Música/QuickTime já registrados por esta instalação: registra de novo (nomes em inglês desde a issue #2 do GitHub)
+if ($Atualizar) {  # only files; the rest (settings, fonts, cursor, shortcut, auto-start) stays as was
+    # Music/QuickTime already registered by this install: re-register (English names since GitHub issue #2)
     foreach ($r in @(@('SequoiaMusic.Audio', 'musica-registrar.ps1', 'WacOSMusic.exe'), @('SequoiaQuickTime.Video', 'quicktime-registrar.ps1', 'WacOSQuickTime.exe'))) {
         $cmdAtual = (Get-ItemProperty "HKCU:\Software\Classes\$($r[0])\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
         $scr = Join-Path $dest "tools\$($r[1])"
         if ($cmdAtual -and $cmdAtual -like "*$dest\bin\*" -and (Test-Path $scr)) { & $scr -Exe (Join-Path $dest "bin\$($r[2])") | Out-Null }
     }
-    Anota 'atualização concluída'
+    Anota 'update completed'
     if ($barrasAbertas) { Start-Process (Join-Path $dest 'bin\WacOSTitleBars.exe') -WorkingDirectory (Join-Path $dest 'bin') }
     $exe = Join-Path $dest 'bin\WacOSShell.exe'
-    if ($shellAberto) { Start-Process $exe -WorkingDirectory (Split-Path $exe); Write-Host "`nAtualizado. O WacOS abriu de novo." }
-    elseif ($Silencioso) { Write-Host "`nAtualizado." }
-    else { Write-Host "`nAtualizado."; if (Pergunta 'Abrir o WacOS agora?') { Start-Process $exe -WorkingDirectory (Split-Path $exe) } }
+    if ($shellAberto) { Start-Process $exe -WorkingDirectory (Split-Path $exe); Write-Host "`nUpdated. WacOS reopened." }
+    elseif ($Silencioso) { Write-Host "`nUpdated." }
+    else { Write-Host "`nUpdated."; if (Pergunta 'Open WacOS now?') { Start-Process $exe -WorkingDirectory (Split-Path $exe) } }
     exit
 }
 
-# 1c. O que é da Apple e não vem no pacote do GitHub (fontes SF, sons de alerta, cursor): baixado aqui, no próprio
-#     PC, de onde a Apple e os autores publicam (tools\baixar-apple.ps1). O pacote completo feito no PC do autor já traz.
+# 1c. What belongs to Apple and doesn't come in GitHub package (SF fonts, alert sounds, cursor): downloaded
+#     here, on this PC, from where Apple and authors publish (tools\baixar-apple.ps1). Full package made on
+#     author's PC already includes them.
 $baixar = Join-Path $src 'tools\baixar-apple.ps1'
 if (-not (Test-Path $baixar)) { $baixar = Join-Path $dest 'tools\baixar-apple.ps1' }
 $apple = Join-Path $env:TEMP 'wacos-apple'
@@ -198,20 +198,20 @@ $temFontes = [bool](Get-ChildItem "$src\fontes" -File -Include *.otf, *.ttf -Rec
 $temSons = [bool](Get-ChildItem "$dest\sons\mac" -Filter *.wav -ErrorAction SilentlyContinue)
 $temCursor = [bool](Get-ChildItem "$src\cursor" -Directory -ErrorAction SilentlyContinue)
 if ((Test-Path $baixar) -and -not $temFontes -and
-    (Pergunta 'Baixar as fontes SF Pro e SF Mono do site da Apple (developer.apple.com/fonts; licença da Apple)?')) {
+    (Pergunta 'Download SF Pro and SF Mono fonts from Apple site (developer.apple.com/fonts; Apple license)?')) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $baixar -Fontes "$apple\fontes"
 }
 if ($completo -and (Test-Path $baixar) -and -not $temSons -and
-    (Pergunta 'Baixar os sons de alerta do macOS (github.com/extratone/macOSsystemsounds)?')) {
+    (Pergunta 'Download macOS alert sounds (github.com/extratone/macOSsystemsounds)?')) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $baixar -Sons "$dest\sons\mac"
-    Anota "sons do macOS baixados em $dest\sons\mac"
+    Anota "macOS sounds downloaded to $dest\sons\mac"
 }
 if ($completo -and (Test-Path $baixar) -and -not $temCursor -and
-    (Pergunta 'Usar o cursor do macOS Tahoe (baixado do DeviantArt, autor jimmyxd2)?')) {
+    (Pergunta 'Use macOS Tahoe cursor (downloaded from DeviantArt, author jimmyxd2)?')) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $baixar -Cursor "$apple\cursor"
 }
 
-# 2. Fontes (só para este usuário)
+# 2. Fonts (current user only)
 $fontes = @(Get-ChildItem "$src\fontes" -File -Include *.otf, *.ttf -Recurse -ErrorAction SilentlyContinue) +
           @(Get-ChildItem "$apple\fontes" -File -Include *.otf, *.ttf -Recurse -ErrorAction SilentlyContinue)
 if ($fontes) {
@@ -222,70 +222,70 @@ if ($fontes) {
     $n = 0
     foreach ($f in $fontes) {
         $alvo = Join-Path $fdir $f.Name
-        if (-not (Test-Path $alvo)) { Copy-Item $f.FullName $alvo; Anota "fonte: $alvo" }
+        if (-not (Test-Path $alvo)) { Copy-Item $f.FullName $alvo; Anota "font: $alvo" }
         $nome = "$($f.BaseName) ($(if ($f.Extension -eq '.otf') { 'OpenType' } else { 'TrueType' }))"
         if ((Get-ItemProperty $freg -Name $nome -ErrorAction SilentlyContinue).$nome -ne $alvo) {
             Set-ItemProperty $freg -Name $nome -Value $alvo
-            Anota "registro: $freg | $nome = $alvo"
+            Anota "registry: $freg | $nome = $alvo"
         }
         $n++
     }
-    Write-Host "Fontes instaladas: $n"
+    Write-Host "Fonts installed: $n"
 }
 
-# 2b. Cursor do Mac (só para este usuário; o anterior fica anotado e o desinstalar devolve)
+# 2b. Mac cursor (current user only; previous noted and uninstall restores)
 $curRaiz = "$src\cursor"
-if (-not (Get-ChildItem $curRaiz -Directory -ErrorAction SilentlyContinue)) { $curRaiz = "$apple\cursor" }  # o baixado agora
+if (-not (Get-ChildItem $curRaiz -Directory -ErrorAction SilentlyContinue)) { $curRaiz = "$apple\cursor" }  # the one just downloaded
 $cur = Get-ChildItem $curRaiz -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($completo -and $cur -and ($curRaiz -like "$apple*" -or (Pergunta "Usar o cursor do Mac ($($cur.Name))?"))) {
+if ($completo -and $cur -and ($curRaiz -like "$apple*" -or (Pergunta "Use Mac cursor ($($cur.Name))?"))) {
     $cdir = Join-Path $dest "cursor\$($cur.Name)"
     robocopy $cur.FullName $cdir /E /NFL /NDL /NJH /NJS /NP | Out-Null
     Get-ChildItem $cdir -File | Unblock-File
     $creg = 'HKCU:\Control Panel\Cursors'
-    $mapa = Get-Content "$curRaiz\cursores.txt" -Encoding utf8  # papel=arquivo (ex.: Arrow=arrowS.cur)
+    $mapa = Get-Content "$curRaiz\cursores.txt" -Encoding utf8  # role=file (e.g.: Arrow=arrowS.cur)
     $antes = Get-ItemProperty $creg
     foreach ($linha in $mapa) {
         if ($linha -notmatch '^([^=]+)=(.+)$') { continue }
         $papel = $Matches[1]; $arq = Join-Path $cdir $Matches[2]
         if (-not (Test-Path $arq)) { continue }
-        Anota ("cursor-antes: {0}={1}" -f $papel, $antes.$papel)
+        Anota ("cursor-before: {0}={1}" -f $papel, $antes.$papel)
         Set-ItemProperty $creg -Name $papel -Value $arq
     }
-    Anota ("cursor-antes: (default)={0}" -f $antes.'(default)')
+    Anota ("cursor-before: (default)={0}" -f $antes.'(default)')
     Set-ItemProperty $creg -Name '(default)' -Value $cur.Name
     Set-ItemProperty $creg -Name 'Scheme Source' -Value 1 -Type DWord
-    Anota "registro: $creg (cursor do Mac)"
-    if ($ajudante = Ajudante @((Join-Path $dest 'bin\WacOSShell.exe'))) { Start-Process $ajudante -ArgumentList '--aplicar-cursor' -Wait }  # SPI_SETCURSORS: aplica agora
-    Write-Host 'Cursor do Mac aplicado.'
+    Anota "registry: $creg (Mac cursor)"
+    if ($ajudante = Ajudante @((Join-Path $dest 'bin\WacOSShell.exe'))) { Start-Process $ajudante -ArgumentList '--aplicar-cursor' -Wait }  # SPI_SETCURSORS: applies now
+    Write-Host 'Mac cursor applied.'
 }
 
-Remove-Item $apple -Recurse -Force -ErrorAction SilentlyContinue  # o baixado já foi copiado
+Remove-Item $apple -Recurse -Force -ErrorAction SilentlyContinue  # downloaded already copied
 
-# 2c. Só os apps e/ou só as barras de título: atalhos no Menu Iniciar (pasta "WacOS") e, para as barras, o início
-#     automático próprio (tarefa "WacOS Title Bars"). Nada do Shell: sem trocar a barra de tarefas, o Explorador
-#     ou as pastas, e sem a tarefa "WacOS". Os apps leem o tema em %APPDATA%\Shell\ajustes.txt (Ajustes do Sistema).
+# 2c. Only apps and/or only title bars: Start Menu shortcuts (WacOS folder) and, for title bars, own
+#     auto-start (task "WacOS Title Bars"). Nothing from Shell: no taskbar swap, Explorer
+#     or folders changed, and no "WacOS" task. Apps read theme from %APPDATA%\Shell\ajustes.txt (System Settings).
 if (-not $completo) {
     $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'WacOS'
     New-Item -ItemType Directory -Force $menu | Out-Null
-    Get-ChildItem $menu -Filter *.lnk -ErrorAction SilentlyContinue | Remove-Item -Force  # refeitos pela escolha de agora
-    Anota "menu iniciar: $menu"
+    Get-ChildItem $menu -Filter *.lnk -ErrorAction SilentlyContinue | Remove-Item -Force  # remade by current choice
+    Anota "start menu: $menu"
     $ws = New-Object -ComObject WScript.Shell
     function Atalho($nome, $exe) {
         $l = $ws.CreateShortcut((Join-Path $menu "$nome.lnk"))
         $l.TargetPath = $exe; $l.WorkingDirectory = Split-Path $exe; $l.IconLocation = "$exe,0"; $l.Save()
     }
-    # quem vinha do WacOS completo: o Shell não abre mais sozinho
+    # what came from full WacOS: Shell doesn't auto-start anymore
     if (Get-ScheduledTask -TaskName 'WacOS' -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName 'WacOS' -Confirm:$false
-        Anota 'tarefa agendada WacOS removida (modo sem o Shell)'
+        Anota 'scheduled task WacOS removed (mode without Shell)'
     }
     Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'WacOS.lnk') -ErrorAction SilentlyContinue
     foreach ($a in $escolhidos) { Atalho $a.Nome (Join-Path $dest "bin\$($a.Exe).exe") }
-    if ($escolhidos) { Write-Host ("Apps no Menu Iniciar (pasta WacOS) / Apps in the Start menu (WacOS folder): " + (($escolhidos | ForEach-Object { $_.Nome }) -join ', ')) }
+    if ($escolhidos) { Write-Host ("Apps in Start Menu (WacOS folder): " + (($escolhidos | ForEach-Object { $_.Nome }) -join ', ')) }
     if ($modo -like '*barras') {
         $tb = Join-Path $dest 'bin\WacOSTitleBars.exe'
         Atalho 'WacOS Title Bars' $tb
-        if (Pergunta 'Ligar as barras de título sozinhas toda vez que você entrar no Windows? / Start the title bars at every sign-in?') {
+        if (Pergunta 'Start title bars alone at every sign-in? / Start the title bars at every sign-in?') {
             $user = "$env:USERDOMAIN\$env:USERNAME"
             $action = New-ScheduledTaskAction -Execute $tb -WorkingDirectory (Split-Path $tb)
             $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
@@ -293,107 +293,107 @@ if (-not $completo) {
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
             Register-ScheduledTask -TaskName 'WacOS Title Bars' -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
                 -Description 'Mac title bars on other apps, without the WacOS Shell (desinstalar.cmd removes it)' -Force | Out-Null
-            Anota 'tarefa agendada: WacOS Title Bars (ao entrar)'
+            Anota 'scheduled task: WacOS Title Bars (on sign-in)'
         }
         Start-Process $tb -WorkingDirectory (Split-Path $tb)
-        Write-Host 'Barras de título ligadas. Desligar: WacOSTitleBars.exe --sair (ou desinstalar.cmd).'
+        Write-Host 'Title bars are on. Turn off: WacOSTitleBars.exe --sair (or desinstalar.cmd).'
         Write-Host 'Title bars are on. Turn off: WacOSTitleBars.exe --sair (or desinstalar.cmd).'
     }
     if (($escolhidos | Where-Object { $_.Exe -eq 'WacOSMusic' }) -and (Test-Path "$dest\tools\musica-registrar.ps1") -and
-        (Pergunta 'Registrar o Música para abrir arquivos de áudio? / Register Music for audio files?')) {
+        (Pergunta 'Register Music for audio files? / Register Music for audio files?')) {
         & (Join-Path $dest 'tools\musica-registrar.ps1') -Exe (Join-Path $dest 'bin\WacOSMusic.exe') -AbrirAjustes
-        Anota 'Música registrado como app de áudio (desinstalar.cmd remove)'
+        Anota 'Music registered as audio app (desinstalar.cmd removes)'
     }
     if (($escolhidos | Where-Object { $_.Exe -eq 'WacOSQuickTime' }) -and (Test-Path "$dest\tools\quicktime-registrar.ps1") -and
-        (Pergunta 'Registrar o QuickTime Player para abrir vídeos? / Register QuickTime Player for videos?')) {
+        (Pergunta 'Register QuickTime Player for videos? / Register QuickTime Player for videos?')) {
         & (Join-Path $dest 'tools\quicktime-registrar.ps1') -Exe (Join-Path $dest 'bin\WacOSQuickTime.exe') -AbrirAjustes
-        Anota 'QuickTime registrado como app de vídeo (desinstalar.cmd remove)'
+        Anota 'QuickTime registered as video app (desinstalar.cmd removes)'
     }
-    Anota 'instalação concluída (sem o Shell)'
-    Write-Host "`nPronto / Done. Desinstalar / Uninstall: desinstalar.cmd"
+    Anota 'install completed (without Shell)'
+    Write-Host "`nDone. Uninstall: desinstalar.cmd"
     Sair
 }
 
-# 3. Ajustes (se vierem no pacote e este PC ainda não tiver os seus)
+# 3. Settings (if they come in package and this PC doesn't have its own yet)
 $cfg = Join-Path $env:APPDATA 'Shell'
 if (Test-Path "$src\ajustes") {
     New-Item -ItemType Directory -Force $cfg | Out-Null
     foreach ($f in Get-ChildItem "$src\ajustes" -File) {
         $alvo = Join-Path $cfg $f.Name
-        if (-not (Test-Path $alvo)) { Copy-Item $f.FullName $alvo; Anota "ajuste: $alvo" }
+        if (-not (Test-Path $alvo)) { Copy-Item $f.FullName $alvo; Anota "setting: $alvo" }
     }
 }
 
-# 3b. PC novo sem ajustes: o modo do Mac completo. explorer=fundo = a área de trabalho e o botão direito são
-#     os do Shell (o Explorador fica escondido, rodando só para os apps da Loja); pastas abrem no Finder.
+# 3b. New PC without settings: full Mac mode. explorer=fundo = desktop and right-click are
+#     Shell's (Explorer stays hidden, running only for Store apps); folders open in Finder.
 $ajustes = Join-Path $cfg 'ajustes.txt'
 if (-not (Test-Path $ajustes)) {
     New-Item -ItemType Directory -Force $cfg | Out-Null
     Set-Content -Encoding utf8 $ajustes "explorer=fundo`nfinder_padrao=1"
-    Anota "ajuste: $ajustes (padrões: explorer=fundo, finder_padrao=1)"
+    Anota "setting: $ajustes (defaults: explorer=fundo, finder_padrao=1)"
 }
-# pastas, discos e Win+E abrem no Finder (só HKCU; o desinstalar devolve)
+# folders, drives and Win+E open in Finder (HKCU only; uninstall restores)
 $finder = Join-Path $dest 'bin\WacOSFinder.exe'
 if ((Get-Content $ajustes -ErrorAction SilentlyContinue) -notcontains 'finder_padrao=0') {
     Start-Process $finder -ArgumentList '--quieto', '--padrao', 'on' -Wait
-    Anota 'pastas no Finder: WacOSFinder.exe --padrao on'
+    Anota 'folders in Finder: WacOSFinder.exe --padrao on'
 }
 
-# 3c. Extras opcionais (cada um tem desfazer no desinstalar.cmd)
-New-Item -ItemType Directory -Force (Join-Path $dest 'docs') | Out-Null   # backups dos extras ficam aqui
+# 3c. Optional extras (each has undo in desinstalar.cmd)
+New-Item -ItemType Directory -Force (Join-Path $dest 'docs') | Out-Null   # extras backups go here
 $tools = Join-Path $dest 'tools'
-if ((Test-Path "$tools\dialogo-ligar.ps1") -and (Test-Path "$src\bin\DialogoMac.dll") -and (Pergunta 'Usar a janela de Abrir/Salvar do Mac nos programas?')) {
+if ((Test-Path "$tools\dialogo-ligar.ps1") -and (Test-Path "$src\bin\DialogoMac.dll") -and (Pergunta 'Use Mac Open/Save dialog in programs?')) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$tools\dialogo-ligar.ps1" | Out-Null
-    Anota 'extra: dialogo do Mac ligado (tools\dialogo-ligar.ps1)'
-    Write-Host "Janela de Abrir/Salvar do Mac ligada (os programas que a usam ficam em $cfg\dialogo.txt; '*' = todos)."
+    Anota 'extra: Mac dialog enabled (tools\dialogo-ligar.ps1)'
+    Write-Host "Mac Open/Save dialog enabled (programs using it are in $cfg\dialogo.txt; '*' = all)."
 }
-if ((Test-Path "$tools\icones-sistema.ps1") -and (Test-Path "$src\bin\icones-sistema") -and (Pergunta 'Trocar os ícones do próprio Windows (pastas, discos, Lixeira, tipos de arquivo) pelos do Mac?')) {
+if ((Test-Path "$tools\icones-sistema.ps1") -and (Test-Path "$src\bin\icones-sistema") -and (Pergunta 'Swap Windows' own icons (folders, drives, Trash, file types) for Mac ones?')) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$tools\icones-sistema.ps1" | Out-Null
-    Anota 'extra: icones do sistema (HKCU) aplicados (tools\icones-sistema.ps1)'
-    if (Pergunta 'Também nas pastas do usuário (Documentos, Downloads...) e no ícone padrão de pasta do sistema? (pede administrador)') {
+    Anota 'extra: system icons (HKCU) applied (tools\icones-sistema.ps1)'
+    if (Pergunta 'Also in user folders (Documents, Downloads...) and system default folder icon? (requires admin)') {
         & powershell -NoProfile -ExecutionPolicy Bypass -File "$tools\icones-sistema-extra.ps1" | Out-Null
-        Anota 'extra: icones das pastas e HKLM aplicados (tools\icones-sistema-extra.ps1)'
+        Anota 'extra: folder icons and HKLM applied (tools\icones-sistema-extra.ps1)'
     }
-    Write-Host 'Ícones do Mac aplicados (podem levar alguns segundos para aparecer).'
+    Write-Host 'Mac icons applied (may take a few seconds to appear).'
 }
 
-# 4. Atalho no Menu Iniciar
+# 4. Start Menu shortcut
 $exe = Join-Path $dest 'bin\WacOSShell.exe'
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'WacOS.lnk'
 $ws = New-Object -ComObject WScript.Shell
 $l = $ws.CreateShortcut($lnk)
 $l.TargetPath = $exe; $l.WorkingDirectory = Split-Path $exe; $l.IconLocation = "$exe,0"
-$l.Description = 'WacOS (barra de menus e Dock do Mac)'
+$l.Description = 'WacOS (Mac menu bar and Dock)'
 $l.Save()
-Anota "atalho: $lnk"
-Write-Host 'Atalho "WacOS" criado no Menu Iniciar (para fixar na barra: botão direito > Fixar na barra de tarefas)'
+Anota "shortcut: $lnk"
+Write-Host 'Shortcut "WacOS" created in Start Menu (to pin to taskbar: right-click > Pin to taskbar)'
 
-# 5. Iniciar com o Windows
-if (Pergunta 'Abrir o WacOS sozinho toda vez que você entrar no Windows?') {
+# 5. Start with Windows
+if (Pergunta 'Open WacOS automatically every time you sign in to Windows?') {
     $user = "$env:USERDOMAIN\$env:USERNAME"
     $action = New-ScheduledTaskAction -Execute $exe -WorkingDirectory (Split-Path $exe)
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 4 -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName 'WacOS' -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
-        -Description 'Inicia o WacOS ao entrar no Windows (desinstalar.cmd remove)' -Force | Out-Null
-    Anota 'tarefa agendada: WacOS (ao entrar)'
-    Write-Host 'Início automático ligado.'
+        -Description 'Starts WacOS on Windows sign-in (desinstalar.cmd removes)' -Force | Out-Null
+    Anota 'scheduled task: WacOS (on sign-in)'
+    Write-Host 'Auto-start enabled.'
 }
 
-# 6. Música como app de áudio (aparece em "Abrir com" e nos apps padrão do Windows; o padrão quem escolhe é você)
+# 6. Music as audio app (appears in "Open with" and Windows default apps; you choose the default)
 $mr = Join-Path $dest 'tools\musica-registrar.ps1'
-if ((Test-Path $mr) -and (Pergunta 'Registrar o Música para abrir arquivos de áudio (você escolhe como padrão nos Ajustes do Windows)?')) {
+if ((Test-Path $mr) -and (Pergunta 'Register Music for audio files (you choose as default in Windows Settings)?')) {
     & $mr -Exe (Join-Path $dest 'bin\WacOSMusic.exe') -AbrirAjustes
-    Anota 'Música registrado como app de áudio (HKCU\Software\Classes\SequoiaMusic.Audio; desinstalar.cmd remove)'
+    Anota 'Music registered as audio app (HKCU\Software\Classes\SequoiaMusic.Audio; desinstalar.cmd removes)'
 }
 
 $qr = Join-Path $dest 'tools\quicktime-registrar.ps1'
-if ((Test-Path $qr) -and (Pergunta 'Registrar o QuickTime Player para abrir vídeos (você escolhe como padrão nos Ajustes do Windows)?')) {
+if ((Test-Path $qr) -and (Pergunta 'Register QuickTime Player for videos (you choose as default in Windows Settings)?')) {
     & $qr -Exe (Join-Path $dest 'bin\WacOSQuickTime.exe') -AbrirAjustes
-    Anota 'QuickTime registrado como app de vídeo (HKCU\Software\Classes\SequoiaQuickTime.Video; desinstalar.cmd remove)'
+    Anota 'QuickTime registered as video app (HKCU\Software\Classes\SequoiaQuickTime.Video; desinstalar.cmd removes)'
 }
 
-Anota 'instalação concluída'
-Write-Host "`nPronto. Saída do Shell: Ctrl+Alt+Shift+F12. Emergência (devolve o Explorador): Ctrl+Alt+Shift+F11."
-if (Pergunta 'Abrir o WacOS agora?') { Start-Process $exe -WorkingDirectory (Split-Path $exe) }
+Anota 'install completed'
+Write-Host "`nDone. Quit Shell: Ctrl+Alt+Shift+F12. Emergency (restores Explorer): Ctrl+Alt+Shift+F11."
+if (Pergunta 'Open WacOS now?') { Start-Process $exe -WorkingDirectory (Split-Path $exe) }

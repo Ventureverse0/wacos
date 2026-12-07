@@ -1,13 +1,13 @@
-﻿# Gera os recursos de cada programa: ícone (.ico feito do PNG do pacote em icones\sequoia) e VERSIONINFO
-# com o nome em inglês que o Gerenciador de Tarefas mostra. Chamado pelo build.cmd; saída em bin\obj\res.
-# Sem o pacote de ícones (pasta icones\sequoia), gera só a versão (o .exe fica com o ícone padrão).
+﻿# Generates resources for each program: icon (.ico made from package PNG in icones\sequoia) and VERSIONINFO
+# with the English name that Task Manager shows. Called by build.cmd; output in bin\obj\res.
+# Without icon package (icones\sequoia folder), generates only version (exe gets default icon).
 param([string]$Out = (Join-Path $PSScriptRoot '..\bin\obj\res'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $pack = Join-Path $PSScriptRoot '..\icones\sequoia'
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-# nome do arquivo | descrição (Gerenciador de Tarefas) | PNG do pacote
+# filename | description (Task Manager) | PNG from package
 $itens = @(
     'WacOSShell|WacOS (Menu Bar, Dock and Spotlight)|Launchpad.png',
     'WacOSFinder|Finder|Finder.png',
@@ -37,7 +37,7 @@ $itens = @(
     'WacOSGancho32|WacOS Window Frames Loader (32-bit)|'
 )
 
-# .ico com várias resoluções, cada uma guardada como PNG (aceito desde o Vista)
+# .ico with multiple resolutions, each stored as PNG (accepted since Vista)
 function Make-Ico([string]$png, [string]$ico) {
     $src = [Drawing.Image]::FromFile($png)
     $frames = @()
@@ -46,7 +46,7 @@ function Make-Ico([string]$png, [string]$ico) {
             $bmp = New-Object Drawing.Bitmap $s, $s, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
             $g = [Drawing.Graphics]::FromImage($bmp)
             $g.InterpolationMode = 'HighQualityBicubic'; $g.SmoothingMode = 'HighQuality'; $g.PixelOffsetMode = 'HighQuality'; $g.CompositingQuality = 'HighQuality'
-            if ($png -like '*logo*') { $g.InterpolationMode = 'NearestNeighbor'; $g.PixelOffsetMode = 'Half' }  # o logo é pixel art: sem borrar
+            if ($png -like '*logo*') { $g.InterpolationMode = 'NearestNeighbor'; $g.PixelOffsetMode = 'Half' }  # logo is pixel art: no blur
             $g.DrawImage($src, 0, 0, $s, $s); $g.Dispose()
             $ms = New-Object IO.MemoryStream; $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
             $frames += , @($s, $ms.ToArray())
@@ -69,13 +69,13 @@ foreach ($linha in $itens) {
     $nome, $desc, $png = $linha.Split('|')
     $ext = if ($nome -like 'WacOSWindow*' -or $nome -like 'WacOSGancho*') { 'dll' } else { 'exe' }
     $iconLine = ''
-    # "repo:<caminho>": um PNG do próprio repositório (o logo do WacOS, docs\logo-256.png) em vez do pacote de ícones
+    # "repo:<path>": a PNG from the repo itself (WacOS logo, docs\logo-256.png) instead of icon package
     $pngPath = if ($png -like 'repo:*') { Join-Path (Split-Path $PSScriptRoot -Parent) $png.Substring(5) } elseif ($png) { Join-Path $pack $png } else { '' }
     if ($pngPath -and (Test-Path $pngPath)) {
         $ico = Join-Path $Out "$nome.ico"
         if (!(Test-Path $ico) -or (Get-Item $ico).LastWriteTime -lt (Get-Item $pngPath).LastWriteTime) { Make-Ico $pngPath $ico }
         $iconLine = "1 ICON `"$nome.ico`""
-        # o instalador desenha o logo na barra lateral: o PNG vai embutido (recurso 2, RCDATA)
+        # installer draws logo in sidebar: PNG embedded (resource 2, RCDATA)
         if ($nome -eq 'WacOSSetup') { $iconLine += "`r`n2 RCDATA `"" + ($pngPath -replace '\\', '\\') + "`"" }
     }
     $rc = @"
@@ -110,4 +110,4 @@ END
 "@
     [IO.File]::WriteAllText((Join-Path $Out "$nome.rc"), $rc, [Text.Encoding]::ASCII)
 }
-Write-Host "recursos gerados em $Out"
+Write-Host "resources generated in $Out"

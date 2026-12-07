@@ -1,6 +1,6 @@
-# Gera os .ico do Mac usados para trocar os ícones do próprio Windows (tools\icones-sistema.ps1).
-# Saída: bin\icones-sistema\*.ico. Pastas/Lixeira do tema Tahoe; HD, CD, Mac e documentos do Sequoia.
-# Documentos: a folha branca com o canto dobrado do macOS, o ícone do app no meio e a extensão embaixo.
+# Generates Mac .ico files used to swap Windows' own icons (tools\icones-sistema.ps1).
+# Output: bin\icones-sistema\*.ico. Folders/Trash from Tahoe theme; HD, CD, Mac and documents from Sequoia.
+# Documents: white sheet with macOS folded corner, app icon in center, extension at bottom.
 import os, sys
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -14,7 +14,7 @@ SIZES = [(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (
 
 def load(path):
     im = Image.open(path).convert('RGBA')
-    bb = im.getbbox()  # tira a borda vazia; recentra num quadrado
+    bb = im.getbbox()  # removes empty border; recenters in square
     if bb: im = im.crop(bb)
     s = max(im.size)
     sq = Image.new('RGBA', (s, s), (0, 0, 0, 0))
@@ -22,7 +22,7 @@ def load(path):
     return sq
 
 
-def pad(im, frac):  # deixa uma margem (o Mac não encosta o desenho na borda)
+def pad(im, frac):  # leaves a margin (Mac doesn't touch drawing to edge)
     s = im.width
     n = int(round(s / (1 - 2 * frac)))
     c = Image.new('RGBA', (n, n), (0, 0, 0, 0))
@@ -42,9 +42,9 @@ def font(sz):
 
 
 def document(badge, label):
-    S = 1024  # desenha em 1024 e reduz (bordas suaves)
+    S = 1024  # draw at 1024 and downscale (smooth edges)
     im = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    L, T, R, B = 200, 70, 824, 954  # folha em pé (proporção do macOS)
+    L, T, R, B = 200, 70, 824, 954  # upright sheet (macOS proportions)
     fold = 170
     page = [(L, T), (R - fold, T), (R, T + fold), (R, B), (L, B)]
     sh = Image.new('RGBA', (S, S), (0, 0, 0, 0))
@@ -67,7 +67,7 @@ def plain(path, frac=0.04):
     return pad(load(path), frac)
 
 
-# pastas, lixeira, Mac, discos
+# folders, trash, Mac, drives
 save(plain(os.path.join(TA, 'folder default.png')), 'pasta')
 for k in ['desktop', 'docs', 'downloads', 'pictures', 'music', 'videos', 'home', 'cloud']:
     save(plain(os.path.join(TA, f'folder {k}.png')), 'pasta-' + k)
@@ -78,7 +78,7 @@ save(plain(os.path.join(SQ, 'HD.png'), 0.06), 'disco')
 save(plain(os.path.join(SQ, 'CD.png'), 0.06), 'cd')
 save(plain(os.path.join(SQ, 'zip.png'), 0.02), 'doc-zip')
 
-# documentos (extensão -> app no meio)
+# documents (extension -> app in center)
 te, pv = os.path.join(TA, 'TextEdit.png'), os.path.join(TA, 'Preview.png')
 mu, qt = os.path.join(TA, 'Music.png'), os.path.join(SQ, 'Quicktime.png')
 code, web = os.path.join(TA, 'Visual Studio Code.png'), os.path.join(TA, 'Safari.png')
@@ -93,8 +93,8 @@ DOCS = {
     'css': (code, 'CSS'), 'xml': (code, 'XML'), 'ps1': (code, 'PS1'), 'bat': (code, 'BAT'), 'cmd': (code, 'CMD'),
     'docx': (os.path.join(SQ, 'word.png'), 'DOCX'), 'xlsx': (os.path.join(SQ, 'excel.png'), 'XLSX'),
     'pptx': (os.path.join(SQ, 'powerpoint.png'), 'PPTX'), 'csv': (os.path.join(SQ, 'excel.png'), 'CSV'),
-    '_': (None, None),  # documento genérico (tipo sem ícone)
-    # grupos: vários tipos com o mesmo ProgID (ex.: todas as imagens nas Fotos) ficam sem a extensão escrita
+    '_': (None, None),  # generic document (type without icon)
+    # groups: multiple types with same ProgID (e.g. all images in Photos) stay without written extension
     'imagem': (pv, None), 'audio': (mu, None), 'video': (qt, None), 'midia': (qt, None),
     'texto': (te, None), 'codigo': (code, None), 'web': (web, None),
 }

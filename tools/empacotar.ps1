@@ -1,10 +1,10 @@
-﻿# Monta o instalador do WacOS para levar a outro PC: dist\WacOS-AAAA-MM-DD.zip
-# Dentro: os programas (sem logs e sem as ferramentas de teste), ícones, sons, as fontes SF instaladas neste
-# PC, o cursor do Mac em uso e o instalar.cmd / desinstalar.cmd. No outro PC: extrair e abrir instalar.cmd.
-# Os ícones, sons, fontes e cursor do Mac são da Apple: o pacote é só para uso pessoal, nos seus PCs.
-# -SemSistema: sem o que mexe no próprio Windows (janela de Abrir/Salvar do Mac injetada nos programas e ícones
-# do sistema trocados no registro); o resto (apps, Dock, Finder, fontes, cursor opcional) continua
-# -Atualizacao (GitHub Actions): pacote só de atualização: sem fontes, cursor e ajustes deste PC; -Zip escolhe o nome
+﻿# Builds WacOS installer for another PC: dist\WacOS-YYYY-MM-DD.zip
+# Inside: programs (no logs or test tools), icons, sounds, SF fonts installed on this
+# PC, the Mac cursor in use, and instalar.cmd / desinstalar.cmd. On other PC: extract and run instalar.cmd.
+# Icons, sounds, fonts and Mac cursor are from Apple: package is for personal use only, on your PCs.
+# -SemSistema: without what modifies Windows itself (Mac Open/Save dialog injected into programs and system
+# icons swapped in registry); the rest (apps, Dock, Finder, fonts, optional cursor) continues
+# -Atualizacao (GitHub Actions): update-only package: no fonts, cursor, or this PC's settings; -Zip chooses the name
 param([switch]$SemAjustes, [switch]$SemSistema, [switch]$Atualizacao, [string]$Zip = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -17,21 +17,21 @@ if ($Atualizacao) { $SemAjustes = $true }
 if (Test-Path $pkg) { Remove-Item $pkg -Recurse -Force }
 New-Item -ItemType Directory -Force "$pkg\bin" | Out-Null
 
-# programas: só o que o Shell usa (bin\ferramentas, bin\obj, logs e cópias .run/.old ficam de fora)
+# programs: only what Shell uses (bin\ferramentas, bin\obj, logs and .run/.old copies stay out)
 $progs = 'WacOSShell.exe', 'WacOSFinder.exe', 'WacOSSettings.exe', 'WacOSActivityMonitor.exe', 'WacOSTerminal.exe',
          'WacOSCalculator.exe', 'WacOSNotes.exe', 'WacOSScreenshot.exe', 'WacOSPreview.exe', 'WacOSReminders.exe', 'WacOSCalendar.exe', 'WacOSTextEdit.exe', 'WacOSClock.exe', 'WacOSWeather.exe', 'WacOSContacts.exe', 'WacOSPhotos.exe', 'WacOSTimeMachine.exe', 'WacOSMusic.exe', 'WacOSQuickTime.exe', 'WacOSForceQuit.exe', 'WacOSTitleBars.exe', 'WacOSWindow.dll', 'WacOSWindow32.dll', 'WacOSGancho.dll', 'WacOSGancho32.dll',
          'DialogoMac.dll', 'DialogoMac32.dll'
 if ($SemSistema) { $progs = $progs | Where-Object { $_ -notlike 'DialogoMac*' } }
-$progs += 'versao.txt'  # a versão (o GitHub Actions grava; o atualizador compara)
-if (Test-Path "$bin\WacOSTroca.exe") { $progs += 'WacOSTroca.exe' }  # BETA-TEST: troca para a edição em Rust (vem do publicar.ps1)
+$progs += 'versao.txt'  # version (GitHub Actions writes; updater compares)
+if (Test-Path "$bin\WacOSTroca.exe") { $progs += 'WacOSTroca.exe' }  # BETA-TEST: switch to Rust edition (comes from publicar.ps1)
 foreach ($p in $progs) {
-    if (Test-Path "$bin\$p") { Copy-Item "$bin\$p" "$pkg\bin\$p" } else { Write-Host "faltando: bin\$p" }
+    if (Test-Path "$bin\$p") { Copy-Item "$bin\$p" "$pkg\bin\$p" } else { Write-Host "missing: bin\$p" }
 }
 
-# extras opcionais do instalador: ícones do Mac no próprio Windows e janela de Abrir/Salvar do Mac
-# (os scripts acham as coisas pela pasta de cima: <instalação>\bin\icones-sistema e <instalação>\docs)
-# Os scripts de DESFAZER vão sempre (mesmo com -SemSistema): um PC que recebeu esses extras de um pacote antigo
-# precisa deles para o desinstalar devolver os ícones e a janela do Windows
+# optional installer extras: Mac icons in Windows itself and Mac Open/Save dialog
+# (scripts find things by parent folder: <install>\bin\icones-sistema and <install>\docs)
+# UNDO scripts always go (even with -SemSistema): a PC that got these extras from an old package
+# needs them for uninstall to restore icons and Windows dialog
 New-Item -ItemType Directory -Force "$pkg\tools" | Out-Null
 foreach ($s in 'icones-sistema.ps1', 'icones-sistema-extra.ps1', 'dialogo-desligar.ps1', 'musica-registrar.ps1', 'quicktime-registrar.ps1', 'atualizar-github.ps1', 'baixar-apple.ps1') { Copy-Item "$PSScriptRoot\$s" "$pkg\tools\$s" }
 if (-not $SemSistema) {
@@ -40,19 +40,19 @@ if (-not $SemSistema) {
     Copy-Item "$PSScriptRoot\dialogo-ligar.ps1" "$pkg\tools\dialogo-ligar.ps1"
 }
 
-# ícones e sons (a pasta inteira de cada, com icones\leopard: o tema Mac OS X Leopard saiu em 20/11/2026)
+# icons and sounds (entire folder of each, with icones\leopard: Mac OS X Leopard theme released 20/11/2026)
 foreach ($pasta in 'icones', 'sons') {
     if (Test-Path "$root\$pasta") { robocopy "$root\$pasta" "$pkg\$pasta" /E /NFL /NDL /NJH /NJS /NP | Out-Null }
 }
-# o cursor do tema Leopard (o Shell aplica ao entrar no tema e devolve o anterior ao sair: ponteiro::TemaLeopard)
+# Leopard theme cursor (Shell applies on theme enter and restores previous on exit: ponteiro::TemaLeopard)
 if (Test-Path "$root\cursor\Leopard") { robocopy "$root\cursor\Leopard" "$pkg\cursor-leopard\Leopard" /E /NFL /NDL /NJH /NJS /NP | Out-Null }
 
-# fontes SF instaladas neste PC (por usuário e do sistema)
+# SF fonts installed on this PC (per-user and system)
 if (-not $Atualizacao) {
 New-Item -ItemType Directory -Force "$pkg\fontes" | Out-Null
 foreach ($d in (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'), (Join-Path $env:WINDIR 'Fonts')) {
-    # só as famílias e pesos que os apps usam (Text, Display, Rounded, Mono; Light a Heavy; itálico só no
-    # Text, das Notas). Sem isso o pacote passava de 230 MB (o "SF Pro" variável sozinho tem 40 MB)
+    # only families and weights apps use (Text, Display, Rounded, Mono; Light to Heavy; italic only in
+    # Text, for Notes). Without this package exceeded 230 MB (variable "SF Pro" alone is 40 MB)
     Get-ChildItem $d -File -ErrorAction SilentlyContinue | Where-Object {
         $n = $_.Name
         $n -match '^SF' -and $_.Extension -in '.otf', '.ttf' -and $n -notmatch '^SF-Pro(-Italic)?\.ttf$' -and
@@ -60,13 +60,12 @@ foreach ($d in (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'), (Join-Pa
     } |
         ForEach-Object { if (-not (Test-Path "$pkg\fontes\$($_.Name)")) { Copy-Item $_.FullName "$pkg\fontes\" } }
 }
-
 }
 
-# cursor em uso (se for um esquema de arquivos próprio): a pasta dele e o mapa papel=arquivo
+# cursor in use (if it's a custom scheme folder): its folder and role=file map
 $creg = Get-ItemProperty 'HKCU:\Control Panel\Cursors'
-# com o tema Leopard ligado neste PC o cursor em uso é o do Leopard (esse vai à parte, em cursor-leopard): vai o que o Shell guardou
-# antes de trocar (%APPDATA%\Shell\cursor-antes.txt, papel=caminho), o cursor do Tahoe
+# with Leopard theme active on this PC the cursor in use is Leopard's (that goes separately in cursor-leopard): goes what Shell saved
+# before switching (%APPDATA%\Shell\cursor-antes.txt, role=path), the Tahoe cursor
 $antes = Join-Path $env:APPDATA 'Shell\cursor-antes.txt'
 if ((Split-Path (Split-Path $creg.Arrow) -Leaf) -eq 'Leopard' -and (Test-Path $antes)) {
     $creg = [pscustomobject]@{}
@@ -85,7 +84,7 @@ if (-not $Atualizacao -and $arrow -and (Test-Path $arrow)) {
     Set-Content -Encoding utf8 "$pkg\cursor\cursores.txt" $mapa
 }
 
-# ajustes deste PC (rodando por você, não pelo Claude: o AppData dele é outra cópia)
+# this PC's settings (running as you, not Claude: his AppData is another copy)
 if (-not $SemAjustes) {
     $cfg = Join-Path $env:APPDATA 'Shell'
     New-Item -ItemType Directory -Force "$pkg\ajustes" | Out-Null
@@ -94,8 +93,8 @@ if (-not $SemAjustes) {
     foreach ($f in $cfgs) {
         if (Test-Path "$cfg\$f") { Copy-Item "$cfg\$f" "$pkg\ajustes\$f" }
     }
-    # o que só vale neste PC: o valor antigo da barra do Windows nos outros monitores (o Shell devolveria o
-    # deste PC no outro) e o monitor do Dock (o nome do monitor é deste PC)
+    # what's only valid on this PC: old Windows taskbar value on other monitors (Shell would restore
+    # this PC's on the other) and Dock monitor (monitor name is this PC's)
     $aj = "$pkg\ajustes\ajustes.txt"
     if (Test-Path $aj) {
         $linhas = Get-Content $aj -Encoding utf8 | Where-Object { $_ -notmatch '^(barra_windows_monitores_antes|dock_monitor)=' }
@@ -104,18 +103,18 @@ if (-not $SemAjustes) {
 }
 
 Copy-Item "$root\instalador\*" $pkg
-Copy-Item "$root\LICENSE" "$pkg\LICENSE.txt"  # a licença vai junto com o pacote (não redistribuir)
-# o instalador único (instalar, atualizar, desinstalar), na raiz do pacote: é o que a pessoa abre
-if (Test-Path "$bin\WacOSSetup.exe") { Copy-Item "$bin\WacOSSetup.exe" "$pkg\WacOSSetup.exe" } else { Write-Host 'faltando: bin\WacOSSetup.exe' }
+Copy-Item "$root\LICENSE" "$pkg\LICENSE.txt"  # license goes with package (no redistribution)
+# single installer (install, update, uninstall), at package root: what the person opens
+if (Test-Path "$bin\WacOSSetup.exe") { Copy-Item "$bin\WacOSSetup.exe" "$pkg\WacOSSetup.exe" } else { Write-Host 'missing: bin\WacOSSetup.exe' }
 if (Test-Path $zip) { Remove-Item $zip }
 
-# nada do pacote leva o nome da conta do Windows (o /DEBUG gravava o caminho do .pdb no WacOSShell.exe):
-# procura em UTF-8 e UTF-16, sem diferenciar maiúsculas; ajustes\ fica de fora (é pessoal, o publicar.ps1 não leva)
-$latin1 = [Text.Encoding]::GetEncoding(28591)  # um byte = um caractere
+# nothing in package carries Windows account name (/DEBUG wrote .pdb path in WacOSShell.exe):
+# searches UTF-8 and UTF-16, case-insensitive; ajustes\ stays out (personal, publicar.ps1 doesn't take it)
+$latin1 = [Text.Encoding]::GetEncoding(28591)  # one byte = one char
 $marcas = foreach ($conta in @($env:USERNAME, (Split-Path $env:USERPROFILE -Leaf)) | Select-Object -Unique) {
     if ($conta) { $latin1.GetString([Text.Encoding]::UTF8.GetBytes($conta)); $latin1.GetString([Text.Encoding]::Unicode.GetBytes($conta)) }
 }
-if (-not $marcas) { throw 'checagem da conta: USERNAME e USERPROFILE vazios' }
+if (-not $marcas) { throw 'account check: USERNAME and USERPROFILE empty' }
 $raizPkg = (Get-Item $pkg).FullName
 $vazou = foreach ($arq in Get-ChildItem $pkg -Recurse -File -Force) {
     $rel = $arq.FullName.Substring($raizPkg.Length + 1)
@@ -125,8 +124,8 @@ $vazou = foreach ($arq in Get-ChildItem $pkg -Recurse -File -Force) {
 }
 if ($vazou) {
     Remove-Item $pkg -Recurse -Force
-    throw "pacote cancelado, o nome da conta do Windows aparece em: $($vazou -join ', ')"
+    throw "package cancelled, Windows account name appears in: $($vazou -join ', ')"
 }
 Compress-Archive -Path "$pkg\*" -DestinationPath $zip -CompressionLevel Optimal
 Remove-Item $pkg -Recurse -Force
-"Pronto: $zip ({0:N0} MB)" -f ((Get-Item $zip).Length / 1MB)
+"Done: $zip ({0:N0} MB)" -f ((Get-Item $zip).Length / 1MB)

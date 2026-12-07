@@ -1,7 +1,7 @@
-﻿# Registra o QuickTime Player (WacOSQuickTime.exe) como app de vídeo do usuário (HKCU): aparece em "Abrir com" e em
-# Ajustes > Aplicativos > Aplicativos padrão, onde o usuário escolhe o QuickTime como padrão (o Windows não deixa
-# um programa trocar o padrão sozinho). -Desfazer apaga tudo o que foi criado aqui.
-#   powershell -File tools\quicktime-registrar.ps1 [-Exe <caminho do WacOSQuickTime.exe>] [-Desfazer] [-AbrirAjustes]
+﻿# Registers QuickTime Player (WacOSQuickTime.exe) as user video app (HKCU): appears in "Open with" and in
+# Settings > Apps > Default apps, where user chooses QuickTime as default (Windows doesn't let
+# a program change the default on its own). -Desfazer deletes everything created here.
+#   powershell -File tools\quicktime-registrar.ps1 [-Exe <path to WacOSQuickTime.exe>] [-Desfazer] [-AbrirAjustes]
 param([string]$Exe = (Join-Path (Split-Path $PSScriptRoot -Parent) 'bin\WacOSQuickTime.exe'), [switch]$Desfazer, [switch]$AbrirAjustes)
 $ErrorActionPreference = 'Stop'
 $prog = 'SequoiaQuickTime.Video'
@@ -9,7 +9,7 @@ $exts = '.mp4', '.mov', '.m4v', '.mkv', '.avi', '.wmv', '.webm', '.mpg', '.mpeg'
 $cls = 'HKCU:\Software\Classes'
 $capKey = 'HKCU:\Software\SequoiaShell\QuickTime\Capabilities'
 $regName = 'WacOS QuickTime Player'
-$regAntigo = 'QuickTime Player (Sequoia)'  # nome das versões antigas
+$regAntigo = 'QuickTime Player (Sequoia)'  # old version name
 
 if ($Desfazer) {
     foreach ($e in $exts) { Remove-ItemProperty "$cls\$e\OpenWithProgids" -Name $prog -ErrorAction SilentlyContinue }
@@ -17,9 +17,9 @@ if ($Desfazer) {
     Remove-Item "$cls\Applications\WacOSQuickTime.exe" -Recurse -ErrorAction SilentlyContinue
     Remove-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name $regName, $regAntigo -ErrorAction SilentlyContinue
     Remove-Item 'HKCU:\Software\SequoiaShell\QuickTime' -Recurse -ErrorAction SilentlyContinue
-    "QuickTime: registro desfeito"
+    "QuickTime: registration undone"
 } else {
-    if (-not (Test-Path $Exe)) { throw "não achei $Exe" }
+    if (-not (Test-Path $Exe)) { throw "didn't find $Exe" }
     $cmd = "`"$Exe`" `"%1`""
     New-Item "$cls\$prog\shell\open\command" -Force | Out-Null
     Set-ItemProperty "$cls\$prog" -Name '(default)' -Value 'Movie'
@@ -36,20 +36,20 @@ if ($Desfazer) {
     Set-ItemProperty $capKey -Name 'ApplicationDescription' -Value 'WacOS QuickTime Player'
     Set-ItemProperty $capKey -Name 'ApplicationIcon' -Value "`"$Exe`",0"
     foreach ($e in $exts) {
-        # sem -Force numa chave que já existe: o New-Item -Force recria a chave e apagava os outros apps dela
+        # without -Force on existing key: New-Item -Force recreates key and erased other apps from it
         if (-not (Test-Path "$cls\$e\OpenWithProgids")) { New-Item "$cls\$e\OpenWithProgids" -Force | Out-Null }
         New-ItemProperty "$cls\$e\OpenWithProgids" -Name $prog -PropertyType None -Value ([byte[]]@()) -Force | Out-Null
         Set-ItemProperty "$cls\Applications\WacOSQuickTime.exe\SupportedTypes" -Name $e -Value ''
         Set-ItemProperty "$capKey\FileAssociations" -Name $e -Value $prog
     }
-    # idem: com -Force a chave era recriada e todos os apps registrados no Windows sumiam dela
+    # same: with -Force key was recreated and all apps registered in Windows disappeared from it
     if (-not (Test-Path 'HKCU:\Software\RegisteredApplications')) { New-Item 'HKCU:\Software\RegisteredApplications' -Force | Out-Null }
     Remove-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name $regAntigo -ErrorAction SilentlyContinue
     Set-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name $regName -Value 'Software\SequoiaShell\QuickTime\Capabilities'
-    "QuickTime registrado ($Exe)"
+    "QuickTime registered ($Exe)"
 }
-# avisa o Explorador que as associações mudaram
-# avisar o Explorador: pelo WacOSShell.exe (modo ajudante), sem C# embutido no script
+# notify Explorer that associations changed
+# notify Explorer: via WacOSShell.exe (helper mode), no embedded C# in script
 $ajudante = Join-Path $PSScriptRoot '..\bin\WacOSShell.exe'
 function AvisarIcones { if (Test-Path $ajudante) { Start-Process $ajudante -ArgumentList '--avisar-icones' -Wait } }
 AvisarIcones

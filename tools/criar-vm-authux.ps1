@@ -1,7 +1,7 @@
-﻿# Cria a VM de testes do AuthUX no Hyper-V (Geração 2, TPM virtual, Secure Boot) e confere o build da ISO.
-# Uso: powershell -ExecutionPolicy Bypass -File tools\criar-vm-authux.ps1   (pede administrador)
-# Desfazer: Remove-VM -Name AuthUX-Teste -Force; apagar a pasta %USERPROFILE%\Hyper-V\AuthUX-Teste
-# -Perfil: de quem chamou (elevado com outra conta, o USERPROFILE seria o do administrador)
+﻿# Creates AuthUX test VM in Hyper-V (Generation 2, virtual TPM, Secure Boot) and checks ISO build.
+# Usage: powershell -ExecutionPolicy Bypass -File tools\criar-vm-authux.ps1   (asks for admin)
+# Undo: Remove-VM -Name AuthUX-Teste -Force; delete folder %USERPROFILE%\Hyper-V\AuthUX-Teste
+# -Perfil: caller's profile (if elevated with another account, USERPROFILE would be admin's)
 param([switch]$Admin, [string]$Perfil = $env:USERPROFILE)
 $root = Split-Path $PSScriptRoot -Parent
 $out  = Join-Path $root 'docs\ultima-execucao-vm.txt'
@@ -18,15 +18,15 @@ if (-not $Admin) {
 
 $r = @()
 try {
-    # build da ISO (lê o install.wim/esd sem instalar nada)
+    # ISO build (reads install.wim/esd without installing anything)
     $m = Mount-DiskImage -ImagePath $iso -PassThru
     $l = ($m | Get-Volume).DriveLetter
     $img = Get-ChildItem "${l}:\sources" -Include install.wim, install.esd -Recurse | Select-Object -First 1
     $i = Get-WindowsImage -ImagePath $img.FullName -Index 1
-    $r += "ISO: $($i.ImageName)  versão $($i.Version)  idioma $($i.Languages -join ',')"
+    $r += "ISO: $($i.ImageName)  version $($i.Version)  language $($i.Languages -join ',')"
     Dismount-DiskImage -ImagePath $iso | Out-Null
 
-    if (Get-VM -Name $nome -ErrorAction SilentlyContinue) { throw "já existe uma VM chamada $nome" }
+    if (Get-VM -Name $nome -ErrorAction SilentlyContinue) { throw "VM named $nome already exists" }
     New-Item -ItemType Directory -Force $pasta | Out-Null
     $vm = New-VM -Name $nome -Generation 2 -MemoryStartupBytes 8GB -Path "$Perfil\Hyper-V" `
                  -NewVHDPath "$pasta\disco.vhdx" -NewVHDSizeBytes 80GB -SwitchName 'Default Switch'
@@ -37,13 +37,13 @@ try {
     $dvd = Add-VMDvdDrive -VM $vm -Path $iso -Passthru
     Set-VMFirmware -VM $vm -FirstBootDevice $dvd
     Set-VMVideo -VM $vm -HorizontalResolution 1920 -VerticalResolution 1080 -ResolutionType Single -ErrorAction SilentlyContinue
-    $r += "VM $nome criada: Geração 2, 4 vCPU, 8 GB, disco 80 GB (dinâmico) em $pasta, TPM virtual, Secure Boot, rede Default Switch"
+    $r += "VM $nome created: Generation 2, 4 vCPU, 8 GB, 80 GB disk (dynamic) at $pasta, virtual TPM, Secure Boot, Default Switch network"
 
-    $pastaLog = "%USERPROFILE%\Hyper-V\$nome"  # o registro vai para o GitHub: sem o nome da conta
+    $pastaLog = "%USERPROFILE%\Hyper-V\$nome"  # log goes to GitHub: no account name
     $agora = Get-Date -Format 'yyyy-MM-dd HH:mm'
-    Add-Content $log -Encoding utf8 ("`r`n[$agora] VM de testes do AuthUX criada no Hyper-V (tools\criar-vm-authux.ps1, como administrador): $nome em $pastaLog, ISO 26200.9711 do UUP dump. Desfazer: Remove-VM -Name $nome -Force e apagar a pasta $pastaLog.")
+    Add-Content $log -Encoding utf8 ("`r`n[$agora] AuthUX test VM created in Hyper-V (tools\criar-vm-authux.ps1, as admin): $nome at $pastaLog, ISO 26200.9711 from UUP dump. Undo: Remove-VM -Name $nome -Force and delete folder $pastaLog.")
     ("ok`r`n" + ($r -join "`r`n")) | Set-Content $out -Encoding utf8
 } catch {
-    ("erro: $($_.Exception.Message)`r`n" + ($r -join "`r`n")) | Set-Content $out -Encoding utf8
+    ("error: $($_.Exception.Message)`r`n" + ($r -join "`r`n")) | Set-Content $out -Encoding utf8
     exit 1
 }

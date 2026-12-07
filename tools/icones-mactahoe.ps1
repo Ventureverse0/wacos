@@ -1,22 +1,21 @@
-# Monta icones\tahoe a partir do tema MacTahoe (github.com/vinceliuice/MacTahoe-icon-theme, GPL-3.0).
-# O tema e de Linux (SVG, nomes do freedesktop); aqui cada icone vira um PNG de 512 px com o nome que o
-# Shell procura (o mesmo do pacote Sequoia: "Finder", "Settings", "folder downloads", "trashempty@2x"...).
-# Uso pessoal: os icones sao do autor do tema (ver CREDITOS.txt gerado na pasta).
-#   powershell -File tools\icones-mactahoe.ps1 -Tema <pasta MacTahoe-icon-theme-main descompactada>
+# Builds icones\tahoe from MacTahoe theme (github.com/vinceliuice/MacTahoe-icon-theme, GPL-3.0).
+# The theme is Linux (SVG, freedesktop names); here each icon becomes a 512 px PNG with the name
+# that Shell looks for (same as Sequoia package: "Finder", "Settings", "folder downloads", "trashempty@2x"...).
+# Personal use: icons are from theme author (see CREDITOS.txt generated in folder).
+#   powershell -File tools\icones-mactahoe.ps1 -Tema <unzipped MacTahoe-icon-theme-main folder>
 param(
     [Parameter(Mandatory = $true)][string]$Tema,
     [string]$Pasta = (Join-Path (Split-Path $PSScriptRoot -Parent) "icones\tahoe"),
     [int]$Tamanho = 512,
-    # o desenho dos ícones de app do MacTahoe ocupa 87% da imagem; o Shell foi calibrado com os 80% do pacote
-    # Sequoia (Dock, Launchpad, Alt+Tab): 0,92 deixa o desenho nos mesmos 80%. Pastas e Lixeira ficam inteiras.
+    # MacTahoe app icon drawing occupies 87% of image; Shell was calibrated with Sequoia package's 80% (Dock, Launchpad, Alt+Tab): 0.92 keeps drawing at same 80%. Folders and Trash stay full.
     [double]$EscalaApps = 0.92
 )
 $ErrorActionPreference = "Stop"
 $svg2png = Join-Path (Split-Path $PSScriptRoot -Parent) "bin\ferramentas\svg2png.exe"
-if (-not (Test-Path $svg2png)) { throw "Falta bin\ferramentas\svg2png.exe (cl src\tools\svg2png.cpp)" }
+if (-not (Test-Path $svg2png)) { throw "Missing bin\ferramentas\svg2png.exe (cl src\tools\svg2png.cpp)" }
 New-Item -ItemType Directory -Force $Pasta | Out-Null
 
-# nome no Shell -> nomes no tema (o primeiro que existir)
+# Shell name -> theme names (first that exists)
 $mapa = [ordered]@{
     "Finder"            = "nautilus", "org.gnome.Nautilus", "system-file-manager"
     "Settings"          = "gnome-control-center", "org.gnome.Settings", "preferences-system", "systemsettings"
@@ -68,7 +67,7 @@ $dirs = foreach ($d in "src\apps\scalable", "links\apps\scalable", "src\places\s
     $p = Join-Path $Tema $d; if (Test-Path $p) { $p }
 }
 
-# no zip do GitHub os links simbolicos viram arquivos de texto com o caminho do alvo
+# in GitHub zip symbolic links become text files with target path
 function Resolver([string]$f, [int]$n = 0) {
     if ($n -gt 6 -or -not (Test-Path $f)) { return $null }
     $len = (Get-Item $f).Length
@@ -76,7 +75,7 @@ function Resolver([string]$f, [int]$n = 0) {
         $t = ([IO.File]::ReadAllText($f)).Trim()
         if (-not $t.StartsWith("<")) {
             $prox = Join-Path (Split-Path $f) $t
-            if (-not (Test-Path $prox)) {  # o alvo costuma estar em src\..., e o link em links\...
+            if (-not (Test-Path $prox)) {  # target usually in src\..., link in links\...
                 foreach ($d in $dirs) { $c = Join-Path $d (Split-Path $t -Leaf); if (Test-Path $c) { $prox = $c; break } }
             }
             return Resolver $prox ($n + 1)
@@ -86,7 +85,7 @@ function Resolver([string]$f, [int]$n = 0) {
 }
 
 $ok = 0; $faltam = @()
-$cred = @("Icones do tema MacTahoe de vinceliuice (https://github.com/vinceliuice/MacTahoe-icon-theme), GPL-3.0.", "Convertidos de SVG para PNG ($Tamanho px) por tools\icones-mactahoe.ps1. Uso pessoal.", "")
+$cred = @("Icons from MacTahoe theme by vinceliuice (https://github.com/vinceliuice/MacTahoe-icon-theme), GPL-3.0.", "Converted from SVG to PNG ($Tamanho px) by tools\icones-mactahoe.ps1. Personal use.", "")
 foreach ($alvo in $mapa.Keys) {
     $src = $null
     foreach ($nome in $mapa[$alvo]) {
@@ -97,8 +96,8 @@ foreach ($alvo in $mapa.Keys) {
     $out = Join-Path $Pasta ($alvo + ".png")
     $k = if ($alvo -like "folder *" -or $alvo -like "trash*") { 1 } else { $EscalaApps }
     & $svg2png $src $out $Tamanho $k
-    if ($LASTEXITCODE -eq 0) { $ok++; $cred += "$alvo`t$(Split-Path $src -Leaf)" } else { $faltam += "$alvo (SVG nao desenhou)" }
+    if ($LASTEXITCODE -eq 0) { $ok++; $cred += "$alvo`t$(Split-Path $src -Leaf)" } else { $faltam += "$alvo (SVG didn't render)" }
 }
 Set-Content -Encoding UTF8 (Join-Path $Pasta "CREDITOS.txt") $cred
-Write-Output "convertidos: $ok"
-if ($faltam) { Write-Output ("sem icone no tema: " + ($faltam -join ", ")) }
+Write-Output "converted: $ok"
+if ($faltam) { Write-Output ("missing from theme: " + ($faltam -join ", ")) }

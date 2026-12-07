@@ -1,5 +1,5 @@
-﻿# Digita um texto no teclado virtual da VM (Hyper-V Msvm_Keyboard) e, com -Enter, aperta Enter. Só afeta a VM.
-# Uso: tools\vm-digitar.ps1 -Texto "comando" [-Enter] [-Nome AuthUX-Teste]   (pede administrador)
+﻿# Types text on VM's virtual keyboard (Hyper-V Msvm_Keyboard) and with -Enter presses Enter. Only affects VM.
+# Usage: tools\vm-digitar.ps1 -Texto "command" [-Enter] [-Nome AuthUX-Teste]   (asks for admin)
 param([switch]$Admin, [string]$Texto = '', [switch]$Enter, [string]$Nome = 'AuthUX-Teste', [string]$Teclas = '', [string]$Combo = '', [string]$Clique = '')
 $root = Split-Path $PSScriptRoot -Parent
 $out  = Join-Path $root 'docs\ultima-execucao-vm.txt'
@@ -25,9 +25,9 @@ try {
     if ($Texto -eq 'CTRLALTDEL') { Invoke-CimMethod -InputObject $kb -MethodName TypeCtrlAltDel | ForEach-Object { $log += "ctrl+alt+del -> $($_.ReturnValue)" }; $Texto = '' }
     if ($kClique.Count -eq 2) {
         $ms = Get-CimInstance -Namespace $ns -ClassName Msvm_SyntheticMouse | Where-Object SystemName -eq $vm.Name; $log += "mouse=$([bool]$ms)"
-        Invoke-CimMethod -InputObject $ms -MethodName SetAbsolutePosition -Arguments @{ horizontalPosition = $kClique[0]; verticalPosition = $kClique[1] } | ForEach-Object { $log += "posicao -> $($_.ReturnValue)" }
+        Invoke-CimMethod -InputObject $ms -MethodName SetAbsolutePosition -Arguments @{ horizontalPosition = $kClique[0]; verticalPosition = $kClique[1] } | ForEach-Object { $log += "position -> $($_.ReturnValue)" }
         Start-Sleep -Milliseconds 300
-        Invoke-CimMethod -InputObject $ms -MethodName ClickButton -Arguments @{ buttonIndex = 1 } | ForEach-Object { $log += "clique -> $($_.ReturnValue)" }
+        Invoke-CimMethod -InputObject $ms -MethodName ClickButton -Arguments @{ buttonIndex = 1 } | ForEach-Object { $log += "click -> $($_.ReturnValue)" }
         Start-Sleep -Milliseconds 800
     }
     if ($kCombo.Count) {
@@ -37,7 +37,7 @@ try {
         Start-Sleep -Milliseconds 1500
     }
     if ($Texto) { $r = Invoke-CimMethod -InputObject $kb -MethodName TypeText -Arguments @{ asciiText = $Texto } }
-    foreach ($t in $kTeclas) { Invoke-CimMethod -InputObject $kb -MethodName TypeKey -Arguments @{ keyCode = $t } | ForEach-Object { $log += "tecla $t -> $($_.ReturnValue)" }; Start-Sleep -Milliseconds 150 }
+    foreach ($t in $kTeclas) { Invoke-CimMethod -InputObject $kb -MethodName TypeKey -Arguments @{ keyCode = $t } | ForEach-Object { $log += "key $t -> $($_.ReturnValue)" }; Start-Sleep -Milliseconds 150 }
     if ($Enter) { Invoke-CimMethod -InputObject $kb -MethodName TypeKey -Arguments @{ keyCode = 13 } | Out-Null }
     ("ok $($r.ReturnValue) " + ($log -join "; ")) | Set-Content $out -Encoding utf8
-} catch { "erro: $($_.Exception.Message)" | Set-Content $out -Encoding utf8; exit 1 }
+} catch { "error: $($_.Exception.Message)" | Set-Content $out -Encoding utf8; exit 1 }

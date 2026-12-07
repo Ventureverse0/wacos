@@ -1,5 +1,5 @@
-﻿# Roda DENTRO da VM, na sessão aberta (como administrador). Executa vm-windows-mac-dentro.ps1 e mostra um resumo no Bloco de Notas.
-# Uso na VM: powershell -EP Bypass -File C:\SequoiaMac\rodar.ps1 aplicar|desfazer|estado
+﻿# Runs INSIDE VM, in open session (as admin). Runs vm-windows-mac-dentro.ps1 and shows summary in Notepad.
+# Usage in VM: powershell -EP Bypass -File C:\SequoiaMac\rodar.ps1 aplicar|desfazer|estado
 param([string]$Acao = 'aplicar')
 $r = & C:\SequoiaMac\vm-windows-mac-dentro.ps1 -Acao $Acao *>&1 | ForEach-Object { "$_" }
 $r | Set-Content "C:\SequoiaMac\resultado-$Acao.txt" -Encoding utf8

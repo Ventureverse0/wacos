@@ -1,4 +1,4 @@
-# Salva uma foto da tela da VM AuthUX-Teste em docs\vm-tela.png (só lê; pede administrador).
+# Saves a screenshot of AuthUX-Teste VM screen to docs\vm-tela.png (read-only; asks for admin).
 param([switch]$Admin, [string]$Nome = 'AuthUX-Teste')
 $root = Split-Path $PSScriptRoot -Parent
 $png  = Join-Path $root 'docs\vm-tela.png'

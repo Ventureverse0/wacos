@@ -1,5 +1,5 @@
-﻿# Roda DENTRO da VM (C:\SequoiaMac\authux-mac.ps1), como administrador.
-# Troca o System32\AuthUX.dll (logon do Windows 7) pela versão estilo Mac (C:\SequoiaMac\AuthUX-mac.dll), guardando o original.
+﻿# Runs INSIDE VM (C:\SequoiaMac\authux-mac.ps1), as administrator.
+# Swaps System32\AuthUX.dll (Windows 7 logon) for Mac-style version (C:\SequoiaMac\AuthUX-mac.dll), saving original.
 #   aplicar | desfazer
 param([string]$Acao = 'aplicar')
 $dll = "$env:WINDIR\System32\AuthUX.dll"
@@ -12,18 +12,18 @@ function Gravar($src) {
         $velho = "$dll.$([DateTime]::Now.Ticks).old"
         Rename-Item $dll $velho -ErrorAction Stop
         Copy-Item $src $dll -Force -ErrorAction Stop
-        $out.Add("o antigo estava em uso: renomeado para $velho")
+        $out.Add("old was in use: renamed to $velho")
     }
 }
 try {
     if ($Acao -eq 'aplicar') {
-        if (-not (Test-Path $orig)) { Copy-Item $dll $orig; $out.Add("original guardado em $orig") }
+        if (-not (Test-Path $orig)) { Copy-Item $dll $orig; $out.Add("original saved to $orig") }
         Gravar 'C:\SequoiaMac\AuthUX-mac.dll'
-        $out.Add('AuthUX estilo Mac instalado')
+        $out.Add('Mac-style AuthUX installed')
     } else {
-        if (Test-Path $orig) { Gravar $orig; $out.Add('AuthUX do Windows 7 devolvido') } else { $out.Add('sem original guardado') }
+        if (Test-Path $orig) { Gravar $orig; $out.Add('Windows 7 AuthUX restored') } else { $out.Add('no original saved') }
     }
-    # arquivos do driver NVIDIA trazidos do PC (GPU-P): C:\SequoiaMac\nv -> System32/SysWOW64
+    # NVIDIA driver files brought from PC (GPU-P): C:\SequoiaMac\nv -> System32/SysWOW64
     foreach ($dir in 'System32', 'SysWOW64') {
         $src = "C:\SequoiaMac\nv\$dir"
         if (Test-Path $src) {
@@ -32,18 +32,18 @@ try {
                 $dst = "$env:WINDIR\$dir\$($f.Name)"
                 if (-not (Test-Path $dst)) { Copy-Item $f.FullName $dst -Force -ErrorAction SilentlyContinue; $k++ }
             }
-            $out.Add("driver NVIDIA: $k arquivos novos em $dir")
+            $out.Add("NVIDIA driver: $k new files in $dir")
         }
     }
-    # papel dinâmico do Tahoe (vídeo + 1º quadro), claro e escuro
+    # dynamic Tahoe wallpaper (video + 1st frame), light and dark
     if (Test-Path C:\SequoiaMac\tahoe) {
         $dst = "$env:WINDIR\Web\Screen\macOS"
         New-Item -ItemType Directory -Force $dst | Out-Null
         Copy-Item C:\SequoiaMac\tahoe\* $dst -Force
-        $out.Add("papel dinâmico em $dst: " + ((Get-ChildItem $dst -Filter 'tahoe-*' | ForEach-Object Name) -join ', '))
+        $out.Add("dynamic wallpaper in $dst: " + ((Get-ChildItem $dst -Filter 'tahoe-*' | ForEach-Object Name) -join ', '))
     }
     $f = Get-Item $dll
     $out.Add("System32\AuthUX.dll: $($f.Length) bytes, $($f.LastWriteTime)")
-} catch { $out.Add("erro: $($_.Exception.Message)") }
+} catch { $out.Add("error: $($_.Exception.Message)") }
 $out | Set-Content C:\SequoiaMac\resumo.txt -Encoding utf8
 Start-Process notepad.exe C:\SequoiaMac\resumo.txt

@@ -1,5 +1,5 @@
-﻿# Roda DENTRO da VM (C:\SequoiaMac\gpu.ps1): estado das placas de vídeo e o fim do log do AuthUX Mac (sem as teclas).
-$l = Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) - $($_.Status) - código $($_.ConfigManagerErrorCode)" }
+﻿# Runs INSIDE VM (C:\SequoiaMac\gpu.ps1): video adapter status and end of Mac AuthUX log (without keys).
+$l = Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) - $($_.Status) - code $($_.ConfigManagerErrorCode)" }
 $l += ''
 $l += Get-ChildItem "$env:WINDIR\Web\Screen\macOS" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)  $($_.Length)" }
 $l += ''

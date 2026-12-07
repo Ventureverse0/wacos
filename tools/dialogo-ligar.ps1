@@ -1,7 +1,7 @@
-# Liga a janela de Abrir/Salvar no estilo Mac (DialogoMac.dll) só para o usuário atual (HKCU),
-# para programas de 64 bits (DialogoMac.dll) e de 32 bits (DialogoMac32.dll).
-# Só os programas listados em %APPDATA%\Shell\dialogo.txt usam o Finder ("*" = todos); os outros
-# recebem o diálogo original do Windows. Desfazer: tools\dialogo-desligar.ps1
+# Enables Mac-style Open/Save dialog (DialogoMac.dll) for current user only (HKCU),
+# for 64-bit programs (DialogoMac.dll) and 32-bit programs (DialogoMac32.dll).
+# Only programs listed in %APPDATA%\Shell\dialogo.txt use the Finder ("*" = all); others
+# get the original Windows dialog. Undo: tools\dialogo-desligar.ps1
 $bin = (Resolve-Path "$PSScriptRoot\..\bin").Path
 $alvos = @(@{ raiz = 'HKCU:\Software\Classes\CLSID'; dll = "$bin\DialogoMac.dll" })
 if (Test-Path "$bin\DialogoMac32.dll") { $alvos += @{ raiz = 'HKCU:\Software\Classes\WOW6432Node\CLSID'; dll = "$bin\DialogoMac32.dll" } }
@@ -15,4 +15,4 @@ foreach ($a in $alvos) {
 }
 $lista = Join-Path $env:APPDATA 'Shell\dialogo.txt'
 if (-not (Test-Path $lista)) { New-Item -ItemType Directory -Force (Split-Path $lista) | Out-Null; Set-Content -Encoding utf8 $lista "dialogoteste.exe" }
-"Ligado ($($alvos.Count) arquitetura(s)). Programas na lista ($lista):"; Get-Content $lista
+"Enabled ($($alvos.Count) architecture(s)). Programs in list ($lista):"; Get-Content $lista
