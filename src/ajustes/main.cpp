@@ -252,6 +252,52 @@ void aj::SetSetting(const wchar_t* key, const std::wstring& v) {
     if (wcscmp(key, L"tema") == 0 || wcscmp(key, L"destaque") == 0) { g_dark = ReadDark(); }
 }
 
+void aj::SetSettingsBatch(const std::vector<std::pair<std::wstring, std::wstring>>& values) {
+    if (values.empty()) return;
+    std::vector<wchar_t> payload;
+    for (const auto& [key, value] : values) {
+        if (key.empty() || key.size() > 127 || key.find(L'\0') != std::wstring::npos || value.find(L'\0') != std::wstring::npos ||
+            key.find_first_of(L"\r\n") != std::wstring::npos || value.find_first_of(L"\r\n") != std::wstring::npos) return;
+        payload.insert(payload.end(), key.begin(), key.end());
+        payload.push_back(L'\0');
+        payload.insert(payload.end(), value.begin(), value.end());
+        payload.push_back(L'\0');
+    }
+    payload.push_back(L'\0');
+    if (payload.size() > 32768) return;
+
+    LoadSettings();
+    auto previousSettings = g_settings;
+    for (const auto& [key, value] : values) g_settings[key] = value;
+    if (!ajarq::Gravar(g_settingsPath, g_settings)) {
+        g_settings = std::move(previousSettings);
+        MessageBoxW(g_hwnd, L"WacOS could not save the selected wallpaper settings.", L"System Settings", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    auto notify = [](std::vector<wchar_t> data) {
+        HWND sh = FindWindowExW(HWND_MESSAGE, nullptr, L"ShellMensagens", nullptr);
+        if (!sh) sh = FindWindowW(L"ShellMensagens", nullptr);
+        if (!sh) sh = FindWindowW(nullptr, L"ShellMensagens");
+        if (!sh) return;
+        COPYDATASTRUCT cd{ 0x534A4241, (DWORD)(data.size() * sizeof(wchar_t)), data.data() };
+        DWORD_PTR r = 0;
+        bool sent = false;
+        for (int attempt = 0; attempt < 4 && IsWindow(sh); attempt++) {
+            if (SendMessageTimeoutW(sh, WM_COPYDATA, (WPARAM)g_hwnd, (LPARAM)&cd, SMTO_ABORTIFHUNG, 1000, &r) && r) { sent = true; break; }
+            Sleep(100);
+        }
+        if (!sent) {
+            static UINT msg = RegisterWindowMessageW(L"ShellAjustesMudaram");
+            PostMessageW(sh, msg, 0, 0);
+        }
+    };
+    try {
+        std::thread worker([notify, data = payload]() mutable { notify(std::move(data)); });
+        worker.detach();
+    } catch (...) { notify(std::move(payload)); }
+}
+
 void aj::NaInterface(std::function<void()> f) {
     auto* p = new std::function<void()>(std::move(f));
     if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP_NA_INTERFACE, 0, (LPARAM)p)) delete p;

@@ -871,6 +871,7 @@ void DrawIcons(ID2D1RenderTarget* rt) {
 // de outro programa ali dentro, a mesa vira transparente (janela em camadas, alfa por pixel): só os ícones, sobre
 // um fundo de alfa 1/255 (invisível, mas ainda recebe os cliques da mesa: seleção, botão direito, arrastar).
 bool g_live;
+bool g_nativeGpu;
 // Papel de parede animado: o papel de parede é uma janela de outro programa atrás da mesa transparente, então o
 // brilho é medido na tela de verdade, atrás do nome. BitBlt da tela sem CAPTUREBLT não inclui janelas em camadas, e a
 // mesa transparente é uma: sai o papel de parede sem os nossos ícones. A cópia da tela espera o DWM e a placa de
@@ -937,7 +938,7 @@ void RefreshLiveLabels();  // abaixo, depois do LabelBox
 // de parede atrás do nome: se for claro, o nome sai escuro. No papel de parede animado o papel de parede não está na
 // mesa: vale a medida da tela (acima).
 bool LabelOnLight(const D2D1_RECT_F& lb) {
-    if (g_live || papelanim::Ativo()) { auto it = g_liveLight.find(LabelKey(lb)); return it != g_liveLight.end() && it->second; }
+    if (g_live || g_nativeGpu || papelanim::Ativo()) { auto it = g_liveLight.find(LabelKey(lb)); return it != g_liveLight.end() && it->second; }
     Mon* p = Primary();
     if (!p || !p->wallDC || !p->wall) return false;
     static HDC dc = nullptr; static HBITMAP bmp = nullptr; static BYTE* bits = nullptr;
@@ -999,7 +1000,7 @@ void PaintLayered(Mon& m) {
 // no transparente cada desenho é a tela inteira (CPU): no máximo ~60 por segundo (o retângulo de seleção pedia um
 // por movimento do mouse); o que chega antes espera um temporizador curto
 void Invalidate(Mon& m) {
-    if (!g_live) { InvalidateRect(m.h, nullptr, FALSE); return; }
+    if (!g_live && !g_nativeGpu) { InvalidateRect(m.h, nullptr, FALSE); return; }
     static DWORD last;
     DWORD now = GetTickCount();
     if (now - last < 15) { SetTimer(m.h, 77, 16, nullptr); return; }
@@ -1051,35 +1052,55 @@ int RestoreExplorerIcons() {  // também roda no vigia (outro processo): sem Log
     return n;
 }
 
+void NativeGpuMode(bool on, bool force = false) {
+    if (on == g_nativeGpu && !force) return;
+    g_nativeGpu = on;
+    for (auto& m : g_mons) {
+        LONG ex = GetWindowLongW(m.h, GWL_EXSTYLE);
+        SetWindowLongW(m.h, GWL_EXSTYLE, (on || g_live) ? (ex | WS_EX_LAYERED) : (ex & ~WS_EX_LAYERED));
+        HWND video = papelanim::JanelaGPU(m.h);
+        if (on && !g_live && video) {
+            HWND desk = TopExplorerDesk();
+            SetWindowPos(video, desk ? desk : HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(m.h, video, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        } else if (video) {
+            ShowWindow(video, SW_HIDE);
+        }
+        if (on || g_live) PaintLayered(m);
+        else {
+            if (m.rt) m.rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT);
+            RedrawWindow(m.h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        }
+    }
+    papelanim::MostrarGPU(on && !g_live);
+}
+
 void SetLive(bool on) {
     if (on == g_live) {
         // o Explorador pode recriar a mesa com o modo animado ligado: a lista nova nasce visível
         if (on && HideExplorerIcons()) Log(L"mesa: ícones da mesa do Explorador escondidos de novo (mesa recriada)");
+        if (on) { papelanim::MostrarGPU(false); NativeGpuMode(g_nativeGpu, true); }
         return;
     }
     g_live = on;
     papelanim::DefinirPausa(papelanim::PausaOutroPapel, on);  // com papel de parede de terceiros, o nosso para
     if (on) { if (HideExplorerIcons()) Log(L"mesa: ícones da mesa do Explorador escondidos (papel de parede animado)"); }
     else if (RestoreExplorerIcons()) Log(L"mesa: ícones da mesa do Explorador de volta");
-    for (auto& m : g_mons) {
-        LONG ex = GetWindowLongW(m.h, GWL_EXSTYLE);
-        SetWindowLongW(m.h, GWL_EXSTYLE, on ? (ex | WS_EX_LAYERED) : (ex & ~WS_EX_LAYERED));
-        if (on) PaintLayered(m);
-        else { if (m.rt) m.rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT); RedrawWindow(m.h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN); }
-    }
+    NativeGpuMode(g_nativeGpu, true);
     RefreshLiveLabels();  // já em camadas: a medida da tela não pega a própria mesa (desligado: só limpa)
     Log(L"mesa: papel de parede animado %ls", on ? L"detectado: a mesa fica transparente (só os ícones)" : L"saiu: a mesa volta a desenhar o papel de parede");
 }
 
 void Paint(Mon& m) {
-    if (g_live) { ValidateRect(m.h, nullptr); PaintLayered(m); return; }
+    if (g_live || g_nativeGpu) { ValidateRect(m.h, nullptr); PaintLayered(m); return; }
     PAINTSTRUCT ps; HDC dc = BeginPaint(m.h, &ps);
     int W = m.r.right - m.r.left, H = m.r.bottom - m.r.top;
     if (m.bufDC && m.wallDC) {
         RECT u = ps.rcPaint;
-        BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
-        // o vídeo do papel de parede animado vai no mesmo DIB, embaixo dos ícones (o resto do desenho não muda)
-        if (papelanim::Ativo()) papelanim::Desenhar(m.bufDC, W, H, &u);
+        // O vídeo em escala de cobertura substitui o papel estático; sem quadro, mantém o fundo de reserva.
+        bool quadroVideo = papelanim::Ativo() && papelanim::Desenhar(m.bufDC, W, H, &u);
+        if (!quadroVideo)
+            BitBlt(m.bufDC, u.left, u.top, u.right - u.left, u.bottom - u.top, m.wallDC, u.left, u.top, SRCCOPY);
         if (m.primary && m.rt) {
             // o desenho só no pedaço que mudou: ligado à tela inteira, o EndDraw copiava a tela toda a cada movimento
             // do mouse (o retângulo de seleção travava em telas grandes; Reddit, 21/11/2026)
@@ -1310,7 +1331,12 @@ void Reposition(POINT client) {
     std::set<std::pair<int, int>> taken;
     for (auto& it : g_items) if (!it.sel && it.col >= 0) taken.insert({ it.col, it.row });
     std::vector<int> moving = Selected();
-    std::sort(moving.begin(), moving.end(), [](int a, int b) { return a == g_dragAnchor ? true : b == g_dragAnchor ? false : a < b; });
+    std::sort(moving.begin(), moving.end(), [](int a, int b) {
+        if (a == b) return false;
+        if (a == g_dragAnchor) return true;
+        if (b == g_dragAnchor) return false;
+        return a < b;
+    });
     for (int i : moving) {
         auto& it = g_items[i];
         int c = std::clamp(it.col + dc, 0, C - 1), r = std::clamp(it.row + dr, 0, R - 1);
@@ -1536,12 +1562,14 @@ LRESULT CALLBACK DeskProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: if (mon) Paint(*mon); else ValidateRect(h, nullptr); return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_TIMER: if (w == 77) { KillTimer(h, 77); if (mon && g_live) PaintLayered(*mon); return 0; } break;
+    case WM_TIMER: if (w == 77) { KillTimer(h, 77); if (mon && (g_live || g_nativeGpu)) PaintLayered(*mon); return 0; } break;
     case WM_WINDOWPOSCHANGING: {  // sempre no fundo, como a mesa do Windows
         auto* wp = (WINDOWPOS*)l;
         if (!(wp->flags & SWP_NOZORDER)) {
-            wp->hwndInsertAfter = HWND_BOTTOM;
-            if (g_fundo)  // Explorador no fundo: logo acima da mesa dele (abaixo de todas as janelas)
+            HWND video = (!g_live && g_nativeGpu) ? papelanim::JanelaGPU(h) : nullptr;
+            if (video) wp->hwndInsertAfter = video;
+            else wp->hwndInsertAfter = HWND_BOTTOM;
+            if (!video && g_fundo)  // Explorador no fundo: logo acima da mesa dele (abaixo de todas as janelas)
                 if (HWND ed = TopExplorerDesk()) {
                     HWND above = GetWindow(ed, GW_HWNDPREV);
                     if (above == h) wp->flags |= SWP_NOZORDER;
@@ -1737,7 +1765,9 @@ bool DeskExists() { return !g_mons.empty(); }
 
 void DestroyDesk() {
     if (!DeskExists()) return;
+    NativeGpuMode(false, true);
     papelanim::Parar();  // solta a thread, o Media Foundation e os quadros antes de fechar as janelas
+    papelanim::EncerrarGPU();
     if (g_edit) EndEdit(false);
     StopWatch();
     g_iconGen++;
@@ -1812,7 +1842,10 @@ void CreateDesk() {
     LoadPositions();
     Reload();
     StartWatch();
-    papelanim::Iniciar(g_ctl);  // papel de parede animado próprio (se ligado nos Ajustes)
+    std::vector<papelanim::MonitorGPU> monitoresGpu;
+    monitoresGpu.reserve(g_mons.size());
+    for (const auto& m : g_mons) monitoresGpu.push_back({ m.h, m.r });
+    papelanim::Iniciar(g_ctl, monitoresGpu.data(), monitoresGpu.size());  // o backend GPU é tentado antes do RGB32
     Log(L"mesa: janelas da mesa criadas (%zu monitor(es), %zu ícones)", g_mons.size(), g_items.size());
 }
 
@@ -1861,14 +1894,15 @@ bool AnyUwpWindow() {
 // acima), lê o que ela já mediu e redesenha se alguma cor mudou. Nada de cópia da tela aqui (thread da interface).
 void RefreshLiveLabels() {
     Mon* p = Primary();
-    bool video = !g_live && papelanim::Ativo();
-    if ((!g_live && !video) || !p) {
+    bool videoCpu = !g_live && !g_nativeGpu && papelanim::Ativo();
+    bool transparent = g_live || g_nativeGpu;
+    if ((!transparent && !videoCpu) || !p) {
         g_lsRodando = false;
         g_liveLight.clear();
         std::lock_guard<std::mutex> l(g_lsMx); g_lsPedido.clear();
         return;
     }
-    if (video) {
+    if (videoCpu) {
         // papel de parede animado nosso: o brilho vem do quadro do vídeo (a mesa não está em camadas); mede no
         // máximo a cada ~500 ms para o nome dos ícones acompanhar cenas claras e escuras
         static DWORD ultimo;
@@ -1893,6 +1927,10 @@ void RefreshLiveLabels() {
         if (mudou) Redraw();
         return;
     }
+    static DWORD ultimoPedido;
+    DWORD agora = GetTickCount();
+    if (ultimoPedido && agora - ultimoPedido < 500) return;
+    ultimoPedido = agora;
     std::vector<LiveLabel> pedido;
     for (auto& it : g_items) {
         if (it.col < 0 && it.row < 0) continue;  // ainda sem lugar na mesa
@@ -2125,7 +2163,15 @@ LRESULT CALLBACK CtlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_MS_ICONS: TakeIcons(); return 0;
     case WM_MS_WALLNOW: if (DeskExists()) { Log(L"mesa: papel de parede escolhido no Ajustes; mostrando já"); LoadWallpapers(); } return 0;
     case papelanim::WM_QUADRO: {  // a thread do vídeo tem um quadro novo: pinta as mesas e remede a cor dos nomes
+        if (!papelanim::NotificacaoAtual((UINT_PTR)w)) return 0;
+        if (papelanim::QuadroGPU()) {
+            if (!papelanim::QuadroVisto((UINT_PTR)w)) return 0;
+            NativeGpuMode(true);
+            RefreshLiveLabels();
+            return 0;
+        }
         if (!papelanim::QuadroVisto((UINT_PTR)w)) return 0;
+        NativeGpuMode(false);
         for (auto& mm : g_mons) Invalidate(mm);
         RefreshLiveLabels();
         return 0;
@@ -2133,10 +2179,14 @@ LRESULT CALLBACK CtlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case papelanim::WM_PAROU: {  // parou sem quadro (desligado, arquivo inválido ou erro): volta o papel de parede
         if (!papelanim::NotificacaoAtual((UINT_PTR)w)) return 0;
         if (l && papelanim::RestaurarUltimoBom((UINT_PTR)w)) return 0;
+        NativeGpuMode(false);
         for (auto& mm : g_mons) Invalidate(mm);
         RefreshLiveLabels();
         return 0;
     }
+    case papelanim::WM_TRABALHO_TERMINOU:
+        papelanim::TrabalhoTerminado();
+        return 0;
     case WM_POWERBROADCAST:
         if (w == PBT_POWERSETTINGCHANGE && l) {
             auto* ps = (POWERBROADCAST_SETTING*)l;
@@ -2448,6 +2498,8 @@ void mesa::Stop(bool restartExplorer) {
     if (g_ctl) KillTimer(g_ctl, 1);
     if (!restartExplorer) {  // caiu / fim da sessão: só o que é seguro aqui; o vigia abre o Explorador
         papelanim::Parar();  // solta a decodificação (a sessão está acabando)
+        papelanim::EncerrarGPU();
+        papelanim::AguardarEncerramento();
         SoltarAvisos();
         if (g_minChanged) { SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(g_origMin), &g_origMin, 0); g_minChanged = false; }
         if (g_live) RestoreExplorerIcons();
@@ -2456,6 +2508,7 @@ void mesa::Stop(bool restartExplorer) {
     if (g_endEvent) SetEvent(g_endEvent);  // saída normal: o vigia não faz nada
     LeaveShell();
     DestroyDesk();  // a janela de shell some com ela: o Explorador volta como mesa, não como janela de pasta
+    papelanim::AguardarEncerramento();
     SoltarAvisos();
     // reiniciando: o Shell novo já vem; abrir o Explorador só para o Shell novo dispensar em seguida deixava
     // o Explorador travado no meio do caminho (e ele segurava o Shell novo)

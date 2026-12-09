@@ -104,6 +104,7 @@ void FrameAck(HWND hwnd, UINT msg);  // no começo do tratamento do quadro: o pr
 // Compositor (DirectComposition) do dispositivo de Gpu(): para animações que o DWM faz sozinho.
 IDCompositionDevice* Comp();
 ID3D11Device* D3D();                       // o dispositivo D3D11 de Gpu()
+bool D3DVideoSupported();                   // dispositivo criado com suporte a decodificação/processamento de vídeo
 // Superfície do compositor desenhada uma vez com Direct2D (pixels, 96 dpi). nullptr se falhar.
 IDCompositionSurface* CompSurface(int w, int h, const std::function<void(ID2D1DeviceContext*)>& draw);
 // Curva suave pelos pontos (igualmente espaçados em `durSec`): Hermite com inclinações de Catmull-Rom.

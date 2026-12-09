@@ -16,12 +16,13 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include "ajustes_arquivo.h"
 #pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "winhttp.lib")
 
 namespace siri {
 
-enum Formato { F_NADA, F_GEMINI, F_OPENAI, F_ANTHROPIC, F_OLLAMA, F_CLI };
+enum Formato { F_NADA, F_GEMINI, F_OPENAI, F_ANTHROPIC, F_OLLAMA, F_CLI, F_OPENAI_CUSTOM };
 
 struct Provedor {
     const wchar_t* nome;
@@ -64,6 +65,8 @@ inline const std::vector<Provedor>& Provedores() {
           L"", {}, L"developers.openai.com/codex" },
         { L"Claude Code (local)", F_CLI, L"", L"claude -p", L"", 0, false,
           L"", {}, L"claude.com/claude-code" },
+        { L"Custom OpenAI-compatible endpoint", F_OPENAI_CUSTOM, L"", L"/v1/chat/completions", L"/v1/models", 443, false,
+          L"", {}, L"OpenAI-compatible Chat Completions API" },
     };
     return v;
 }
@@ -148,6 +151,15 @@ inline std::wstring ChaveMascarada(const std::wstring& k) {
     if (k.empty()) return L"";
     return L"••••" + (k.size() > 4 ? k.substr(k.size() - 4) : L"");
 }
+inline std::wstring OcultarChave(int prov, std::wstring texto) {
+    std::wstring chave = LeChave(prov);
+    if (!chave.empty()) {
+        for (size_t pos = 0; (pos = texto.find(chave, pos)) != std::wstring::npos; pos += 10)
+            texto.replace(pos, chave.size(), L"[redacted]");
+        SecureZeroMemory(chave.data(), chave.size() * sizeof(wchar_t));
+    }
+    return texto;
+}
 
 // ---------------------------------------------------------------- texto e JSON (o mínimo)
 inline std::string Utf8(const std::wstring& s) {
@@ -207,12 +219,66 @@ inline bool JLe(const std::string& s, const char* chave, size_t de, std::wstring
 }
 
 // ---------------------------------------------------------------- HTTP
-struct Resposta { DWORD status = 0, falha = 0; std::string corpo; };
+struct Resposta { DWORD status = 0, falha = 0; std::string corpo; std::wstring erro; };
+inline std::wstring LeAjuste(const wchar_t* key) {
+    PWSTR roaming = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &roaming)) || !roaming) return L"";
+    std::wstring path = std::wstring(roaming) + L"\\Shell\\ajustes.txt";
+    CoTaskMemFree(roaming);
+    std::map<std::wstring, std::wstring> settings;
+    return ajarq::Ler(path, settings) && settings.count(key) ? settings[key] : L"";
+}
+inline bool EndpointCustom(const std::wstring& endpoint, const std::wstring& route, std::wstring& host,
+                           INTERNET_PORT& port, DWORD& flags, std::wstring& requestPath, std::wstring& error) {
+    if (endpoint.empty()) { error = L"Enter an API endpoint URL first."; return false; }
+    if (endpoint.size() > 2048) { error = L"The endpoint URL is too long."; return false; }
+    URL_COMPONENTS parts{};
+    parts.dwStructSize = sizeof(parts);
+    parts.dwSchemeLength = parts.dwHostNameLength = parts.dwUserNameLength = parts.dwPasswordLength =
+        parts.dwUrlPathLength = parts.dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(endpoint.c_str(), 0, 0, &parts) || !parts.dwHostNameLength ||
+        parts.dwUserNameLength || parts.dwPasswordLength || parts.dwExtraInfoLength) {
+        error = L"Enter a valid base URL without credentials, query parameters, or a fragment.";
+        return false;
+    }
+    const bool https = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    if (!https && parts.nScheme != INTERNET_SCHEME_HTTP) {
+        error = L"The endpoint must use HTTPS. HTTP is allowed only for localhost services.";
+        return false;
+    }
+    host.assign(parts.lpszHostName, parts.dwHostNameLength);
+    std::wstring lower = host;
+    for (auto& c : lower) c = (wchar_t)towlower(c);
+    const bool local = lower == L"localhost" || lower == L"127.0.0.1" || lower == L"::1";
+    if (!https && !local) {
+        error = L"For security, non-local API endpoints must use HTTPS.";
+        return false;
+    }
+    port = parts.nPort;
+    flags = https ? WINHTTP_FLAG_SECURE : 0;
+    std::wstring base;
+    if (parts.dwUrlPathLength) base.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
+    while (!base.empty() && base.back() == L'/') base.pop_back();
+    std::wstring suffix = route;
+    if (base.size() >= 3 && _wcsicmp(base.c_str() + base.size() - 3, L"/v1") == 0 && suffix.rfind(L"/v1", 0) == 0)
+        suffix.erase(0, 3);
+    requestPath = base + suffix;
+    if (requestPath.empty()) requestPath = L"/";
+    return true;
+}
 inline Resposta Http(const Provedor& pv, const wchar_t* metodo, const std::wstring& caminho, const std::wstring& cabecalhos, const std::string& corpo, DWORD esperaMs = 60000) {
     Resposta r;
+    std::wstring host = pv.host, requestPath = caminho, endpointError;
+    INTERNET_PORT port = pv.porta;
+    DWORD flags = port == 443 ? WINHTTP_FLAG_SECURE : 0;
+    if (pv.fmt == F_OPENAI_CUSTOM && !EndpointCustom(LeAjuste(L"siri_custom_endpoint"), caminho, host, port, flags, requestPath, endpointError)) {
+        r.falha = ERROR_INVALID_PARAMETER;
+        r.erro = endpointError;
+        return r;
+    }
     HINTERNET s = WinHttpOpen(L"WacOS-Siri/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    HINTERNET c = s ? WinHttpConnect(s, pv.host, pv.porta, 0) : nullptr;
-    HINTERNET q = c ? WinHttpOpenRequest(c, metodo, caminho.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, pv.porta == 443 ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    HINTERNET c = s ? WinHttpConnect(s, host.c_str(), port, 0) : nullptr;
+    HINTERNET q = c ? WinHttpOpenRequest(c, metodo, requestPath.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags) : nullptr;
     if (s) WinHttpSetTimeouts(s, 10000, 10000, 15000, (int)esperaMs);
     if (q && WinHttpSendRequest(q, cabecalhos.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : cabecalhos.c_str(), cabecalhos.empty() ? 0 : (DWORD)-1L,
                                 corpo.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)corpo.data(), (DWORD)corpo.size(), (DWORD)corpo.size(), 0) &&
@@ -255,14 +321,19 @@ inline std::vector<std::wstring> ListaModelos(int p, std::wstring& erro) {
     if (p <= 0 || p >= (int)provs.size()) return out;
     const auto& pv = provs[p];
     if (!*pv.caminhoModelos) return out;
-    std::wstring chave = pv.precisaChave ? LeChave(p) : L"";
+    std::wstring chave = (pv.precisaChave || pv.fmt == F_OPENAI_CUSTOM) ? LeChave(p) : L"";
     if (pv.precisaChave && chave.empty()) { erro = L"sem chave"; return out; }
     std::wstring cab = Cabecalhos(pv, chave);
     SecureZeroMemory(chave.data(), chave.size() * sizeof(wchar_t));
     Resposta r = Http(pv, L"GET", pv.caminhoModelos, cab, "", 20000);
     SecureZeroMemory(cab.data(), cab.size() * sizeof(wchar_t));
-    if (r.falha) { erro = L"sem conexão"; return out; }
-    if (r.status < 200 || r.status >= 300) { erro = ErroDoServico(r.corpo); if (erro.empty()) erro = L"HTTP " + std::to_wstring(r.status); return out; }
+    if (r.falha) { erro = OcultarChave(p, r.erro.empty() ? L"sem conexão" : r.erro); return out; }
+    if (r.status < 200 || r.status >= 300) {
+        erro = ErroDoServico(r.corpo);
+        if (erro.empty()) erro = L"HTTP " + std::to_wstring(r.status);
+        erro = OcultarChave(p, std::move(erro));
+        return out;
+    }
     const char* campo = pv.fmt == F_GEMINI || pv.fmt == F_OLLAMA ? "name" : "id";
     for (size_t at = 0;;) {
         std::wstring v; size_t fim = 0;
@@ -388,10 +459,15 @@ inline Gerado Gera(int p, std::wstring modelo, const std::wstring& sistema, cons
         g.texto = r;
         return g;
     }
-    std::wstring chave = pv.precisaChave ? LeChave(p) : L"";
+    std::wstring chave = (pv.precisaChave || pv.fmt == F_OPENAI_CUSTOM) ? LeChave(p) : L"";
     if (pv.precisaChave && chave.empty()) { g.erro = 2; return g; }
     if (modelo.empty() && !pv.modelos.empty()) modelo = pv.modelos[0];
     if (modelo.empty()) { std::wstring e; auto l = ListaModelos(p, e); if (!l.empty()) modelo = l[0]; }
+    if (modelo.empty() && pv.fmt == F_OPENAI_CUSTOM) {
+        g.erro = 4;
+        g.msg = L"Set a model identifier in Settings before asking this endpoint.";
+        return g;
+    }
     std::wstring cab = Cabecalhos(pv, chave);
     SecureZeroMemory(chave.data(), chave.size() * sizeof(wchar_t));
     Resposta r;
@@ -421,16 +497,16 @@ inline Gerado Gera(int p, std::wstring modelo, const std::wstring& sistema, cons
         modelo = lista[0];  // só neste pedido
     }
     SecureZeroMemory(cab.data(), cab.size() * sizeof(wchar_t));
-    if (r.falha) { g.erro = 3; return g; }
+    if (r.falha) { g.erro = 3; g.msg = OcultarChave(p, r.erro); return g; }
     if (r.status >= 200 && r.status < 300) {
         std::wstring t;
         bool ok = pv.fmt == F_GEMINI ? JLe(r.corpo, "text", r.corpo.find("\"candidates\""), t)
                 : pv.fmt == F_ANTHROPIC ? JLe(r.corpo, "text", r.corpo.find("\"content\""), t)
                 : JLe(r.corpo, "content", r.corpo.find("\"message\""), t);
-        if (ok && !t.empty()) { g.texto = t; return g; }
+        if (ok && !t.empty()) { g.texto = OcultarChave(p, std::move(t)); return g; }
     }
     g.erro = 4;
-    g.msg = ErroDoServico(r.corpo);
+    g.msg = OcultarChave(p, ErroDoServico(r.corpo));
     if (size_t q = g.msg.find(L'\n'); q != std::wstring::npos) g.msg = g.msg.substr(0, q);
     if (g.msg.size() > 240) g.msg = g.msg.substr(0, 237) + L"...";
     if (g.msg.empty()) g.msg = L"HTTP " + std::to_wstring(r.status);

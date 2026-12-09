@@ -158,6 +158,7 @@ ID2D1Factory1* g_f1;
 ID2D1Device* g_d2dDev;
 ID2D1DeviceContext* g_dc;
 IDCompositionDevice* g_dcomp;
+bool g_videoSupport;
 }
 
 ID2D1DeviceContext* ui::Gpu() {
@@ -165,7 +166,14 @@ ID2D1DeviceContext* ui::Gpu() {
     // na placa que liga a tela (a do DWM), não no "padrão": em notebook com GPU híbrida o padrão pode ser a dedicada e cada
     // quadro atravessava as duas placas (comum/gpu.h, issue #33)
     bool naTela = false;
-    HRESULT hr = gpu::CriarNaTela(D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &g_d3d, nullptr, &naTela);
+    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+    HRESULT hr = gpu::CriarNaTela(D3D11CreateDevice, flags, &g_d3d, nullptr, &naTela);
+    if (SUCCEEDED(hr)) g_videoSupport = true;
+    else {
+        // A placa pode desenhar a interface sem oferecer o conjunto de vídeo necessário ao papel de parede.
+        flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        hr = gpu::CriarNaTela(D3D11CreateDevice, flags, &g_d3d, nullptr, &naTela);
+    }
     if (FAILED(hr)) hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &g_d3d, nullptr, nullptr);
     if (FAILED(hr)) { Log(L"erro: D3D11 0x%08X", (unsigned)hr); return nullptr; }
     { wchar_t nome[128]; gpu::NomeDoAdaptador(g_d3d, nome, 128); Log(L"GPU: interface em %ls%ls", nome, naTela ? L" (a placa da tela)" : L" (padrão)"); }
@@ -238,6 +246,7 @@ void ui::GpuEnd(GpuSurface& s) {
 
 IDCompositionDevice* ui::Comp() { return Gpu() ? g_dcomp : nullptr; }
 ID3D11Device* ui::D3D() { return Gpu() ? g_d3d : nullptr; }
+bool ui::D3DVideoSupported() { return Gpu() && g_videoSupport; }
 
 IDCompositionSurface* ui::CompSurface(int w, int h, const std::function<void(ID2D1DeviceContext*)>& draw) {
     if (!Comp() || w < 1 || h < 1) return nullptr;

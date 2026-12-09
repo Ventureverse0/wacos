@@ -5,6 +5,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <utility>
+#include <vector>
 
 namespace aj {
 
@@ -79,6 +81,7 @@ void ButtonFace(Ctx& c, D2D1_RECT_F b, const std::wstring& label);  // botão co
 // Ajustes do Shell (Dock, barra de menus...): %APPDATA%\Shell\ajustes.txt
 std::wstring Setting(const wchar_t* key, const wchar_t* def);
 void SetSetting(const wchar_t* key, const std::wstring& v);  // grava e avisa o Shell para recarregar
+void SetSettingsBatch(const std::vector<std::pair<std::wstring, std::wstring>>& values);
 
 }  // namespace aj
 

@@ -1334,6 +1334,32 @@ static LRESULT CALLBACK MsgProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_COPYDATA && l) {  // o Ajustes do Sistema manda "chave=valor": o Shell grava no arquivo que ele mesmo lê
         // (o Ajustes pode estar num contêiner que desvia o %APPDATA% dele para outra cópia do ajustes.txt)
         auto* cd = (COPYDATASTRUCT*)l;
+        if (cd->dwData == 0x534A4241 /*'SJBA'*/ && cd->lpData && cd->cbData >= 3 * sizeof(wchar_t) &&
+            cd->cbData % sizeof(wchar_t) == 0 && cd->cbData <= 65536) {
+            const wchar_t* data = (const wchar_t*)cd->lpData;
+            size_t count = cd->cbData / sizeof(wchar_t), at = 0;
+            std::vector<std::pair<std::wstring, std::wstring>> changes;
+            bool valid = data[count - 1] == L'\0';
+            while (valid && at + 1 < count && data[at]) {
+                size_t keyEnd = at;
+                while (keyEnd < count && data[keyEnd]) keyEnd++;
+                if (keyEnd == at || keyEnd - at > 127 || keyEnd >= count) { valid = false; break; }
+                std::wstring key(data + at, keyEnd - at);
+                at = keyEnd + 1;
+                size_t valueEnd = at;
+                while (valueEnd < count && data[valueEnd]) valueEnd++;
+                if (valueEnd >= count || valueEnd - at > 32767 || key.find_first_of(L"=\r\n") != std::wstring::npos ||
+                    std::wstring(data + at, valueEnd - at).find_first_of(L"\r\n") != std::wstring::npos) { valid = false; break; }
+                changes.emplace_back(std::move(key), std::wstring(data + at, valueEnd - at));
+                at = valueEnd + 1;
+            }
+            if (changes.empty()) valid = false;
+            if (valid) {
+                for (const auto& [key, value] : changes) shell::SetSetting(key.c_str(), value);
+                PostMessageW(h, reload, 0, 0);
+            }
+            return valid ? TRUE : FALSE;
+        }
         if (cd->dwData == 0x534A5354 /*'SJST'*/ && cd->lpData && cd->cbData >= sizeof(wchar_t)) {
             std::wstring kv((const wchar_t*)cd->lpData, cd->cbData / sizeof(wchar_t));
             while (!kv.empty() && !kv.back()) kv.pop_back();

@@ -1619,10 +1619,11 @@ Page Inteligencia() {
     Page p;
     p.groups.push_back(Plain(Hero(0xE720, C_PURPLE, L"Siri", L"Pergunte pelo Spotlight: digite a pergunta e escolha \"Perguntar à Siri\". A Siri usa um serviço de IA com a sua própria chave, um modelo no próprio PC ou um app de IA que já está instalado.")));
     const auto& provs = siri::Provedores();
+    const int customProvider = (int)provs.size() - 1;
     int prov = std::clamp(_wtoi(Setting(L"siri_provedor", L"0").c_str()), 0, (int)provs.size() - 1);
     std::vector<std::wstring> nomes;
     for (auto& pv : provs) nomes.push_back(pv.nome);
-    Row rp = Popup(L"Serviço", nomes, [prov] { return prov; }, [](int i) {
+    Row rp = Popup(L"Serviço", nomes, [prov] { return prov; }, [customProvider](int i) {
         SetSetting(L"siri_provedor", std::to_wstring(i));
         const auto& v = siri::Provedores();
         if (i <= 0 || i >= (int)v.size()) { Rebuild(); return; }
@@ -1631,7 +1632,8 @@ Page Inteligencia() {
         std::wstring primeiro = lista.substr(0, lista.find(L'|'));
         SetSetting(L"siri_modelo", !primeiro.empty() ? primeiro : !v[i].modelos.empty() ? std::wstring(v[i].modelos[0]) : L"");
         // sem chave a pedir (local) ou com a chave já colada: busca a lista atual
-        if (*v[i].caminhoModelos && (!v[i].precisaChave || !siri::LeChave(i).empty())) SiriBuscaModelos(i);
+        if (*v[i].caminhoModelos && (!v[i].precisaChave || !siri::LeChave(i).empty()) &&
+            (i != customProvider || !Setting(L"siri_custom_endpoint", L"").empty())) SiriBuscaModelos(i);
         Rebuild();
     });
     std::vector<Row> rows{ rp };
@@ -1641,6 +1643,51 @@ Page Inteligencia() {
         if (pv.fmt == siri::F_CLI) {
             nota = std::wstring(Tr(L"Usa o app instalado neste PC, com a conta que já está entrada nele (sem chave aqui). As respostas demoram um pouco mais.")) + L" " + pv.site;
         } else {
+            const bool customEndpoint = pv.fmt == siri::F_OPENAI_CUSTOM;
+            if (customEndpoint) {
+                const std::wstring endpoint = Setting(L"siri_custom_endpoint", L"");
+                const std::wstring key = siri::LeChave(prov);
+                rows.push_back(Button(L"API endpoint / base URL", L"Configure…", [customProvider, endpoint] {
+                    AskText(L"Custom API endpoint", L"Enter an HTTPS base URL for an OpenAI-compatible Chat Completions API. HTTP is allowed only for localhost.",
+                        L"Save", false, [customProvider](const std::wstring& value) {
+                            std::wstring host, path, error;
+                            INTERNET_PORT port = 0; DWORD flags = 0;
+                            if (!siri::EndpointCustom(value, L"/v1/models", host, port, flags, path, error)) {
+                                MessageBoxW(Window(), error.c_str(), L"WacOS Siri", MB_OK | MB_ICONERROR);
+                                return;
+                            }
+                            SetSetting(L"siri_custom_endpoint", value);
+                            if (_wtoi(Setting(L"siri_provedor", L"0").c_str()) == customProvider) SiriBuscaModelos(customProvider);
+                            Rebuild();
+                        }, endpoint);
+                }, endpoint.empty() ? L"Not configured" : endpoint));
+                rows.push_back(Button(L"Model identifier", L"Edit…", [] {
+                    AskText(L"Model identifier", L"Enter the model ID accepted by this endpoint.", L"Save", false,
+                        [](const std::wstring& value) {
+                            if (value.find_first_of(L"\r\n\t\"") != std::wstring::npos || value.size() > 200) {
+                                MessageBoxW(Window(), L"Enter a single model identifier (up to 200 characters).", L"WacOS Siri", MB_OK | MB_ICONERROR);
+                                return;
+                            }
+                            SetSetting(L"siri_modelo", value);
+                            Rebuild();
+                        }, Setting(L"siri_modelo", L""));
+                }, Setting(L"siri_modelo", L"").empty() ? L"Required if the model list is unavailable" : Setting(L"siri_modelo", L"")));
+                rows.push_back(Button(L"API key (optional)", L"Set key…", [customProvider] {
+                    AskText(L"API key", L"The key is protected with Windows DPAPI and is never written to the settings file.", L"Save", true,
+                        [customProvider](const std::wstring& value) {
+                            if (value.size() > 400 || value.find_first_of(L"\r\n\t ") != std::wstring::npos || !siri::GravaChave(customProvider, value)) {
+                                MessageBoxW(Window(), L"The API key could not be saved securely. Check the value and try again.", L"WacOS Siri", MB_OK | MB_ICONERROR);
+                                return;
+                            }
+                            Rebuild();
+                        });
+                }, key.empty() ? L"No key stored" : siri::ChaveMascarada(key)));
+                if (!key.empty()) rows.push_back(Button(L"Remove custom API key", L"Remove", [customProvider] {
+                    siri::GravaChave(customProvider, L"");
+                    Rebuild();
+                }));
+                nota = L"This integration sends OpenAI-compatible Chat Completions requests and reads models from /v1/models. Other API formats are not supported; endpoint compatibility depends on the service.";
+            }
             // a lista do serviço (a última que veio) ou as sugestões
             std::vector<std::wstring> ms;
             std::wstring lista = Setting((L"siri_modelos_" + std::to_wstring(prov)).c_str(), L"");
@@ -2285,6 +2332,13 @@ const wchar_t* FIT_NAMES[] = { L"Centralizar", L"Lado a Lado", L"Esticar", L"Aju
 
 static bool g_allPhotos;  // Imagem de Fundo: "Mostrar Todas"
 
+bool ApplyStaticWallpaper(const std::wstring& path) {
+    if (!sys::SetWallpaper(path)) return false;
+    SetSettingsBatch({ { L"papel_animado", L"0" }, { L"papel_animado_status", L"off" },
+                       { L"papel_animado_status_detail", L"The native live wallpaper engine is off; the shell uses the selected Windows or external wallpaper." } });
+    return true;
+}
+
 void AddPhoto() {
     IFileOpenDialog* d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
@@ -2294,7 +2348,11 @@ void AddPhoto() {
         IShellItem* it = nullptr;
         if (SUCCEEDED(d->GetResult(&it))) {
             PWSTR path = nullptr;
-            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) { sys::SetWallpaper(path); CoTaskMemFree(path); }
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                if (!ApplyStaticWallpaper(path))
+                    MessageBoxW(Window(), L"WacOS could not apply the selected wallpaper.", L"WacOS Wallpaper", MB_OK | MB_ICONERROR);
+                CoTaskMemFree(path);
+            }
             it->Release();
         }
     }
@@ -2302,13 +2360,13 @@ void AddPhoto() {
     Rebuild();
 }
 
-// Papel de parede animado: escolhe o vídeo (o Media Foundation decide o que toca: mp4, m4v, wmv, avi, mov…)
+// Select a candidate video without replacing the wallpaper currently in use.
 void EscolherVideo() {
     IFileOpenDialog* d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return;
     COMDLG_FILTERSPEC spec[] = {
-        { Tr(L"Vídeos"), L"*.mp4;*.m4v;*.wmv;*.avi;*.mov;*.mkv" },
-        { Tr(L"Todos os arquivos"), L"*.*" },
+        { TrPick(L"Vídeos (Media Foundation)", L"Video files (Media Foundation)"), L"*.mp4;*.m4v;*.wmv;*.avi;*.mov;*.mkv" },
+        { TrPick(L"Todos os arquivos", L"All files"), L"*.*" },
     };
     d->SetFileTypes(2, spec);
     if (SUCCEEDED(d->Show(Window()))) {
@@ -2316,15 +2374,34 @@ void EscolherVideo() {
         if (SUCCEEDED(d->GetResult(&it))) {
             PWSTR path = nullptr;
             if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-                SetSetting(L"papel_animado_arquivo", path);
-                SetSetting(L"papel_animado", L"1");         // escolher o vídeo já liga o papel de parede animado
-                SetSetting(L"papel_animado_pausado", L"0"); // e já dá o play
+                SetSettingsBatch({ { L"papel_animado_pendente", path } });
                 CoTaskMemFree(path);
             }
             it->Release();
         }
     }
     d->Release();
+    Rebuild();
+}
+
+void AplicarVideo() {
+    std::wstring path = Setting(L"papel_animado_pendente", L"");
+    if (path.empty()) path = Setting(L"papel_animado_arquivo", L"");
+    if (path.empty()) {
+        MessageBoxW(Window(), L"Choose a video file before applying Live Wallpaper.", L"WacOS Wallpaper", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        MessageBoxW(Window(), L"The selected video could not be found. Choose an available local file and try again.", L"WacOS Wallpaper", MB_OK | MB_ICONERROR);
+        return;
+    }
+    SetSettingsBatch({
+        { L"papel_animado_arquivo", path },
+        { L"papel_animado_pausado", L"0" },
+        { L"papel_animado", L"1" },
+        { L"papel_animado_status", L"loading" },
+        { L"papel_animado_status_detail", L"The selected video is opening; playback continues on a worker thread." },
+    });
     Rebuild();
 }
 
@@ -2381,22 +2458,72 @@ Page Fundo() {
         else if (in(b2)) AddPhoto();
     };
     p.groups.push_back(Plain(head));
-    // Papel de parede animado: um vídeo atrás dos ícones da mesa (sem som; pausa sozinho com a tela apagada, o
-    // computador suspenso, a sessão bloqueada ou um app em tela cheia)
+    // Native live wallpaper uses the shell's asynchronous GPU path when compatible and retains RGB32 as fallback.
     {
-        std::wstring arq = Setting(L"papel_animado_arquivo", L"");
-        std::wstring nomeArq = arq.empty() ? Tr(L"No video selected") : PathFindFileNameW(arq.c_str());
-        // o arquivo pode ter sido movido ou apagado: o Shell volta ao papel de parede estático e aqui aparece o motivo
-        if (!arq.empty() && GetFileAttributesW(arq.c_str()) == INVALID_FILE_ATTRIBUTES)
-            nomeArq = std::wstring(Tr(L"File not found")) + L": " + nomeArq;
-        p.groups.push_back(G({
-            Flag(L"Live Wallpaper", L"papel_animado", L"0"),
-            Button(L"Video", L"Choose…", EscolherVideo, nomeArq),
-            Toggle(L"Play", [] { return Setting(L"papel_animado_pausado", L"0") == L"0"; },
-                   [](bool on) { SetSetting(L"papel_animado_pausado", on ? L"0" : L"1"); }),
-            Flag(L"Loop", L"papel_animado_loop", L"1"),
-            Note(L"The video plays without sound and pauses automatically when the display turns off, the computer suspends, the session is locked, or an app goes full-screen."),
-        }));
+        const std::wstring activePath = Setting(L"papel_animado_arquivo", L"");
+        std::wstring videoPath = Setting(L"papel_animado_pendente", L"");
+        if (videoPath.empty()) videoPath = activePath;
+        const bool videoExists = !videoPath.empty() && GetFileAttributesW(videoPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const std::wstring videoName = videoPath.empty() ? Tr(L"No video selected") : PathFindFileNameW(videoPath.c_str());
+        const bool active = Setting(L"papel_animado", L"0") != L"0";
+        const std::wstring status = Setting(L"papel_animado_status", L"");
+        std::wstring statusText = !active ? L"Native live wallpaper is off."
+            : status == L"loading" ? L"Opening video…"
+            : status == L"playing_gpu" ? L"Playing — GPU-backed presentation"
+            : status == L"playing_cpu" ? L"Playing — CPU compatibility renderer"
+            : status == L"paused" ? L"Paused"
+            : status == L"finished" ? L"Finished — the last frame is still displayed"
+            : status == L"failed" ? L"Playback failed — the native renderer stopped"
+            : L"Waiting for playback status…";
+
+        Row preview; preview.kind = Kind::Custom; preview.height = 108;
+        preview.draw = [videoPath, videoName, videoExists](Ctx& c, D2D1_RECT_F rr) {
+            D2D1_RECT_F thumb = D2D1::RectF(rr.left + 10, rr.top + 8, rr.left + 158, rr.bottom - 8);
+            c.br->SetColor(c.dark ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.06f));
+            c.dc->FillRoundedRectangle(D2D1::RoundedRect(thumb, 9, 9), c.br);
+            ID2D1Bitmap* bitmap = videoExists ? BitmapFromFile(videoPath, 384) : nullptr;
+            if (bitmap) {
+                D2D1_SIZE_F size = bitmap->GetSize();
+                float scale = std::max((thumb.right - thumb.left) / size.width, (thumb.bottom - thumb.top) / size.height);
+                float w = size.width * scale, h = size.height * scale;
+                float cx = (thumb.left + thumb.right) / 2, cy = (thumb.top + thumb.bottom) / 2;
+                c.dc->PushAxisAlignedClip(thumb, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                c.dc->DrawBitmap(bitmap, D2D1::RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), 1,
+                                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+                c.dc->PopAxisAlignedClip();
+            } else {
+                Text(c, L"▶", D2D1::RectF(thumb.left, thumb.top, thumb.right, thumb.bottom), c.title, c.accent);
+            }
+            float left = thumb.right + 16;
+            Text(c, videoPath.empty() ? L"Choose a local video to preview it." : videoName,
+                 D2D1::RectF(left, rr.top + 14, rr.right - 10, rr.top + 42), c.body, c.text);
+            Text(c, !videoExists && !videoPath.empty() ? L"File not found. Browse for an available video."
+                     : L"Windows may provide a video thumbnail. The original file is never moved or changed.",
+                 D2D1::RectF(left, rr.top + 46, rr.right - 10, rr.bottom - 6), c.note, c.text2);
+        };
+
+        Row mode = Popup(L"Wallpaper mode", { L"Static wallpaper", L"Live wallpaper" },
+            [active] { return active ? 1 : 0; }, [](int i) {
+                if (i == 0) {
+                    SetSettingsBatch({ { L"papel_animado", L"0" }, { L"papel_animado_status", L"off" },
+                                       { L"papel_animado_status_detail", L"The native live wallpaper engine is off; Windows or an external wallpaper may be active." } });
+                    Rebuild();
+                }
+                else AplicarVideo();
+            });
+        Row browse = Button(L"Video", L"Browse…", EscolherVideo, videoName);
+        Row apply = Button(L"Live Wallpaper", L"Apply", AplicarVideo,
+                           L"Applies the selected local video in the native WacOS wallpaper engine.");
+        apply.enabled = videoExists;
+        Row play = Toggle(L"Play", [] { return Setting(L"papel_animado_pausado", L"0") == L"0"; },
+            [](bool on) { SetSettingsBatch({ { L"papel_animado_pausado", on ? L"0" : L"1" } }); });
+        play.enabled = active && !activePath.empty();
+        Row playback = Value(L"Playback status", statusText);
+        Row loop = Toggle(L"Loop", [] { return Setting(L"papel_animado_loop", L"1") != L"0"; },
+            [](bool on) { SetSettingsBatch({ { L"papel_animado_loop", on ? L"1" : L"0" } }); });
+        p.groups.push_back(G({ mode, preview, browse, apply, play, loop, playback,
+            Note(Setting(L"papel_animado_status_detail", L"The video plays without sound and pauses when the display is off, the session is locked, the computer is suspended, or a full-screen app is active.")) },
+            L"Native Live Wallpaper", L"Media Foundation codec support varies by Windows installation. Unsupported videos fall back to the static wallpaper."));
     }
     {
         std::vector<Row> rows;
@@ -2412,11 +2539,12 @@ Page Fundo() {
                 label = std::wstring(Tr(L"File not found")) + L": " + label;
             Row restore = Button(label, Tr(L"Usar"), [video, path] {
                 if (video) {
-                    SetSetting(L"papel_animado_arquivo", path);
-                    SetSetting(L"papel_animado", L"1");
-                    SetSetting(L"papel_animado_pausado", L"0");
-                } else if (!sys::SetWallpaper(path)) {
-                    MessageBoxW(Window(), L"WacOS could not apply the selected wallpaper.", L"WacOS", MB_OK | MB_ICONERROR);
+                    SetSetting(L"papel_animado_pendente", path);
+                    SetSettingsBatch({ { L"papel_animado_arquivo", path }, { L"papel_animado_pausado", L"0" }, { L"papel_animado", L"1" },
+                                       { L"papel_animado_status", L"loading" },
+                                       { L"papel_animado_status_detail", L"The selected video is opening; playback continues on a worker thread." } });
+                } else if (!ApplyStaticWallpaper(path)) {
+                    MessageBoxW(Window(), L"WacOS could not apply the selected wallpaper.", L"WacOS Wallpaper", MB_OK | MB_ICONERROR);
                 }
             }, video ? L"Video" : L"Image");
             restore.enabled = exists;
@@ -2571,7 +2699,8 @@ Page Fundo() {
             size_t i = (size_t)row * perRow + col;
             if (col < 0 || col >= perRow || i >= count) return;
             if ((*items)[i].path == L"*adicionar*") { AddPhoto(); return; }
-            sys::SetWallpaper((*items)[i].path);
+            if (!ApplyStaticWallpaper((*items)[i].path))
+                MessageBoxW(Window(), L"WacOS could not apply the selected wallpaper.", L"WacOS Wallpaper", MB_OK | MB_ICONERROR);
             Rebuild();
         };
         Group g; g.box = false; g.rows.push_back(grid);
