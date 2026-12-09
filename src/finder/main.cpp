@@ -6710,6 +6710,10 @@ static void PickerAccept(int clicked) {
         if (clicked >= 0) {
             if (g_items[clicked].dir && g_pick.mode != 2) { Navigate(g_items[clicked].path); return; }
             out.push_back(g_items[clicked].path);
+            // Como no Mac: abrir um dos arquivos já selecionados entrega a seleção inteira. Antes o duplo clique
+            // num deles devolvia só aquele e o upload múltiplo do navegador subia um arquivo só.
+            for (auto& e : g_items)
+                if (e.sel && !e.dir && !SamePath(e.path, g_items[clicked].path)) out.push_back(e.path);
         } else {
             for (auto& e : g_items) if (e.sel && (g_pick.mode == 2 ? e.dir : !e.dir)) out.push_back(e.path);
             if (out.empty()) {
@@ -6717,8 +6721,8 @@ static void PickerAccept(int clicked) {
                 else if (g_focus >= 0 && g_items[g_focus].dir) { Navigate(g_items[g_focus].path); return; }  // Enter numa pasta entra nela
                 else { MessageBeep(MB_ICONWARNING); return; }
             }
-            if (!g_pick.multi && out.size() > 1) out.resize(1);
         }
+        if (!g_pick.multi && out.size() > 1) out.resize(1);  // quem pediu um arquivo só fica com o primeiro
     }
     PickerFinish(out);
 }
