@@ -531,7 +531,7 @@ void SketchLayout() {
     if (g_sk.pop >= 0 && g_sk.pop < SK_LASSO && g_sk.paletteOn) {
         bool er = g_sk.pop == SK_ERASER;
         bool reed = g_sk.pop == tinta::REEDPEN;
-        float w = er ? 2 * 128 + 6 + 32 : 5 * 48 + 4 * 6 + 32, h = er ? 14 + 22 + 38 + 14 : 14 + 22 + 48 + 12 + 26 + 14 + (reed ? 12 + 26 : 0);
+        float w = er ? 2.f * 128 + 6 + 32 : 5.f * 48 + 4 * 6 + 32, h = er ? 14.f + 22 + 38 + 14 : 14.f + 22 + 48 + 12 + 26 + 14 + (reed ? 12.f + 26 : 0);
         auto& slot = g_sk.inst[SkSlotOf(g_sk.pop)];
         float px = std::clamp((slot.left + slot.right) / 2, C.left + 10 + w / 2, C.right - 10 - w / 2);
         g_sk.popR = { px - w / 2, g_sk.palette.top - 12 - h, px + w / 2, g_sk.palette.top - 12 };

@@ -1,13 +1,13 @@
-// Calculator: macOS Sequoia Calculator (Win32 + Direct2D). Basic, Scientific and
-// Programmer, Convert (units), RPN Mode and the history in the sidebar.
-// Measurements taken from reference captures (2x): Basic 229 × 405 pt with round keys
-// 47.5 pt every 53.5 × 53.1 pt; 572 × 347 pt scientific with 44 × 41 pt pills (55.5 × 46 pitch);
-// bottom #24292D, digits #464A4C, top row #717577, functions #303437, operators #FF8B00.
-// Saves mode, position and options in %APPDATA%\Shell\calculadora.txt and the history in
+// Calculadora: a Calculadora do macOS Sequoia (Win32 + Direct2D). Modos Básica, Científica e
+// Programador, Converter (unidades), Modo RPN e o histórico na barra lateral.
+// Medidas tiradas das capturas de referência (2x): Básica de 229 × 405 pt com teclas redondas de
+// 47,5 pt a cada 53,5 × 53,1 pt; Científica de 572 × 347 pt com pílulas de 44 × 41 pt (passo 55,5 × 46);
+// fundo #24292D, dígitos #464A4C, linha de cima #717577, funções #303437, operadores #FF8B00.
+// Guarda modo, posição e opções em %APPDATA%\Shell\calculadora.txt e o histórico em
 // %APPDATA%\Shell\calculadora-historico.txt.
 #define NOMINMAX
 #include <windows.h>
-#include "../comum/fonte_cjk.h" // the reservation for Korean, Japanese and Chinese
+#include "../comum/fonte_cjk.h" // a reserva para coreano, japonês e chinês
 #include <windowsx.h>
 #include <d2d1.h>
 #include <dwrite.h>
@@ -31,7 +31,7 @@
 #include "../comum/ampliacao.h"
 #include "../comum/idioma.h"
 #include "../comum/semaforo.h"
-#include "../comum/leopard.h"  // Mac OS X Leopard theme: the metal of the window
+#include "../comum/leopard.h"  // tema Mac OS X Leopard: o metal da janela
 
 #pragma comment(lib, "windowscodecs.lib")
 
@@ -47,14 +47,14 @@ void Log(const wchar_t* fmt, ...) {
 namespace {
 
 const double PI = 3.14159265358979323846, E = 2.71828182845904523536;
-const float TB = 52;      // stripe of polka dots and round buttons
-const float SBW = 220;    // history sidebar
-const float CONV_H = 44;  // what the Converter adds to the display
-const float HIST_H = 54;  // height of each non-historical calculation
+const float TB = 52;      // faixa das bolinhas e dos botões redondos
+const float SBW = 220;    // barra lateral do histórico
+const float CONV_H = 44;  // o que o Converter acrescenta ao visor
+const float HIST_H = 54;  // altura de cada cálculo no histórico
 
 enum Mode { M_BASIC, M_SCI, M_PROG };
 
-// ----keys
+// ---- teclas
 enum KeyId {
     K_0 = 0, K_F = 15, K_DOT = 16, K_ADD, K_SUB, K_MUL, K_DIV, K_EQ, K_AC, K_DEL, K_PCT, K_NEG,
     K_LP, K_RP, K_MC, K_MP, K_MM, K_MR, K_2ND, K_SQ, K_CUBE, K_POW, K_EXP, K_10X, K_INV, K_SQRT, K_CBRT, K_YROOT,
@@ -64,7 +64,7 @@ enum KeyId {
 enum Style { S_FN, S_NUM, S_TOP, S_OP };
 struct KeyDef { int id, col, row, style; };
 
-// ----status
+// ---- estado
 HINSTANCE g_inst;
 HWND g_hwnd;
 ID2D1Factory* g_f;
@@ -81,7 +81,7 @@ wchar_t g_dec = L'.', g_grp = L',';
 std::vector<KeyDef> g_keys;
 std::mt19937_64 g_rng{ std::random_device{}() };
 
-// target under the mouse
+// alvo sob o mouse
 enum TgKind { TG_NONE, TG_LIGHT, TG_KEY, TG_SIDEBTN, TG_MODEBTN, TG_HIST, TG_CONV, TG_BIT, TG_BASE };
 struct Target { int kind = TG_NONE, idx = 0; bool operator==(const Target& o) const { return kind == o.kind && idx == o.idx; } };
 Target g_hover, g_down;
@@ -90,31 +90,31 @@ std::map<int, bool> g_held;
 DWORD g_lastAnim;
 float g_histScroll;
 
-// ----expression (Basic and Scientific)
+// ---- expressão (Básica e Científica)
 enum TK { T_NUM, T_VAL, T_CONST, T_OP, T_NEG, T_LP, T_RP, T_FUNC, T_POST, T_POW, T_YROOT, T_LOGY };
-// T_NUM: entered number ("123.4", "5e-3"); T_VAL: ready value (result, memory, Rand);
-// T_CONST: "π" or "e"; T_OP: "+", "−", "×", "÷"; T_FUNC: sin, log10, sqrt... (always followed by "(");
-// T_POST: "!", "%", "²", "³", "⁻¹"; T_POW: the next operand is overwritten (with "(" hidden).
+// T_NUM: número digitado ("123.4", "5e-3"); T_VAL: valor pronto (resultado, memória, Rand);
+// T_CONST: "π" ou "e"; T_OP: "+", "−", "×", "÷"; T_FUNC: sin, log10, sqrt... (sempre seguida de "(");
+// T_POST: "!", "%", "²", "³", "⁻¹"; T_POW: o operando seguinte fica sobrescrito (com "(" oculto).
 struct Tok { TK k; std::wstring s; double v = 0; bool hidden = false; };
 std::vector<Tok> g_toks;
-bool g_done;                  // just calculated: the display shows the account in gray and the result
+bool g_done;                  // acabou de calcular: o visor mostra a conta em cinza e o resultado
 std::vector<Tok> g_doneExpr;
 double g_ans = 0;
-std::wstring g_repOp; double g_repVal = 0; bool g_repOk;  // "=" again repeats the last operation
+std::wstring g_repOp; double g_repVal = 0; bool g_repOk;  // "=" de novo repete a última operação
 double g_mem = 0;
 
-// ----RPN
+// ---- RPN
 std::vector<double> g_stack;
 std::wstring g_entry;
 bool g_entering;
 
-// ----Programmer
+// ---- Programador
 uint64_t g_pAcc, g_pEntry;
 int g_pOp;
 bool g_pEntering, g_pErr;
 int g_base = 10;
 
-// ----Converter
+// ---- Converter
 struct Unit { const wchar_t* name; const wchar_t* sym; double f; };
 struct Cat { const wchar_t* name; std::vector<Unit> units; };
 const std::vector<Cat> CATS = {
@@ -139,12 +139,12 @@ const std::vector<Cat> CATS = {
 };
 int g_convCat = 0, g_convFrom = 1, g_convTo = 4;
 
-// ----history
+// ---- histórico
 struct HistItem { std::vector<Tok> toks; double val; };
-std::vector<HistItem> g_hist;  // latest first
+std::vector<HistItem> g_hist;  // o mais recente primeiro
 
 // ---------------------------------------------------------------------------
-// data files
+// arquivos de dados
 std::wstring DataDir() {
     PWSTR p = nullptr; std::wstring d;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &p))) { d = std::wstring(p) + L"\\Shell"; CoTaskMemFree(p); }
@@ -166,7 +166,7 @@ std::map<std::wstring, std::wstring> ReadKv(const std::wstring& file) {
     return kv;
 }
 
-std::wstring g_forceTheme;  // --theme=light|dark on the command line (tests)
+std::wstring g_forceTheme;  // --tema=claro|escuro na linha de comando (testes)
 bool ReadDark() {  // o ajuste "tema" do Shell (auto/claro/escuro); auto segue o Windows
     if (!g_forceTheme.empty()) return g_forceTheme == L"escuro";
     auto kv = ReadKv(DataDir() + L"\\ajustes.txt");
@@ -221,7 +221,7 @@ void LoadHistory() {
 }
 
 // ---------------------------------------------------------------------------
-// numbers
+// números
 std::wstring Group(const std::wstring& digits) {
     std::wstring o;
     int n = (int)digits.size();
@@ -233,7 +233,7 @@ std::wstring Group(const std::wstring& digits) {
     return o;
 }
 
-// typed number, with thousands separator and the system comma/period
+// número digitado, com separador de milhar e a vírgula/ponto do sistema
 std::wstring FormatTyped(const std::wstring& s) {
     std::wstring sign, body = s;
     if (!body.empty() && body[0] == L'-') { sign = L"−"; body = body.substr(1); }
@@ -247,7 +247,7 @@ std::wstring FormatTyped(const std::wstring& s) {
     return out;
 }
 
-// value with up to `sig` significant figures (scientific notation for very large or small figures)
+// valor com até `sig` algarismos significativos (notação científica para os muito grandes ou pequenos)
 std::wstring FormatNum(double v, int sig, bool group = true) {
     if (!std::isfinite(v)) return Tr(L"Erro");
     if (v == 0) return L"0";
@@ -276,7 +276,7 @@ std::wstring FormatNum(double v, int sig, bool group = true) {
     return sign + m + L"e" + (exp < 0 ? L"−" : L"") + std::to_wstring(std::abs(exp));
 }
 
-// plain text (for copying): no thousands separator
+// texto simples (para copiar): sem separador de milhar
 std::wstring PlainNum(double v) {
     std::wstring s = FormatNum(v, 15, false);
     for (auto& c : s) if (c == L'−') c = L'-';
@@ -284,7 +284,7 @@ std::wstring PlainNum(double v) {
 }
 
 // ---------------------------------------------------------------------------
-// functions
+// funções
 double Fn(const std::wstring& f, double x) {
     double r = NAN;
     double toRad = g_rad ? 1 : PI / 180, fromRad = g_rad ? 1 : 180 / PI;
@@ -313,7 +313,7 @@ double Fn(const std::wstring& f, double x) {
     else if (f == L"³") r = x * x * x;
     else if (f == L"⁻¹") r = 1 / x;
     else if (f == L"%") r = x / 100;
-    if (std::isfinite(r) && std::fabs(r) < 1e-15) r = 0;  // sin(180°) = 0, not 1.2e−16
+    if (std::isfinite(r) && std::fabs(r) < 1e-15) r = 0;  // sin(180°) = 0, não 1,2e−16
     return r;
 }
 double YRoot(double x, double y) {
@@ -331,7 +331,7 @@ double Bin(const std::wstring& op, double a, double b) {
     return NAN;
 }
 
-// evaluation with precedence: + − < × ÷ (and implicit multiplication) < sign < power < postfixes
+// avaliação com precedência: + − < × ÷ (e multiplicação implícita) < sinal < potência < pós-fixos
 struct Parser {
     const std::vector<Tok>& t;
     size_t i = 0;
@@ -410,7 +410,7 @@ struct Parser {
     }
 };
 
-// removes what is incomplete at the end (loose operator, "sin(" empty...) and calculates
+// tira o que está incompleto no fim (operador solto, "sin(" vazio...) e calcula
 bool Eval(std::vector<Tok> t, double& out) {
     for (;;) {
         if (t.empty()) return false;
@@ -422,7 +422,7 @@ bool Eval(std::vector<Tok> t, double& out) {
     }
     Parser p(t);
     Parser::V v = p.Expr();
-    while (p.i < t.size() && t[p.i].k == T_RP) p.i++;  // ")" more
+    while (p.i < t.size() && t[p.i].k == T_RP) p.i++;  // ")" a mais
     if (p.err || p.i < t.size()) return false;
     out = v.v;
     return true;
@@ -444,7 +444,7 @@ double CurrentValue() {
 }
 
 // ---------------------------------------------------------------------------
-// design: text with superscripts and subscripts
+// desenho: texto com sobrescritos e subscritos
 struct Run { std::wstring t; int lvl = 0; bool ghost = false; bool serif = false; };
 
 std::map<std::tuple<int, int, bool, int>, IDWriteTextFormat*> g_fonts;
@@ -483,7 +483,7 @@ float TextW(IDWriteTextFormat* tf, const std::wstring& s) {
     }
     return w;
 }
-// text with baseline in `baseline`
+// texto com a linha de base em `baseline`
 void TextAt(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const std::wstring& s, IDWriteTextFormat* tf, float x, float baseline, D2D1_COLOR_F c) {
     if (!tf || s.empty()) return;
     br->SetColor(c);
@@ -510,7 +510,7 @@ void DrawRuns(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const std::vector
         x += TextW(tf, r.t);
     }
 }
-// aligned to the right; decreases to minSize to fit and, if it doesn't fit, shows the end
+// alinhado à direita; diminui até minSize para caber e, se nem assim couber, mostra o fim
 void FitRuns(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const std::vector<Run>& rs, float size, float minSize, DWRITE_FONT_WEIGHT w,
              float left, float right, float baseline, D2D1_COLOR_F col, D2D1_COLOR_F ghost) {
     float avail = right - left, width = RunsWidth(rs, size, w);
@@ -522,7 +522,7 @@ void FitRuns(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const std::vector<
     if (clip) rt->PopAxisAlignedClip();
 }
 
-// key label: ^{superscript}, _{subscript}, ~{e italic}
+// rótulo das teclas: ^{sobrescrito}, _{subscrito}, ~{e itálico}
 std::vector<Run> Markup(const std::wstring& m) {
     std::vector<Run> rs;
     std::wstring cur;
@@ -543,7 +543,7 @@ std::vector<Run> Markup(const std::wstring& m) {
     return rs;
 }
 
-// the expression in pieces: "1÷log₁₀(sin(e^(1÷π!)))" with the high exponent and the ")" missing in gray
+// a expressão em pedaços: "1÷log₁₀(sin(e^(1÷π!)))" com o expoente elevado e os ")" que faltam em cinza
 size_t OperandEnd(const std::vector<Tok>& t, size_t j) {
     if (j >= t.size()) return j;
     switch (t[j].k) {
@@ -626,19 +626,19 @@ std::wstring PlainOf(const std::vector<Run>& rs) {
 }
 
 // ---------------------------------------------------------------------------
-// geometry
+// geometria
 float Scale() { return GetDpiForWindow(g_hwnd) / 96.f; }
 D2D1_SIZE_F Client() { RECT r; GetClientRect(g_hwnd, &r); float s = Scale(); return { r.right / s, r.bottom / s }; }
 float Side() { return g_sidebar ? SBW : 0; }
 bool ConvOn() { return g_convert && g_mode != M_PROG; }
-D2D1_SIZE_F ContentSize() {  // without the sidebar
+D2D1_SIZE_F ContentSize() {  // sem a barra lateral
     float conv = ConvOn() ? CONV_H : 0;
-    if (g_mode == M_BASIC) return { 229, (semaforo::Leopard() ? 282.f : 405.f) + conv };  // Leopard: low keys, compact window
+    if (g_mode == M_BASIC) return { 229, (semaforo::Leopard() ? 282.f : 405.f) + conv };  // Leopard: teclas baixas, janela compacta
     if (g_mode == M_SCI) return { g_sciW, g_sciH + conv };
     return { 572, 442 };
 }
 float KeysTop() {
-    if (semaforo::Leopard() && g_mode != M_PROG) return 96.f + (ConvOn() ? CONV_H : 0);  // Leopard: the 10.5's low display
+    if (semaforo::Leopard() && g_mode != M_PROG) return 96.f + (ConvOn() ? CONV_H : 0);  // Leopard: o visor baixo do 10.5
     return (g_mode == M_BASIC ? 132.f : g_mode == M_SCI ? 113.f : 206.f) + (ConvOn() ? CONV_H : 0);
 }
 D2D1_RECT_F KeyRect(const KeyDef& k) {
@@ -646,7 +646,7 @@ D2D1_RECT_F KeyRect(const KeyDef& k) {
     float x0 = Side(), W = c.width - x0, H = c.height, top = KeysTop();
     if (g_mode == M_BASIC) {
         float d = 47.5f, cx = x0 + 34.5f + 53.5f * k.col, cy = top + d / 2 + 53.1f * k.row;
-        if (semaforo::Leopard()) { cy = top + 13 + 34 * k.row; return { cx - d / 2 - 2, cy - 14, cx + d / 2 + 2, cy + 14 }; }  // Leopard: 34 step
+        if (semaforo::Leopard()) { cy = top + 13 + 34 * k.row; return { cx - d / 2 - 2, cy - 14, cx + d / 2 + 2, cy + 14 }; }  // Leopard: passo de 34
         return { cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2 };
     }
     int cols = g_mode == M_SCI ? 10 : 8;
@@ -655,8 +655,8 @@ D2D1_RECT_F KeyRect(const KeyDef& k) {
     float x = x0 + mx + k.col * (kw + gx), y = top + k.row * (kh + gy);
     return { x, y, x + kw, y + kh };
 }
-D2D1_POINT_2F LightCenter(int k) { return semaforo::Leopard() ? D2D1_POINT_2F{ 14.5f + k * 21, 11 } : D2D1_POINT_2F{ 23.f + k * 23, 25 }; }  // Leopard: at bar 22
-// Leopard: the two round buttons are small (half) at the right end of the 22 title bar
+D2D1_POINT_2F LightCenter(int k) { return semaforo::Leopard() ? D2D1_POINT_2F{ 14.5f + k * 21, 11 } : D2D1_POINT_2F{ 23.f + k * 23, 25 }; }  // Leopard: na barra de 22
+// Leopard: os dois botões redondos ficam pequenos (metade) na ponta direita da barra de título de 22
 D2D1_POINT_2F SideBtnCenter() { return semaforo::Leopard() ? D2D1_POINT_2F{ Client().width - 34, 11 } : D2D1_POINT_2F{ Side() + (g_mode == M_BASIC ? 123.5f : 105.5f), 26 }; }
 D2D1_POINT_2F ModeBtnCenter() { return semaforo::Leopard() ? D2D1_POINT_2F{ Client().width - 13, 11 } : D2D1_POINT_2F{ Client().width - 26.5f, 26 }; }
 const float ROUND_R = 18;
@@ -664,7 +664,7 @@ D2D1_RECT_F HistRect(int i) { float y = TB + 4 + i * HIST_H - g_histScroll; retu
 bool In(D2D1_RECT_F r, D2D1_POINT_2F p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
 bool InCircle(D2D1_POINT_2F c, float r, D2D1_POINT_2F p) { float dx = p.x - c.x, dy = p.y - c.y; return dx * dx + dy * dy <= r * r; }
 
-// Convert: two lines (from, to) with unit button on the right
+// Converter: duas linhas (de, para) com o botão da unidade à direita
 float ConvMid() { return TB + (KeysTop() - 4 - TB) / 2; }
 D2D1_RECT_F ConvUnitRect(int which) {
     const Cat& c = CATS[g_convCat];
@@ -676,19 +676,19 @@ D2D1_RECT_F ConvUnitRect(int which) {
 }
 D2D1_POINT_2F ConvSwapCenter() { return { Side() + 26, ConvMid() + 2 }; }
 
-// Programmer: bits (two lines of 32) and base
+// Programador: bits (duas linhas de 32) e base
 D2D1_RECT_F BitRect(int b) {
     auto c = Client();
     float left = Side() + 13, right = c.width - 13;
-    int row = b >= 32 ? 0 : 1, pos = 31 - (b % 32);  // position from left to right
+    int row = b >= 32 ? 0 : 1, pos = 31 - (b % 32);  // posição da esquerda para a direita
     float gw = (right - left) / 8, cw = (gw - 12) / 4;
-    float x = left + (pos / 4) * gw + (pos % 4) * cw, y = 114 + row * 32;
+    float x = left + (pos / 4) * gw + (pos % 4) * cw, y = 114 + row * 32.f;
     return { x, y, x + cw, y + 18 };
 }
 D2D1_RECT_F BaseRect(int i) { float x = Side() + 13 + i * 40; return { x, 180, x + 36, 200 }; }
 
 // ---------------------------------------------------------------------------
-// keys for each mode
+// teclas de cada modo
 void BuildKeys() {
     g_keys.clear();
     auto add = [](int id, int c, int r, int s) { g_keys.push_back({ id, c, r, s }); };
@@ -772,7 +772,7 @@ bool KeyEnabled(int id) {
 }
 
 // ---------------------------------------------------------------------------
-// state: settings
+// estado: configurações
 void SaveSettings() {
     if (!g_hwnd) return;
     RECT r; GetWindowRect(g_hwnd, &r);
@@ -786,7 +786,7 @@ void SaveSettings() {
     fclose(f);
 }
 
-// window size for mode (keeps content corner; sidebar grows to the left)
+// tamanho da janela para o modo (mantém o canto do conteúdo; a barra lateral cresce para a esquerda)
 void ApplyLayout(int sidebarDelta = 0) {
     BuildKeys();
     float sc = Scale();
@@ -804,7 +804,7 @@ void ApplyLayout(int sidebarDelta = 0) {
 }
 
 // ---------------------------------------------------------------------------
-// Basic /Scientific: expression input
+// Básica / Científica: entrada da expressão
 int InnerOpenIn(const std::vector<Tok>& t);
 bool EndsOperand() {
     if (g_toks.empty()) return false;
@@ -812,7 +812,7 @@ bool EndsOperand() {
     if (k == T_NUM) return g_toks.back().s != L"-";
     return k == T_VAL || k == T_CONST || k == T_RP || k == T_POST;
 }
-void FromAns() {  // Continue counting from the result
+void FromAns() {  // continua a conta a partir do resultado
     if (!g_done) return;
     g_toks.clear();
     if (std::isfinite(g_ans)) { Tok t{ T_VAL }; t.v = g_ans; g_toks.push_back(t); }
@@ -827,7 +827,7 @@ int InnerOpen() {
     }
     return -1;
 }
-void CloseHidden() {  // the exponent (xʸ) ends when an operator comes
+void CloseHidden() {  // o expoente (xʸ) termina quando vem um operador
     int i = InnerOpen();
     if (i >= 0 && g_toks[i].hidden && EndsOperand()) { Tok t{ T_RP, L")" }; t.hidden = true; g_toks.push_back(t); }
 }
@@ -848,7 +848,7 @@ size_t OperandStart(size_t end) {
     if (i > 0 && (g_toks[i - 1].k == T_POW || g_toks[i - 1].k == T_YROOT || g_toks[i - 1].k == T_LOGY)) return OperandStart(i - 1);
     return i;
 }
-// involves the last operand: 30 sin → sin(30), 2 eˣ → e^(2)
+// envolve o último operando: 30 sin → sin(30), 2 eˣ → e^(2)
 void Wrap(std::vector<Tok> before, bool hidden) {
     size_t s = OperandStart(g_toks.size());
     Tok lp{ T_LP, L"(" }; lp.hidden = hidden;
@@ -878,7 +878,7 @@ void AddHistory(const std::vector<Tok>& expr, double val) {
 }
 
 void StdEquals() {
-    if (g_done) {  // repeats the last operation: 2 + 3 = = → 8
+    if (g_done) {  // repete a última operação: 2 + 3 = = → 8
         if (!g_repOk || !std::isfinite(g_ans)) return;
         std::vector<Tok> e = { MakeTok(T_VAL, L"", g_ans), MakeTok(T_OP, g_repOp), MakeTok(T_VAL, L"", g_repVal) };
         g_ans = Bin(g_repOp, g_ans, g_repVal);
@@ -889,7 +889,7 @@ void StdEquals() {
     if (g_toks.empty()) return;
     double v = NAN;
     bool ok = Eval(g_toks, v);
-    // the last level 0 ("+3") operation to repeat
+    // a última operação de nível 0 ("+ 3") para repetir
     g_repOk = false;
     int d = 0;
     for (int i = (int)g_toks.size() - 1; i >= 0; i--) {
@@ -988,7 +988,7 @@ void StdPress(int id) {
         FromAns();
         if (g_toks.empty()) { g_toks.push_back(MakeTok(T_NEG)); return; }
         Tok& b = g_toks.back();
-        if (b.k == T_NUM && b.s.find(L'e') != std::wstring::npos) {  // exponent sign
+        if (b.k == T_NUM && b.s.find(L'e') != std::wstring::npos) {  // sinal do expoente
             size_t e = b.s.find(L'e');
             if (e + 1 < b.s.size() && b.s[e + 1] == L'-') b.s.erase(e + 1, 1); else b.s.insert(e + 1, L"-");
             return;
@@ -1107,7 +1107,7 @@ void RpnPress(int id) {
 }
 
 // ---------------------------------------------------------------------------
-// Programmer (64-bit integers)
+// Programador (inteiros de 64 bits)
 uint64_t ProgCur() { return g_pEntering ? g_pEntry : g_pAcc; }
 void ProgSet(uint64_t v) { if (g_pEntering || g_pOp) { g_pEntry = v; g_pEntering = true; } else g_pAcc = v; }
 uint64_t ProgApply(uint64_t a, int op, uint64_t b) {
@@ -1198,7 +1198,7 @@ D2D1_COLOR_F Rgb(int r, int g, int b, float a = 1) { return D2D1::ColorF(r / 255
 D2D1_COLOR_F Mix(D2D1_COLOR_F a, D2D1_COLOR_F b, float t) { return D2D1::ColorF(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t); }
 struct Pal { D2D1_COLOR_F bg, key[4], text, opText, sub, round, roundBorder, icon, sidebar, line, rim, hover, disabled; };
 Pal Colors() {
-    // Leopard (10.5/10.6 Calculator): gray metal body, pearl pill keys with black text, yellow display
+    // Leopard (Calculadora do 10.5/10.6): corpo de metal cinza, teclas em pílula perolada com texto preto, visor amarelo
     if (semaforo::Leopard())
         return { Rgb(196, 196, 196), { Rgb(250, 250, 250), Rgb(250, 250, 250), Rgb(250, 250, 250), Rgb(250, 250, 250) }, Rgb(0, 0, 0), Rgb(0, 0, 0),
                  Rgb(0, 0, 0, 0.55f), Rgb(240, 240, 240), Rgb(0, 0, 0, 0.35f), Rgb(40, 40, 40), Rgb(214, 221, 229), Rgb(0, 0, 0, 0.15f),
@@ -1212,7 +1212,7 @@ Pal Colors() {
 }
 
 // ---------------------------------------------------------------------------
-// design
+// desenho
 void Line(ID2D1RenderTarget* rt, ID2D1Brush* b, float x1, float y1, float x2, float y2, float w) { rt->DrawLine({ x1, y1 }, { x2, y2 }, b, w, g_round); }
 
 void DrawLights(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) {
@@ -1223,7 +1223,7 @@ void DrawLights(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) {
     D2D1_COLOR_F off = g_dark ? Rgb(71, 76, 80) : Rgb(208, 208, 210), offRing = g_dark ? D2D1::ColorF(0, 0, 0, 0.3f) : Rgb(186, 186, 189);
     for (int k = 0; k < 3; k++) {
         auto c = LightCenter(k);
-        bool enabled = k < 2;  // the Calculator does not zoom in (the green is off, like on Mac)
+        bool enabled = k < 2;  // a Calculadora não amplia (o verde fica apagado, como no Mac)
         br->SetColor(lit && enabled ? fill[k] : off);
         rt->FillEllipse(D2D1::Ellipse(c, 7, 7), br);
         semaforo::Gloss(rt, c, 7, br);
@@ -1236,10 +1236,10 @@ void DrawLights(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br) {
     }
 }
 
-// Glass shine at the edge (measured in reference): the light illuminates the top-left and bottom arcs.
+// Brilho de vidro na borda (medido na referência): a luz acende os arcos de cima-esquerda e de
 // baixo-direita e some nos de cima-direita e baixo-esquerda; no laranja o brilho puxa para amarelo.
 // Um gradiente linear do canto de cima-direita ao de baixo-esquerda, claro no meio, faz exatamente isso.
-// type: 0 digit/function, 1 top line (lighter), 2 orange operator, 3 round bar button
+// kind: 0 dígito/função, 1 linha de cima (mais clara), 2 operador laranja, 3 botão redondo da barra
 void GlassRim(ID2D1RenderTarget* rt, D2D1_RECT_F r, float rad, int kind) {
     D2D1_COLOR_F c = kind == 2 ? Rgb(255, 214, 10) : g_dark ? Rgb(255, 255, 255) : Rgb(255, 255, 255);
     float peak = kind == 2 ? 0.85f : g_dark ? (kind == 1 ? 0.42f : kind == 3 ? 0.2f : 0.3f) : 0.9f;
@@ -1248,7 +1248,7 @@ void GlassRim(ID2D1RenderTarget* rt, D2D1_RECT_F r, float rad, int kind) {
     D2D1_GRADIENT_STOP st[5] = { { 0, A(lo) }, { 0.25f, A(peak * 0.55f) }, { 0.5f, A(peak) }, { 0.75f, A(peak * 0.55f) }, { 1, A(lo) } };
     ID2D1GradientStopCollection* sc = nullptr;
     if (FAILED(rt->CreateGradientStopCollection(st, 5, &sc))) return;
-    // the corners of the square containing the key (for pills, the corners of the circle at each end look similar)
+    // os cantos do quadrado que contém a tecla (para pílulas, os do círculo de cada ponta ficam parecidos)
     float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, hw = (r.right - r.left) / 2, hh = (r.bottom - r.top) / 2;
     ID2D1LinearGradientBrush* gb = nullptr;
     rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ cx + hw, cy - hh }, { cx - hw, cy + hh }), sc, &gb);
@@ -1257,7 +1257,7 @@ void GlassRim(ID2D1RenderTarget* rt, D2D1_RECT_F r, float rad, int kind) {
     float w = 1.3f;
     rt->DrawRoundedRectangle({ { r.left + w / 2, r.top + w / 2, r.right - w / 2, r.bottom - w / 2 }, rad - w / 2, rad - w / 2 }, gb, w);
     gb->Release();
-    if (!g_dark && kind != 2) {  // in the light, a light outline so the white key doesn't disappear into the background
+    if (!g_dark && kind != 2) {  // no claro, um contorno leve para a tecla branca não sumir no fundo
         ID2D1SolidColorBrush* b = nullptr;
         rt->CreateSolidColorBrush(Rgb(0, 0, 0, 0.07f), &b);
         if (b) { rt->DrawRoundedRectangle({ { r.left - 0.25f, r.top - 0.25f, r.right + 0.25f, r.bottom + 0.25f }, rad + 0.25f, rad + 0.25f }, b, 0.6f); b->Release(); }
@@ -1275,12 +1275,12 @@ void DrawRoundButtons(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal
         rt->FillEllipse(D2D1::Ellipse(c, ROUND_R, ROUND_R), br);
         GlassRim(rt, { c.x - ROUND_R, c.y - ROUND_R, c.x + ROUND_R, c.y + ROUND_R }, ROUND_R, 3);
         br->SetColor(pal.icon);
-        if (which == 0) {  // Sidebar.left
+        if (which == 0) {  // sidebar.left
             D2D1_ROUNDED_RECT r{ { c.x - 9.5f, c.y - 7.2f, c.x + 9.5f, c.y + 7.2f }, 3, 3 };
             rt->DrawRoundedRectangle(r, br, 1.4f);
             Line(rt, br, c.x - 3.2f, c.y - 7.2f, c.x - 3.2f, c.y + 7.2f, 1.4f);
             for (int i = 0; i < 3; i++) Line(rt, br, c.x - 7.4f, c.y - 3.6f + i * 2.6f, c.x - 5.4f, c.y - 3.6f + i * 2.6f, 1.1f);
-        } else {  // Calculator
+        } else {  // calculator
             D2D1_ROUNDED_RECT r{ { c.x - 5.8f, c.y - 8.2f, c.x + 5.8f, c.y + 8.2f }, 2.2f, 2.2f };
             rt->FillRoundedRectangle(r, br);
             br->SetColor(hov ? Mix(pal.round, g_dark ? Rgb(255, 255, 255) : Rgb(0, 0, 0), g_dark ? 0.1f : 0.06f) : pal.round);
@@ -1294,7 +1294,7 @@ void DrawRoundButtons(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal
     }
 }
 
-// ÷ × − + = and ⌫ drawn (SF Symbols divide, multiply, minus, plus, equal, delete.left)
+// ÷ × − + = e ⌫ desenhados (SF Symbols divide, multiply, minus, plus, equal, delete.left)
 void DrawGlyph(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, int id, D2D1_RECT_F r) {
     float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, h = r.bottom - r.top;
     float s = std::min(h * 0.36f, 18.f), w = g_mode == M_BASIC ? 1.6f : 1.4f;
@@ -1309,7 +1309,7 @@ void DrawGlyph(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, int id, D2D1_REC
         break;
     case K_EQ: Line(rt, br, cx - s / 2, cy - s * 0.19f, cx + s / 2, cy - s * 0.19f, w); Line(rt, br, cx - s / 2, cy + s * 0.19f, cx + s / 2, cy + s * 0.19f, w); break;
     case K_DEL: {
-        float gw = g_mode == M_BASIC ? 22 : 19, gh = gw * 0.72f;
+        float gw = g_mode == M_BASIC ? 22.f : 19.f, gh = gw * 0.72f;
         float l = cx - gw / 2, t = cy - gh / 2, rr = cx + gw / 2, b = cy + gh / 2, tip = l + gh * 0.5f;
         ID2D1PathGeometry* g = nullptr;
         if (SUCCEEDED(g_f->CreatePathGeometry(&g))) {
@@ -1357,7 +1357,7 @@ void DrawKeys(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal& pal) {
         if (hov) c = Mix(c, toward, style == S_OP ? 0.1f : g_dark ? 0.07f : 0.04f);
         if (glow > 0) c = Mix(c, toward, glow * (style == S_OP ? 0.4f : g_dark ? 0.32f : 0.14f));
         if (semaforo::Leopard()) {
-            // Leopard: corner key 5 with a pearlescent gradient (white on top, gray in the middle) and a gray outline;
+            // Leopard: tecla de canto 5 com o degradê perolado (branco em cima, cinza no meio) e o contorno cinza;
             // apertada ou acesa pelo teclado, azul do Aqua
             float cy0 = (r.top + r.bottom) / 2, hh = std::min(r.bottom - r.top - 4, k.id == K_EQ && r.bottom - r.top > 60 ? 999.f : 26.f);
             D2D1_RECT_F q{ r.left + 2, cy0 - hh / 2, r.right - 2, cy0 + hh / 2 };
@@ -1392,18 +1392,18 @@ void DrawKeys(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal& pal) {
         std::vector<Run> rs = Markup(lab);
         bool digit = (k.id >= 0 && k.id <= 15) || k.id == K_DOT;
         float size;
-        if (g_mode == M_BASIC) size = digit ? 23 : 20;
-        else if (g_mode == M_SCI) size = digit ? 19 : (lab.size() > 4 && lab.find(L'{') == std::wstring::npos ? 15 : 16.5f);
-        else size = digit ? 19 : lab.size() > 3 ? 14 : 16;
-        if (k.id == K_NEG) size = g_mode == M_BASIC ? 22 : 19;
+        if (g_mode == M_BASIC) size = digit ? 23.f : 20.f;
+        else if (g_mode == M_SCI) size = digit ? 19.f : (lab.size() > 4 && lab.find(L'{') == std::wstring::npos ? 15.f : 16.5f);
+        else size = digit ? 19.f : lab.size() > 3 ? 14.f : 16.f;
+        if (k.id == K_NEG) size = g_mode == M_BASIC ? 22.f : 19.f;
         if (k.id == K_PCT && g_mode == M_BASIC) size = 24;
-        if (semaforo::Leopard()) size = std::min(size, 14.f);  // Leopard: 10.5's small key text
+        if (semaforo::Leopard()) size = std::min(size, 14.f);  // Leopard: o texto pequeno das teclas do 10.5
         size = std::min(size, (r.bottom - r.top) * 0.5f);
         float w = RunsWidth(rs, size, DWRITE_FONT_WEIGHT_NORMAL);
         float maxW = (r.right - r.left) - 8;
         if (w > maxW) { size *= maxW / w; w = RunsWidth(rs, size, DWRITE_FONT_WEIGHT_NORMAL); }
         float cy = (r.top + r.bottom) / 2, base = cy + size * 0.705f / 2;
-        bool lower = true;  // only lowercase letters without stems ("mc", "sin"): center by height x
+        bool lower = true;  // só minúsculas sem hastes ("mc", "sin"): centra pela altura x
         for (auto& run : rs) if (run.lvl == 0) for (wchar_t ch : run.t) if (!(ch == L'm' || ch == L'c' || ch == L'r' || ch == L'n' || ch == L's' || ch == L'x' || ch == L'+' || ch == L'−' || ch == L'e' || ch == L'a' || ch == L'o' || ch == L'w' || ch == L'v' || ch == L'u')) lower = false;
         if (lower) base = cy + size * 0.53f / 2;
         DrawRuns(rt, br, rs, size, DWRITE_FONT_WEIGHT_NORMAL, (r.left + r.right) / 2 - w / 2, base, tc, tc);
@@ -1415,9 +1415,9 @@ float DisplayRight() { return Client().width - 13; }
 void DrawStdDisplay(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal& pal) {
     float left = Side() + 14, right = DisplayRight();
     bool basic = g_mode == M_BASIC;
-    float greySize = basic ? 21 : 17, bigSize = basic ? 32 : 27;
-    float greyBase = basic ? 80 : 68, bigBase = basic ? 118 : 101;
-    if (semaforo::Leopard()) { greySize = 13; bigSize = 22; greyBase = 50; bigBase = 78; }  // Leopard: no LCD display
+    float greySize = basic ? 21.f : 17.f, bigSize = basic ? 32.f : 27.f;
+    float greyBase = basic ? 80.f : 68.f, bigBase = basic ? 118.f : 101.f;
+    if (semaforo::Leopard()) { greySize = 13; bigSize = 22; greyBase = 50; bigBase = 78; }  // Leopard: no visor de cristal líquido
     std::vector<Run> grey, big;
     auto num = [&](double v) { std::vector<Run> r(1); r[0].t = FormatNum(v, basic ? 10 : 15); return r; };
     if (g_rpn) {
@@ -1432,7 +1432,7 @@ void DrawStdDisplay(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal& 
     } else {
         big = RenderToks(g_toks);
         double v;
-        if (HasOperation(g_toks) && Eval(g_toks, v)) grey = num(v);  // result preview
+        if (HasOperation(g_toks) && Eval(g_toks, v)) grey = num(v);  // prévia do resultado
     }
     if (!grey.empty()) FitRuns(rt, br, grey, greySize, greySize * 0.6f, DWRITE_FONT_WEIGHT_NORMAL, left, right, greyBase, pal.sub, pal.sub);
     D2D1_COLOR_F ghost = pal.sub;
@@ -1443,7 +1443,7 @@ void DrawStdDisplay(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal& 
 std::wstring ConvFormat(double v) { return FormatNum(v, 10); }
 double ConvertValue(double v) {
     const Cat& c = CATS[g_convCat];
-    if (g_convCat == 2) {  // Temperature
+    if (g_convCat == 2) {  // temperatura
         double k = g_convFrom == 0 ? v + 273.15 : g_convFrom == 1 ? (v - 32) * 5 / 9 + 273.15 : v;
         return g_convTo == 0 ? k - 273.15 : g_convTo == 1 ? (k - 273.15) * 9 / 5 + 32 : k;
     }
@@ -1460,7 +1460,7 @@ void DrawConvert(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal& pal
         const Unit& u = CATS[g_convCat].units[which == 0 ? g_convFrom : g_convTo];
         float cy = (ur.top + ur.bottom) / 2;
         TextAt(rt, br, u.sym, Font(14, DWRITE_FONT_WEIGHT_MEDIUM), ur.left + 10, cy + 5, pal.text);
-        br->SetColor(pal.sub);  // Chevron.down
+        br->SetColor(pal.sub);  // chevron.down
         Line(rt, br, ur.right - 15, cy - 1.5f, ur.right - 12, cy + 1.5f, 1.3f);
         Line(rt, br, ur.right - 12, cy + 1.5f, ur.right - 9, cy - 1.5f, 1.3f);
         float size = 30, base = cy + 10;
@@ -1493,12 +1493,12 @@ void DrawProgDisplay(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal&
     }
     std::vector<Run> b(1); b[0].t = g_pErr ? Tr(L"Erro") : ProgFmt(ProgCur(), g_base);
     FitRuns(rt, br, b, 32, 14, DWRITE_FONT_WEIGHT_NORMAL, left + 120, right, 104, pal.text, pal.sub);
-    // the same account in the other bases, small, on the left
+    // a mesma conta nas outras bases, pequena, à esquerda
     uint64_t v = ProgCur();
     TextAt(rt, br, L"HEX  " + ProgFmt(v, 16), Font(11, DWRITE_FONT_WEIGHT_NORMAL, false, 1), left, 70, pal.sub);
     TextAt(rt, br, L"DEC  " + ProgFmt(v, 10), Font(11, DWRITE_FONT_WEIGHT_NORMAL, false, 1), left, 86, pal.sub);
     TextAt(rt, br, L"OCT  " + ProgFmt(v, 8), Font(11, DWRITE_FONT_WEIGHT_NORMAL, false, 1), left, 102, pal.sub);
-    // Bits
+    // bits
     IDWriteTextFormat* bf = Font(13, DWRITE_FONT_WEIGHT_MEDIUM);
     IDWriteTextFormat* lf = Font(9.5f, DWRITE_FONT_WEIGHT_NORMAL, false, 1);
     for (int bit = 63; bit >= 0; bit--) {
@@ -1518,7 +1518,7 @@ void DrawProgDisplay(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* br, const Pal&
             }
         }
     }
-    // Base
+    // base
     const int bases[3] = { 8, 10, 16 };
     for (int i = 0; i < 3; i++) {
         D2D1_RECT_F r = BaseRect(i);
@@ -1571,7 +1571,7 @@ void Render() {
     ID2D1SolidColorBrush* br = nullptr;
     g_rt->CreateSolidColorBrush(pal.text, &br);
     if (semaforo::Leopard()) {
-        // Leopard: the full metal window (gray gradient), the title in the middle of the bar and the liquid crystal display
+        // Leopard: a janela inteira de metal (degradê cinza), o título no meio da barra e o visor de cristal líquido
         auto cs = Client();
         D2D1_GRADIENT_STOP st[2] = { { 0, Rgb(214, 214, 214) }, { 1, Rgb(170, 170, 170) } };
         ID2D1GradientStopCollection* gs = nullptr; ID2D1LinearGradientBrush* lb = nullptr;
@@ -1601,7 +1601,7 @@ void Render() {
             if (gs) gs->Release();
             br->SetColor(Rgb(0, 0, 0, 0.45f));
             g_rt->DrawRoundedRectangle({ { lcd.left + 0.5f, lcd.top + 0.5f, lcd.right - 0.5f, lcd.bottom - 0.5f }, 3.5f, 3.5f }, br, 1);
-            br->SetColor(Rgb(0, 0, 0, 0.12f));  // the shadow inside above
+            br->SetColor(Rgb(0, 0, 0, 0.12f));  // a sombra por dentro em cima
             g_rt->FillRectangle({ lcd.left + 1, lcd.top + 1, lcd.right - 1, lcd.top + 3 }, br);
         }
     }
@@ -1614,15 +1614,15 @@ void Render() {
     DrawLights(g_rt, br);
     br->Release();
     if (g_rt->EndDraw() == D2DERR_RECREATE_TARGET) { g_rt->Release(); g_rt = nullptr; }
-    if (!g_shown) {  // appears only with the first frame ready (without white flashing)
+    if (!g_shown) {  // aparece só com o primeiro quadro pronto (sem piscar branco)
         g_shown = true;
-        ampliacao::Revelar(g_hwnd);  // open animated (the Shell shows it at the end) or already
+        ampliacao::Revelar(g_hwnd);  // abrir animado (o Shell mostra no fim) ou já
     }
 }
 void Invalidate() { InvalidateRect(g_hwnd, nullptr, FALSE); }
 
 // ---------------------------------------------------------------------------
-// interaction
+// interação
 Target HitTarget(D2D1_POINT_2F p) {
     Target t;
     for (int k = 0; k < 3; k++) if (InCircle(LightCenter(k), 8, p)) return { TG_LIGHT, k };
@@ -1642,7 +1642,7 @@ Target HitTarget(D2D1_POINT_2F p) {
     return t;
 }
 
-void Flash(int id) {  // key pressed on the keyboard: turns on and off
+void Flash(int id) {  // tecla apertada pelo teclado: acende e apaga
     g_glow[id] = 1;
     g_held[id] = false;
     g_lastAnim = GetTickCount();
@@ -1781,7 +1781,7 @@ void UnitMenu(int which) {
     int id = ctxmenu::ShowItems(g_hwnd, pt, items);
     if (id <= 0) return;
     int c = (id - 1) / 100, u = (id - 1) % 100;
-    if (c != g_convCat) {  // other category: the other unit becomes the second on the list
+    if (c != g_convCat) {  // outra categoria: a outra unidade vira a segunda da lista
         g_convCat = c;
         int other = u == 0 ? 1 : 0;
         if (which == 0) { g_convFrom = u; g_convTo = other; } else { g_convTo = u; g_convFrom = other; }
@@ -1823,7 +1823,7 @@ LRESULT HitTestNC(HWND h, LPARAM l) {
     ScreenToClient(h, &pt);
     RECT rc; GetClientRect(h, &rc);
     float sc = Scale();
-    if (g_mode == M_SCI) {  // only the Scientific one changes size
+    if (g_mode == M_SCI) {  // só a Científica muda de tamanho
         int b = (int)(6 * sc);
         bool L = pt.x < b, R = pt.x >= rc.right - b, T = pt.y < b, B = pt.y >= rc.bottom - b;
         if (T && L) return HTTOPLEFT; if (T && R) return HTTOPRIGHT; if (B && L) return HTBOTTOMLEFT; if (B && R) return HTBOTTOMRIGHT;
@@ -1831,7 +1831,7 @@ LRESULT HitTestNC(HWND h, LPARAM l) {
     }
     D2D1_POINT_2F p{ pt.x / sc, pt.y / sc };
     if (HitTarget(p).kind != TG_NONE) return HTCLIENT;
-    if (g_sidebar && p.x < SBW && p.y >= TB) return HTCLIENT;  // history list (scroll, menu)
+    if (g_sidebar && p.x < SBW && p.y >= TB) return HTCLIENT;  // lista do histórico (rolagem, menu)
     return HTCAPTION;  // o resto (visor, fundo) arrasta a janela
 }
 
@@ -1965,7 +1965,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_NCRBUTTONUP: {  // display: Copy/Paste
+    case WM_NCRBUTTONUP: {  // visor: Copiar / Colar
         using ctxmenu::Item;
         auto I = [](const wchar_t* t, int id, const wchar_t* s) { Item x; x.label = t; x.id = id; x.shortcut = s; return x; };
         POINT sp{ GET_X_LPARAM(l), GET_Y_LPARAM(l) };
@@ -1984,7 +1984,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else if (w == '3') SetMode(M_PROG);
             else if (w == 'R' && g_mode != M_PROG) { g_rpn = !g_rpn; g_stack.clear(); g_entering = false; g_toks.clear(); g_done = false; BuildKeys(); SaveSettings(); }
             else if (w == 'W' || w == 'Q') PostMessageW(h, WM_CLOSE, 0, 0);
-            else if (w == 'H' || w == 'M') ShowWindow(h, SW_MINIMIZE);  // Cmd+H /Cmd+M, como no Mac
+            else if (w == 'H' || w == 'M') ShowWindow(h, SW_MINIMIZE);  // Cmd+H / Cmd+M, como no Mac
             else if (w == 'S') ToggleSidebar();
             Invalidate();
             return 0;
@@ -2023,7 +2023,7 @@ std::wstring PickFamily(std::initializer_list<const wchar_t*> names) {
     return r;
 }
 
-// window icon: Calculator from the Sequoia package (icones\sequoia), if it exists
+// ícone da janela: o da Calculadora do pacote do Sequoia (icones\sequoia), se existir
 HICON PackIcon(int px) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
     PathRemoveFileSpecW(exe); PathRemoveFileSpecW(exe);
@@ -2070,11 +2070,11 @@ void LoadSettings(int& x, int& y) {
     g_convFrom = std::clamp(get(L"conv_de", 1), 0, n - 1); g_convTo = std::clamp(get(L"conv_para", std::min(4, n - 1)), 0, n - 1);
 }
 
-}  // Namespace
+}  // namespace
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
     HANDLE one = CreateMutexW(nullptr, TRUE, L"CalculadoraMacUmaJanela");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {  // already open: brings it to the front
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {  // já aberta: traz para a frente
         if (HWND w = FindWindowW(L"CalculadoraJanela", nullptr)) { if (IsIconic(w)) ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); }
         return 0;
     }
@@ -2124,16 +2124,16 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
     else { x = (mi.rcWork.left + mi.rcWork.right - w) / 2; y = (mi.rcWork.top + mi.rcWork.bottom - hgt) / 2; }
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, TrPick(L"Calculadora", L"Calculator"), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX,
                              x, y, w, hgt, nullptr, nullptr, hi, nullptr);
-    ampliacao::Janela(g_hwnd);  // animated open and close (Shell animates)
-    BOOL cloak = TRUE; DwmSetWindowAttribute(g_hwnd, 13 /*Dwmwa cloak*/, &cloak, sizeof(cloak));
+    ampliacao::Janela(g_hwnd);  // abrir e fechar animados (o Shell anima)
+    BOOL cloak = TRUE; DwmSetWindowAttribute(g_hwnd, 13 /*DWMWA_CLOAK*/, &cloak, sizeof(cloak));
     BOOL dm = g_dark; DwmSetWindowAttribute(g_hwnd, 20, &dm, sizeof(dm));
     COLORREF border = g_dark ? RGB(70, 74, 78) : RGB(196, 196, 200); DwmSetWindowAttribute(g_hwnd, 34, &border, sizeof(border));
-    int corner = 2; DwmSetWindowAttribute(g_hwnd, 33 /*Dwmwa window corner preference*/, &corner, sizeof(corner));
+    int corner = 2; DwmSetWindowAttribute(g_hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
     MARGINS mg{ 0, 0, 1, 0 }; DwmExtendFrameIntoClientArea(g_hwnd, &mg);
     SetWindowPos(g_hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
     BuildKeys();
     ShowWindow(g_hwnd, show == SW_SHOWMINIMIZED ? SW_SHOWMINIMIZED : SW_SHOWNORMAL);
-    SetTimer(g_hwnd, 2, 2000, nullptr);  // shell theme (settings.txt) does not warn when it changes
+    SetTimer(g_hwnd, 2, 2000, nullptr);  // o tema do Shell (ajustes.txt) não avisa quando muda
     Log(L"calculadora aberta: modo %d, fonte %ls / %ls, decimal '%lc', milhar '%lc'", (int)g_mode, g_family.c_str(), g_textFamily.c_str(), g_dec, g_grp);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }

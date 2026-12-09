@@ -665,7 +665,7 @@ void CALLBACK OnMenu(HWINEVENTHOOK, DWORD ev, HWND hwnd, LONG, LONG, DWORD, DWOR
         }
         bool moved = SetWindowPos(hwnd, nullptr, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
         DWORD_PTR r = 0;
-        BOOL ok = SendMessageTimeoutW(hwnd, MN_GETHMENU, 0, 0, SMTO_ABORTIFHUNG, 600, &r);
+        BOOL ok = SendMessageTimeoutW(hwnd, MN_GETHMENU, 0, 0, SMTO_ABORTIFHUNG, 600, &r) != 0;
         Log(L"menu: nativo abriu (pid %lu, nível %d, %ld,%ld %ldx%ld, hmenu %p, %d itens%ls)", pid, (int)g_levels.size(), nr.left, nr.top,
             nr.right - nr.left, nr.bottom - nr.top, (void*)r, r && IsMenu((HMENU)r) ? GetMenuItemCount((HMENU)r) : -1, ok ? L"" : L", sem resposta");
         if (!ok || !r || !IsMenu((HMENU)r)) {

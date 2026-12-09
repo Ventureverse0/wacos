@@ -292,7 +292,7 @@ void Paint() {
         auto p = TickPt(i);
         bool on = i == g_sel, hv = i == g_hoverTick;
         br->SetColor(D2D1::ColorF(1, 1, 1, on ? 1.f : hv ? 0.85f : 0.45f));
-        float hw = on ? 22 : hv ? 18 : 12;
+        float hw = on ? 22.f : hv ? 18.f : 12.f;
         dc->FillRectangle(D2D1::RectF(p.x - hw / 2, p.y - 1.5f, p.x + hw / 2, p.y + 1.5f), br);
         if (on || hv || i == 0) {
             std::wstring t = DateText(g_snaps[i].t, false);

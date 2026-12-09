@@ -1008,7 +1008,7 @@ static void CheckBox(float x, float y, const wstring& s, bool on, int id, float 
 static void RadioCard(D2D1_RECT_F r, const wstring& title, const wstring& desc, bool on, int id) {
     bool hov = g_hover == id;
     Fill(r, 10, on ? (g_dark ? C(0x0A84FF, 0.18f) : C(0x0A84FF, 0.08f)) : (g_dark ? C(0xFFFFFF, hov ? 0.08f : 0.04f) : C(hov ? 0xF5F5F7 : 0xFFFFFF)));
-    Stroke(r, 10, on ? Accent() : (g_dark ? C(0xFFFFFF, 0.14f) : C(0x000000, 0.1f)), on ? 2 : 1);
+    Stroke(r, 10, on ? Accent() : (g_dark ? C(0xFFFFFF, 0.14f) : C(0x000000, 0.1f)), on ? 2.f : 1.f);
     float cx = r.left + 22, cy = r.top + 22;
     if (on) { Circle(cx, cy, 8, Accent()); Circle(cx, cy, 3.2f, C(0xFFFFFF)); }
     else Circle(cx, cy, 8, g_dark ? C(0xFFFFFF, 0.35f) : C(0x000000, 0.28f), false, 1.2f);

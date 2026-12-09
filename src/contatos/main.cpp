@@ -272,7 +272,7 @@ void EditField(int fld) {
     if (!c) return;
     for (auto& h : g_hits) if (h.kind == 2 && h.arg == fld) {
         int id = c->id;
-        FieldOpen(h.r, c->f[fld], fld == F_NAME ? 24 : 14, fld == F_NAME, [id, fld](const std::wstring& t, int key) {
+        FieldOpen(h.r, c->f[fld], fld == F_NAME ? 24.f : 14.f, fld == F_NAME, [id, fld](const std::wstring& t, int key) {
             if (key == VK_ESCAPE) return;
             if (Contact* x = Find(id)) { x->f[fld] = t; Save(); }
             if (key == VK_TAB && fld + 1 < F_COUNT) PostMessageW(wnd, WM_APP + 11, fld + 1, 0);  // Tab: o próximo campo

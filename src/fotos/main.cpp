@@ -401,7 +401,7 @@ void Paint() {
     Text(Tr(L"Fotos"), g_tfHead, D2D1::RectF(16, 16, SB, 40), gray);
     wchar_t icons[] = { 0xE8B9, 0xEB51, 0xE823, 0xE722, 0xE714 };
     for (int i = 0; i < 5; i++) {
-        D2D1_RECT_F r = D2D1::RectF(8, 48 + i * 34, SB - 8, 48 + i * 34 + 30);
+        D2D1_RECT_F r = D2D1::RectF(8, 48.f + i * 34, SB - 8, 48.f + i * 34 + 30);
         if (i == g_view) Fill(r, dark ? Rgb(255, 255, 255, 0.12f) : Rgb(0, 0, 0, 0.08f), 7);
         wchar_t g[2] = { icons[i], 0 };
         Text(g, g_tfIcon, D2D1::RectF(r.left + 6, r.top, r.left + 30, r.bottom), Rgb(10, 132, 255));

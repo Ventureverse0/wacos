@@ -223,7 +223,7 @@ struct Layout { D2D1_RECT_F head, list, note, btn, sheet, sCancel, sOk; };
 Layout L() {
     D2D1_SIZE_F s = Size();
     Layout l;
-    float headH = g_memory ? 74 : 54;
+    float headH = g_memory ? 74.f : 54.f;
     l.head = D2D1::RectF(PAD, 14, s.width - PAD, 14 + headH);
     l.list = D2D1::RectF(PAD, l.head.bottom + 4, s.width - PAD, s.height - (GG ? 61 : 56));
     float bw = std::max(TextW(g_tfBtn, Tr(L"Forçar Encerrar")) + (GG ? 36 : 28), GG ? 84.f : 110.f);

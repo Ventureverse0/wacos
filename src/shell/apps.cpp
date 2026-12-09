@@ -1092,7 +1092,8 @@ static std::wstring PackagedAumid(const std::wstring& path) {
         x.resize(rd);
         CloseHandle(fh);
         std::string lx = x; for (auto& c : lx) c = (char)tolower((unsigned char)c);
-        std::string want(exe.begin(), exe.end());
+        std::string want(exe.size(), 0);  // mesma truncagem de cada wchar_t para char
+        for (size_t ci = 0; ci < exe.size(); ++ci) want[ci] = (char)exe[ci];
         for (size_t at = lx.find("<application "); at != std::string::npos; at = lx.find("<application ", at + 1)) {
             size_t end = lx.find('>', at);
             std::string tag = lx.substr(at, end - at);

@@ -774,13 +774,13 @@ D2D1_RECT_F BtnRect(int k) {  // área de clique de cada botão
     return PILL_B;
 }
 D2D1_RECT_F SegRect(int i) {
-    if (LEO) { float w = 62, x0 = std::round(Client().width / 2 - w * T_COUNT / 2); return { x0 + i * w, 27, x0 + (i + 1) * w, 47 }; }  // Mac OS X: abas no meio
+    if (LEO) { float w = 62, x0 = std::round(Client().width / 2 - w * (float)T_COUNT / 2); return { x0 + i * w, 27, x0 + (i + 1) * w, 47 }; }  // Mac OS X: abas no meio
     return { SEG_X + i * SEG_W, PILL_TOP, SEG_X + (i + 1) * SEG_W, PILL_TOP + SEG_H };
 }
 D2D1_RECT_F SearchRect() {
     auto s = Client();
     if (LEO) return { s.width - 12 - 130, 27, s.width - 12, 47 };
-    float r = s.width - 8; return { std::max(SEG_X + SEG_W * T_COUNT + 10, r - SEARCH_W), PILL_TOP, r, PILL_TOP + PILL_H };
+    float r = s.width - 8; return { std::max(SEG_X + SEG_W * (float)T_COUNT + 10, r - SEARCH_W), PILL_TOP, r, PILL_TOP + PILL_H };
 }
 D2D1_POINT_2F LightCenter(int k) { return LEO ? D2D1_POINT_2F{ 14.5f + k * 21, 11 } : D2D1_POINT_2F{ 26.f + k * 23, 25 }; }  // como na referência
 
@@ -1431,7 +1431,7 @@ LRESULT HitTestNC(HWND h, LPARAM l) {
     D2D1_POINT_2F p{ pt.x / sc, pt.y / sc };
     if (p.y < TOOLBAR_H && g_sheet == SH_NONE) {
         bool control = (p.x < 82 && (!LEO || p.y < 22)) || In(SearchRect(), p) || In(BtnRect(0), p) || In(BtnRect(1), p) || In(BtnRect(2), p) ||
-                       (LEO ? (p.x >= SegRect(0).left && p.x < SegRect(T_COUNT - 1).right && p.y >= 22) : (p.x >= SEG_X && p.x < SEG_X + T_COUNT * SEG_W));
+                       (LEO ? (p.x >= SegRect(0).left && p.x < SegRect(T_COUNT - 1).right && p.y >= 22) : (p.x >= SEG_X && p.x < SEG_X + (float)T_COUNT * SEG_W));
         for (int k = 0; k < 3; k++) if (In(BtnRect(k), p)) control = true;
         if (!control) return HTCAPTION;
     }

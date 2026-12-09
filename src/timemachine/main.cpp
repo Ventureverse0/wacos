@@ -3,6 +3,7 @@
 // e de rede primeiro); Fazer Backup Agora pede ao serviço do Windows; Restaurar Arquivos… abre a restauração do
 // Windows (a "viagem no tempo" das versões); Opções: de quanto em quanto tempo e por quanto tempo guardar.
 // Nada é guardado pelo app: tudo é a configuração do Histórico de Arquivos (fhsvc).
+#pragma warning(disable: 4995 4996)  // APIs do Histórico de Arquivos marcadas como obsoletas pela Microsoft (comportamento igual)
 #include "../comum/app2d.h"
 #include "../comum/interruptor.h"
 #include <FhCfg.h>
