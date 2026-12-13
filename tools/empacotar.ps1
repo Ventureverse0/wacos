@@ -108,11 +108,17 @@ Copy-Item "$root\LICENSE" "$pkg\LICENSE.txt"  # license goes with package (no re
 if (Test-Path "$bin\WacOSSetup.exe") { Copy-Item "$bin\WacOSSetup.exe" "$pkg\WacOSSetup.exe" } else { Write-Host 'missing: bin\WacOSSetup.exe' }
 if (Test-Path $zip) { Remove-Item $zip }
 
-# nothing in package carries Windows account name (/DEBUG wrote .pdb path in WacOSShell.exe):
+# nothing in package carries the Windows account path (/DEBUG wrote .pdb path in WacOSShell.exe):
+# only the path form "\Users\<account>" counts; the bare name is too common (account "ADMIN" hits "administrator")
 # searches UTF-8 and UTF-16, case-insensitive; ajustes\ stays out (personal, publicar.ps1 doesn't take it)
 $latin1 = [Text.Encoding]::GetEncoding(28591)  # one byte = one char
 $marcas = foreach ($conta in @($env:USERNAME, (Split-Path $env:USERPROFILE -Leaf)) | Select-Object -Unique) {
-    if ($conta) { $latin1.GetString([Text.Encoding]::UTF8.GetBytes($conta)); $latin1.GetString([Text.Encoding]::Unicode.GetBytes($conta)) }
+    if ($conta) {
+        foreach ($sep in '\', '/') {
+            $p = $sep + 'Users' + $sep + $conta
+            $latin1.GetString([Text.Encoding]::UTF8.GetBytes($p)); $latin1.GetString([Text.Encoding]::Unicode.GetBytes($p))
+        }
+    }
 }
 if (-not $marcas) { throw 'account check: USERNAME and USERPROFILE empty' }
 $raizPkg = (Get-Item $pkg).FullName
