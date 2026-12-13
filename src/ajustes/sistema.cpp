@@ -21,8 +21,12 @@
 #include <sddl.h>
 #define SECURITY_WIN32
 #include <security.h>
+#include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <set>
+#include <shellapi.h>
+#include <winsvc.h>  // the Windows Time service
 #include <thread>
 
 #pragma comment(lib, "wlanapi.lib")
@@ -724,4 +728,199 @@ ID2D1Bitmap* sys::AccountPicture() {
         }
     }
     return path.empty() ? nullptr : aj::BitmapFromFile(path, 128);
+}
+
+// ================= Installed programs (the Uninstall keys of Control Panel)
+static std::wstring UnStr(HKEY root, const std::wstring& sub, const wchar_t* key) {
+    wchar_t buf[2048] = {}; DWORD cb = sizeof(buf);
+    if (RegGetValueW(root, sub.c_str(), key, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, buf, &cb) != ERROR_SUCCESS) return L"";
+    return buf;
+}
+// The executable or icon file inside a command line or a DisplayIcon value:
+// "C:\\App\\app.exe",0 -> C:\\App\\app.exe; C:\\Program Files\\App\\app.exe,0 -> C:\\Program Files\\App\\app.exe
+// The path can have spaces, so the split is done by trying the whole text first, then without the ,index tail.
+static std::wstring ExeInStr(std::wstring s) {
+    auto trim = [](std::wstring& t) {
+        while (!t.empty() && iswspace(t.front())) t.erase(t.begin());
+        while (!t.empty() && iswspace(t.back())) t.pop_back();
+    };
+    auto isFile = [](const std::wstring& f) {
+        const DWORD at = GetFileAttributesW(f.c_str());
+        return at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY);  // a folder has no program icon
+    };
+    trim(s);
+    std::wstring cand = s;
+    if (!s.empty() && s[0] == L'"') {
+        const size_t q = s.find(L'"', 1);
+        cand = q == std::wstring::npos ? s.substr(1) : s.substr(1, q - 1);
+        trim(cand);
+    }
+    if (isFile(cand)) return cand;
+    const size_t comma = cand.find_last_of(L',');
+    if (comma != std::wstring::npos) {
+        std::wstring sem = cand.substr(0, comma);
+        trim(sem);
+        if (isFile(sem)) return sem;
+    }
+    return L"";
+}
+static DWORD UnDword(HKEY root, const std::wstring& sub, const wchar_t* key) {
+    DWORD v = 0, cb = sizeof(v);
+    if (RegGetValueW(root, sub.c_str(), key, RRF_RT_REG_DWORD, nullptr, &v, &cb) != ERROR_SUCCESS) return 0;
+    return v;
+}
+
+std::vector<sys::App> sys::InstalledApps() {
+    static const wchar_t* subs[] = {
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        L"Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+    };
+    struct Base { HKEY h; bool user; };
+    const Base bases[] = { { HKEY_LOCAL_MACHINE, false }, { HKEY_CURRENT_USER, true } };
+    std::vector<App> r;
+    std::set<std::wstring> ja;
+    for (const Base& base : bases) {
+        for (const wchar_t* sub : subs) {
+            const std::wstring root = sub;
+            HKEY k;
+            if (RegOpenKeyExW(base.h, root.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+            for (DWORD i = 0;; i++) {
+                wchar_t nome[512]; DWORD nn = 512;
+                if (RegEnumKeyExW(k, i, nome, &nn, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                const std::wstring path = root + L"\\" + nome;
+                std::wstring name = UnStr(base.h, path, L"DisplayName");
+                if (name.empty()) continue;
+                if (UnDword(base.h, path, L"SystemComponent") == 1) continue;
+                if (!UnStr(base.h, path, L"ParentKeyName").empty()) continue;
+                const std::wstring tipo = UnStr(base.h, path, L"ReleaseType");
+                if (_wcsicmp(tipo.c_str(), L"Update") == 0 || _wcsicmp(tipo.c_str(), L"Hotfix") == 0 ||
+                    _wcsicmp(tipo.c_str(), L"Security Update") == 0 || _wcsicmp(tipo.c_str(), L"ServicePack") == 0) continue;
+                std::wstring chave = name;
+                for (wchar_t& c : chave) c = (wchar_t)towlower(c);
+                if (!ja.insert(chave).second) continue;
+                App a;
+                a.name = name;
+                a.version = UnStr(base.h, path, L"DisplayVersion");
+                a.publisher = UnStr(base.h, path, L"Publisher");
+                a.uninstall = UnStr(base.h, path, L"QuietUninstallString");
+                if (a.uninstall.empty()) a.uninstall = UnStr(base.h, path, L"UninstallString");
+                // program icon: DisplayIcon when the entry has one, otherwise the uninstaller or the app itself
+                a.iconFile = ExeInStr(UnStr(base.h, path, L"DisplayIcon"));
+                if (a.iconFile.empty()) a.iconFile = ExeInStr(a.uninstall);
+                if (a.iconFile.empty()) a.iconFile = ExeInStr(UnStr(base.h, path, L"InstallLocation"));
+                a.bytes = (unsigned long long)UnDword(base.h, path, L"EstimatedSize") * 1024ull;
+                a.perUser = base.user;
+                r.push_back(a);
+            }
+            RegCloseKey(k);
+        }
+    }
+    std::sort(r.begin(), r.end(), [](const App& a, const App& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+    return r;
+}
+
+void sys::RunUninstall(const std::wstring& cmd) {
+    if (cmd.empty()) return;
+    std::wstring exe, args;
+    if (cmd[0] == L'"') {
+        const size_t q = cmd.find(L'"', 1);
+        if (q == std::wstring::npos) exe = cmd.substr(1);
+        else { exe = cmd.substr(1, q - 1); args = cmd.substr(q + 1); }
+    } else {
+        const size_t sp = cmd.find(L' ');
+        exe = cmd.substr(0, sp);
+        if (sp != std::wstring::npos) args = cmd.substr(sp + 1);
+    }
+    while (!args.empty() && args.front() == L' ') args.erase(args.begin());
+    if (exe.empty()) return;
+    ShellExecuteW(nullptr, L"open", exe.c_str(), args.empty() ? nullptr : args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// ================= Time, date and language (the values behind Control Panel's Region and Date/Time)
+static const wchar_t* INTL = L"Control Panel\\\\International";
+
+static std::wstring IntlStr(const wchar_t* key, const wchar_t* def) {
+    wchar_t buf[256] = {};
+    DWORD cb = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, INTL, key, RRF_RT_REG_SZ, nullptr, buf, &cb) != ERROR_SUCCESS) return def;
+    std::wstring v = buf;
+    while (!v.empty() && iswspace(v.back())) v.pop_back();
+    return v.empty() ? std::wstring(def) : v;
+}
+
+// Writing one of these values changes the clock and date formats of every program on its next start; the
+// broadcast tells the open ones to read it again (same thing Control Panel does).
+static void SetIntl(const wchar_t* key, const std::wstring& v) {
+    wchar_t old[256] = {};
+    DWORD cb = sizeof(old), type = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, INTL, key, RRF_RT_REG_SZ, &type, old, &cb) == ERROR_SUCCESS && _wcsicmp(old, v.c_str()) == 0) return;
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, INTL, key, REG_SZ, v.c_str(), (DWORD)(v.size() + 1) * 2) != ERROR_SUCCESS) return;
+    std::thread([] { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"intl", SMTO_ABORTIFHUNG, 200, nullptr); }).detach();
+}
+
+bool sys::TimeFormat24() { return IntlStr(L"iTime", L"0") == L"1"; }
+void sys::SetTimeFormat24(bool on) { SetIntl(L"iTime", on ? L"1" : L"0"); }
+
+int sys::FirstDayOfWeek() { return std::clamp(_wtoi(IntlStr(L"iFirstDayOfWeek", L"0").c_str()), 0, 6); }
+void sys::SetFirstDayOfWeek(int day) { SetIntl(L"iFirstDayOfWeek", std::to_wstring(std::clamp(day, 0, 6))); }
+
+std::wstring sys::ShortDate() {
+    std::wstring v = IntlStr(L"sShortDate", L"");
+    if (!v.empty()) return v;
+    wchar_t buf[128] = {};  // no value in the registry: ask Windows for the locale default
+    if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTDATE, buf, 128)) return buf;
+    return L"dd/MM/yyyy";
+}
+void sys::SetShortDate(const std::wstring& pattern) {
+    if (pattern.empty()) return;
+    SetIntl(L"sShortDate", pattern);
+}
+
+std::wstring sys::TimeZoneName() {
+    TIME_ZONE_INFORMATION tz{};
+    const DWORD id = GetTimeZoneInformation(&tz);
+    const LONG minutes = -(tz.Bias + (id == TIME_ZONE_ID_DAYLIGHT ? tz.DaylightBias : tz.StandardBias));  // east of UTC
+    const wchar_t* name = id == TIME_ZONE_ID_DAYLIGHT ? tz.DaylightName : tz.StandardName;
+    const LONG h = minutes / 60, m = std::abs(minutes % 60);
+    wchar_t off[32] = {};
+    swprintf_s(off, L"UTC%c%02ld:%02ld", minutes < 0 ? L'-' : L'+', std::abs(h), m);
+    return std::wstring(name && name[0] ? name : L"UTC") + L" (" + off + L")";
+}
+
+std::wstring sys::LocaleName() {
+    wchar_t buf[256] = {};
+    if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SLOCALIZEDDISPLAYNAME, buf, 256)) return buf;
+    return L"";
+}
+
+// The Windows Time service (w32time): read only, so no administrator is needed. Windows asks for the password
+// when the time zone or the clock is changed, and this page sends those changes there.
+sys::TimeSync sys::TimeSyncState() {
+    TimeSync r;
+    r.state = L"";
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) { r.state = L"not available"; return r; }
+    SC_HANDLE svc = OpenServiceW(scm, L"W32Time", SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+    if (!svc) { CloseServiceHandle(scm); r.state = L"not found"; return r; }
+    SERVICE_STATUS st{};
+    if (QueryServiceStatus(svc, &st)) {
+        switch (st.dwCurrentState) {
+        case SERVICE_RUNNING: r.state = L"running"; break;
+        case SERVICE_STOPPED: r.state = L"stopped"; break;
+        case SERVICE_START_PENDING: r.state = L"starting"; break;
+        case SERVICE_STOP_PENDING: r.state = L"stopping"; break;
+        default: r.state = L"paused"; break;
+        }
+        if (st.dwCurrentState == SERVICE_STOPPED && st.dwWin32ExitCode == ERROR_SERVICE_DISABLED) r.state = L"disabled";
+    }
+    DWORD need = 0;
+    QueryServiceConfigW(svc, nullptr, 0, &need);
+    if (need) {
+        std::vector<BYTE> buf(need);
+        if (QueryServiceConfigW(svc, (QUERY_SERVICE_CONFIGW*)buf.data(), need, &need))
+            r.startType = (int)((QUERY_SERVICE_CONFIGW*)buf.data())->dwStartType;
+    }
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return r;
 }

@@ -82,7 +82,8 @@ enum HudKind { HUD_VOL, HUD_CAPS, HUD_BAT, HUD_COPY, HUD_SHOT, HUD_BRI };
 const float WMAX = 470, HMAX = 210;   // a janela: o maior tamanho (aberta) com folga para a mola e a sombra
 const float PILL_H = 22;              // pílula fechada (estilos ilha/notificação): cabe na barra de menus
 const float OPEN_W = 300, BODY_H = 106;  // aberta: corpo de 300 pt (o player do Atoll tem ~280) e conteúdo abaixo do cabeçalho
-const float NOTCH_W = 184;            // entalhe parado
+const float NOTCH_W = 184;            // entalhe com mídia/HUD (as orelhas crescem para os lados)
+const float IDLE_W = 96;              // entalhe parado: um traço pequeno no centro, sem a faixa vazia de 184
 const float SHADOW = 10;              // margem da sombra (estilo ilha)
 
 // ---- mola do SwiftUI (resposta, amortecimento), integrada por quadro: pode trocar de alvo no meio
@@ -984,7 +985,7 @@ Size SizeOf(Mode m) {
         const float H = g_barPt;
         if (liquid::Leopard()) {  // o HUD do 10.5 pendurado reto da barra (sem as orelhas do entalhe moderno), cantos de painel 6/10
             switch (m) {
-            case M_IDLE:  return { NOTCH_W + priv, H, 0, 6 };
+            case M_IDLE:  return { IDLE_W + priv, H, 0, 6 };
             case M_MEDIA: case M_TIMER: return { NOTCH_W + 2 * WING_ACT + priv, H, 0, 6 };
             case M_HUD:   return { NOTCH_W + 2 * WING_HUD, H, 0, 6 };
             case M_PEEK:  return { 320, H + 50, 0, 10 };
@@ -993,7 +994,7 @@ Size SizeOf(Mode m) {
             }
         }
         switch (m) {
-        case M_IDLE:  return { NOTCH_W + priv, H, 6, 9 };
+        case M_IDLE:  return { IDLE_W + priv, H, 6, 9 };
         case M_MEDIA: case M_TIMER: return { NOTCH_W + 2 * WING_ACT + priv, H, 6, 9 };
         case M_HUD:   return { NOTCH_W + 2 * WING_HUD, H, 6, 9 };
         case M_PEEK:  return { 320 + 2 * 12, H + 50, 12, 20 };

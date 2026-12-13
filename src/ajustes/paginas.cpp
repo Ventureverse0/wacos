@@ -1543,7 +1543,7 @@ Page TransparenciaEfeitos() {
                       [](float v) { wchar_t b[16]; swprintf_s(b, L"%.2f", v); SetSetting(L"vidro_tinta", b); }, L"Transparente", L"Opaco");
     tint.enabled = !reduce;
     tint.hasDef = true; tint.def = 0.5f;
-    Row bar = Toggle(L"Mostrar fundo da barra de menus", [] { return Setting(L"barra_fundo", L"1") != L"0"; },
+    Row bar = Toggle(L"Mostrar fundo da barra de menus", [] { return Setting(L"barra_fundo", L"0") != L"0"; },
                      [](bool v) { SetSetting(L"barra_fundo", v ? L"1" : L"0"); },
                      L"Desligado, a barra fica sem fundo, só com o papel de parede atrás (como no Tahoe).");
     bar.enabled = !reduce && !liquid;  // no Tahoe a barra nunca tem fundo, como no macOS 26
@@ -3077,6 +3077,105 @@ Page Experimental() {
     return p;
 }
 
+
+// ================= Apps (the Control Panel list: Uninstall keys)
+Page Aplicativos() {
+    Page p;
+    const std::vector<sys::App> apps = sys::InstalledApps();
+    unsigned long long total = 0;
+    for (const auto& a : apps) total += a.bytes;
+    Group g = G({}, L"Installed Applications",
+                L"The same programs as the Windows Control Panel. Uninstall opens the program's own uninstaller.");
+    const size_t LIMIT = 150;
+    for (size_t i = 0; i < apps.size() && i < LIMIT; i++) {
+        const sys::App a = apps[i];
+        std::wstring det = a.publisher;
+        if (!a.version.empty()) det += (det.empty() ? L"" : L" · ") + Fmt(L"version %ls", a.version.c_str());
+        if (a.bytes) det += (det.empty() ? L"" : L" · ") + Size(a.bytes);
+        Row r = Button(a.name, a.uninstall.empty() ? L"Details…" : L"Uninstall…", [a] {
+            if (a.uninstall.empty()) { OpenUri(L"ms-settings:appsfeatures"); return; }
+            std::wstring msg = L"Uninstall " + a.name + L"?";
+            if (MessageBoxW(Window(), msg.c_str(), L"Uninstall", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) != IDOK) return;
+            sys::RunUninstall(a.uninstall);
+        }, det);
+        r.icon = 0xE71D; r.iconColor = C_BLUE;  // fallback tile while the real icon loads
+        if (!a.iconFile.empty()) { const std::wstring f = a.iconFile; r.iconBmp = [f] { return IconBitmap(f, 48); }; }
+        g.rows.push_back(r);
+    }
+    if (g.rows.empty()) g.rows.push_back(Note(L"No applications in the Windows list."));
+    else if (apps.size() > LIMIT) g.rows.push_back(Note(Fmt(L"And %d more applications in the Windows list.", (int)(apps.size() - LIMIT))));
+    p.groups.push_back(g);
+    if (!apps.empty())
+        p.groups.push_back(G({ Value(L"Programs in the list", Fmt(L"%d applications", (int)apps.size()) + (total ? L" · " + Size(total) : L"")) }));
+    p.groups.push_back(G({ Uri(L"Default Apps", L"ms-settings:defaultapps", 0xE8F1, C_BLUE),
+                           Uri(L"Optional Windows Features", L"ms-settings:optionalfeatures", 0xE71D, C_GRAY),
+                           Link(L"Startup Items", [] { Push(L"Startup Items", Inicio); }, 0xE8FD, C_GRAY) }, L"Windows"));
+    p.groups.push_back(Plain(Buttons({ { L"All Applications…", [] { OpenUri(L"ms-settings:appsfeatures"); } } })));
+    return p;
+}
+
+
+// ================= Time & language (Windows 11 category)
+// Every value here is the one Control Panel writes: %HKCU%\Control Panel\International and the w32time service.
+Page HoraIdioma() {
+    Page p;
+    p.groups.push_back(G({
+        Value(L"Date & time", [] {
+            SYSTEMTIME st; GetLocalTime(&st);
+            wchar_t d[64] = {}, t[32] = {};
+            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &st, nullptr, d, 64, nullptr);
+            GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, t, 32);
+            return std::wstring(d) + L", " + t;
+        }),
+        Value(L"Time zone", [] { return sys::TimeZoneName(); }),
+    }, L"Date & Time"));
+    // the four common patterns; a custom one already in use is added so the row always shows the current format
+    std::vector<std::wstring> formats{ L"dd/MM/yyyy", L"MM/dd/yyyy", L"yyyy-MM-dd", L"dd.MM.yyyy" };
+    {
+        const std::wstring cur = sys::ShortDate();
+        bool inList = false;
+        for (auto& f : formats) if (f == cur) inList = true;
+        if (!cur.empty() && !inList) formats.push_back(cur);
+    }
+    Row dateFmt = Popup(L"Date format", formats,
+                        [formats] {
+                            const std::wstring cur = sys::ShortDate();
+                            for (int i = 0; i < (int)formats.size(); i++) if (formats[i] == cur) return i;
+                            return 0;
+                        },
+                        [](int i) {
+                            if (i == 0) sys::SetShortDate(L"dd/MM/yyyy");
+                            else if (i == 1) sys::SetShortDate(L"MM/dd/yyyy");
+                            else if (i == 2) sys::SetShortDate(L"yyyy-MM-dd");
+                            else if (i == 3) sys::SetShortDate(L"dd.MM.yyyy");
+                        });
+    // first day of the week: 0 = Monday, the same order Windows writes to iFirstDayOfWeek
+    std::vector<std::wstring> days;
+    for (int i = 0; i < 7; i++) days.push_back(idioma::Cap(idioma::DayName((i + 1) % 7)));
+    p.groups.push_back(G({
+        Toggle(L"24-hour clock", [] { return sys::TimeFormat24(); }, [](bool on) { sys::SetTimeFormat24(on); },
+               L"Applies to the menu bar and to the programs that read the Windows time format."),
+        Popup(L"First day of the week", days,
+              [] { return sys::FirstDayOfWeek(); }, [](int i) { sys::SetFirstDayOfWeek(i); }),
+        dateFmt,
+    }, L"Formats"));
+    const sys::TimeSync ts = sys::TimeSyncState();
+    std::wstring start = ts.startType == 2 ? L"automatic" : ts.startType == 4 ? L"disabled" : ts.startType ? L"manual" : L"unknown";
+    p.groups.push_back(G({
+        Value(L"Windows Time service", ts.state.empty() ? L"not found" : ts.state),
+        Value(L"Set the clock at startup", start),
+        Button(L"Change the time, the time zone and the sync", L"Open in Windows…", [] { OpenUri(L"ms-settings:dateandtime"); },
+               L"These options change the computer clock, and Windows asks for administrator approval."),
+    }, L"Time Sync"));
+    p.groups.push_back(G({
+        Value(L"Region and format", [] { return sys::LocaleName(); }),
+        Uri(L"Windows Language and Region", L"ms-settings:regionlanguage", 0xE774, C_BLUE),
+        Uri(L"Control Panel regional formats", L"intl.cpl", 0xE8D2, C_GRAY),
+    }, L"Language & Region"));
+    p.groups.push_back(Plain(Buttons({ { L"More formats…", [] { OpenUri(L"ms-settings:regionformatting"); } } })));
+    return p;
+}
+
 std::vector<SideItem>& SidebarItems() {
     static std::vector<SideItem> items;
     if (!items.empty()) return items;
@@ -3088,6 +3187,8 @@ std::vector<SideItem>& SidebarItems() {
         { L"Rede", 0xE774, C_BLUE, Rede, 0, L"ethernet internet ip firewall vpn proxy", L"rede" },
         { battery ? L"Bateria" : L"Energia", (wchar_t)(battery ? 0xE83F : 0xE945), C_GREEN, Energia, 0, L"energia bateria repouso suspender modo desempenho", L"energia" },
         { L"Geral", 0xE713, C_GRAY, Geral, 1, L"sobre atualização armazenamento data hora idioma início", L"geral" },
+        { L"Aplicativos", 0xE71D, C_BLUE, Aplicativos, 1, L"aplicativos apps programas desinstalar remover padrão", L"aplicativos" },
+        { L"Time & Language", 0xE916, C_BLUE, HoraIdioma, 1, L"hora hora e idioma time date time zone clock 24 hours language region format", L"hora" },
         { L"Acessibilidade", 0xE776, C_BLUE, Acessibilidade, 1, L"narrador lupa legendas", L"acessibilidade" },
         { L"Aparência", 1, 0x1C1C1E, Aparencia, 1, L"tema escuro claro destaque cor", L"aparencia" },
         { L"Apple Intelligence e Siri", 0xE720, C_PURPLE, Inteligencia, 1, L"copilot fala voz assistente", L"inteligencia" },
@@ -3127,7 +3228,7 @@ std::wstring SymbolFor(const std::wstring& label) {
         { L"Apple Intelligence e Siri", L"apple.intelligence" }, { L"Siri", L"apple.intelligence" }, { L"Assistente e Fala", L"apple.intelligence" }, { L"Central de Controle", L"switch.2" },
         { L"Ilha Dinâmica", L"menubar.dock.rectangle" }, { L"Mostrar o uso do microfone e da câmera", L"microphone.fill" },
         { L"Mesa e Dock", L"dock.rectangle" }, { L"Telas", L"sun.max.fill" }, { L"Protetor de Tela", L"photo.on.rectangle.angled" },
-        { L"Spotlight", L"magnifyingglass" }, { L"Imagem de Fundo", L"camera.macro" }, { L"Notificações", L"bell.badge.fill" },
+        { L"Time & Language", L"clock" }, { L"Spotlight", L"magnifyingglass" }, { L"Imagem de Fundo", L"camera.macro" }, { L"Notificações", L"bell.badge.fill" },
         { L"Som", L"speaker.wave.3.fill" }, { L"Foco", L"moon.fill" }, { L"Tempo de Uso", L"hourglass" }, { L"Tela Bloqueada", L"lock.fill" },
         { L"Privacidade e Segurança", L"hand.raised.fill" }, { L"Touch ID e Senha", L"touchid" }, { L"Windows Hello e Senha", L"touchid" },
         { L"Usuários e Grupos", L"person.2.fill" }, { L"Contas de Internet", L"at" }, { L"Game Center", L"gamecontroller.fill" },
@@ -3181,7 +3282,11 @@ int SidebarIndexFor(const std::wstring& idOrUri) {
         { L"ms-settings:emailandaccounts", L"contas" }, { L"ms-settings:gaming", L"jogos" }, { L"ms-settings:typing", L"teclado" },
         { L"ms-settings:keyboard", L"teclado" }, { L"ms-settings:mousetouchpad", L"mouse" }, { L"ms-settings:devices-touchpad", L"trackpad" },
         { L"ms-settings:printers", L"impressoras" }, { L"ms-settings:dateandtime", L"geral" }, { L"ms-settings:windowsupdate", L"geral" },
-        { L"ms-settings:storagesense", L"geral" }, { L"ms-settings:search", L"spotlight" } };
+        { L"ms-settings:storagesense", L"geral" }, { L"ms-settings:search", L"spotlight" },
+        { L"ms-settings:appsfeatures", L"aplicativos" }, { L"ms-settings:installapps", L"aplicativos" },
+        { L"ms-settings:defaultapps", L"aplicativos" },
+        { L"ms-settings:dateandtime", L"hora" }, { L"ms-settings:regionlanguage", L"hora" },
+        { L"ms-settings:regionformatting", L"hora" } };
     if (id.rfind(L"ms-settings:", 0) == 0) {
         std::wstring best;
         size_t len = 0;

@@ -1339,7 +1339,7 @@ bool BarBackground() {
     if (backdrop::Current().reduce || liquid::Leopard()) return true;  // Leopard: a barra translúcida clara sempre tem fundo
     if (menubar::Embaixo()) return false;  // na linha do Dock: sem faixa atravessando a tela
     if (backdrop::Liquid()) return false;
-    return shell::Setting(L"barra_fundo", L"1") != L"0";
+    return shell::Setting(L"barra_fundo", L"0") != L"0";
 }
 
 void BarGlass(HWND bar) {
@@ -1485,6 +1485,8 @@ void Render() {
     // sem fundo, ou no Tahoe (o vidro da barra é tão leve que o papel de parede aparece quase inteiro):
     // a cor do texto e dos ícones segue o papel de parede atrás
     const bool bgOn0 = BarBackground();
+    // vidro opcional atras da barra (barra_vidro): com ele o veu e o brilho ainda fazem sentido
+    const bool barGlassOn = backdrop::Liquid() && !liquid::Leopard() && shell::Setting(L"barra_vidro", L"0") != L"0";
     if (!bgOn0 || liquid::On()) dark = WallpaperTopDark(dark);
     const bool leo = liquid::Leopard();
     // Leopard: Lucida Grande 14 px no Mac; no Windows, a Lucida Sans Unicode (o mesmo desenho de origem)
@@ -1505,8 +1507,8 @@ void Render() {
     if (liquid) veil.a = backdrop::Current().tinted ? veil.a : veil.a * 0.45f;
     if (leo) veil.a = 0;  // Leopard: o degradê do Render é o fundo todo
     rt->CreateSolidColorBrush(veil, &br);
-    if (veil.a > 0) rt->FillRectangle(D2D1::RectF(0, 0, W, H), br);  // tinta leve por cima do acrílico/vidro
-    if (!leo && !reduce) {
+    if (veil.a > 0 && (bgOn0 || barGlassOn)) rt->FillRectangle(D2D1::RectF(0, 0, W, H), br);  // tinta leve por cima do acrílico/vidro
+    if (!leo && !reduce && (bgOn0 || barGlassOn)) {
         // Glassmorphism semitransparente na barra superior: brilho especular suave em cima e borda translúcida embaixo
         const float topA = dark ? 0.11f : 0.30f;
         const float midA = dark ? 0.05f : 0.14f;
@@ -2438,7 +2440,7 @@ std::map<HWND, HWND> g_vidro;  // barra -> janela de vidro atrás dela
 // lista de janelas e remontar o fundo inteiro; o Set igual ainda redesenhava a peça)
 struct VidroUlt { RECT r{}; bool white = false, ok = false; };
 std::map<HWND, VidroUlt> g_vidroUlt;
-bool GlassBarOn() { return backdrop::Liquid() && !liquid::Leopard() && shell::Setting(L"barra_vidro", L"1") != L"0"; }
+bool GlassBarOn() { return backdrop::Liquid() && !liquid::Leopard() && shell::Setting(L"barra_vidro", L"0") != L"0"; }
 LRESULT CALLBACK VidroProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_NCHITTEST) return HTTRANSPARENT;

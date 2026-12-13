@@ -2239,7 +2239,10 @@ LRESULT CALLBACK IconsProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         break;  // as imagens da pilha de Downloads chegaram
     case WM_DOCKFRAME: {
             double now = anim::Now();
-            float dt = View().lastFrame ? (float)std::clamp((now - View().lastFrame) / 1000.0, 0.0, 0.05) : 0.016f;
+            // O limite era 50 ms: um quadro atrasado (interface ocupada com o papel de parede, por exemplo) andava
+            // menos que o tempo real e a ampliação parecia lenta ou saltada. 250 ms só protege contra um quadro
+            // perdido de verdade (janela minimizada, depurador parado).
+            float dt = View().lastFrame ? (float)std::clamp((now - View().lastFrame) / 1000.0, 0.0, 0.25) : 0.016f;
             View().lastFrame = now;
             // ampliação: chega ao alvo em ~0,15 s (exponencial por tempo, igual em 60 ou 144 Hz)
             float magTarget = View().mouseX >= 0 && !View().dragging ? 1.f : 0.f;

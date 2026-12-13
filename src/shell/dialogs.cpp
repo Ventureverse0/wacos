@@ -364,6 +364,8 @@ std::mutex g_lastMu;
 std::wstring g_lastSaved;
 ULONGLONG g_lastSavedAt = 0;
 
+bool AllowsMultiple(HWND dlg);  // definido abaixo
+
 void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) {
     if (!IsWindow(r.dlg)) return;  // o programa já fechou a janela
     if (paths.empty()) { PostMessageW(r.dlg, WM_COMMAND, IDCANCEL, 0); return; }
@@ -377,7 +379,7 @@ void Finish(const Request& r, const std::vector<std::wstring>& paths, int type) 
     HWND edit = NameEdit(r.dlg);
     if (!edit) edit = FolderEdit(r.dlg);
     std::wstring value = paths[0];
-    if (paths.size() > 1) {  // vários: entra na pasta e depois lista os nomes entre aspas
+    if (paths.size() > 1 && AllowsMultiple(r.dlg)) {  // vários: entra na pasta e depois lista os nomes entre aspas
         std::wstring dir = paths[0].substr(0, paths[0].find_last_of(L'\\'));
         PoeTexto(r.dlg, edit, dir);
         SendMessageTimeoutW(r.dlg, WM_COMMAND, IDOK, 0, SMTO_NORMAL, 10000, nullptr);
@@ -607,7 +609,10 @@ void Serve(Request r) {
     if (start.empty()) { PWSTR d = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &d))) { start = d; CoTaskMemFree(d); } }
     std::wstring cmd = q(finder) + L" " + q(start) + L" --lista --escolher " + (r.mode == 1 ? L"salvar" : r.mode == 2 ? L"pasta" : L"abrir");
     if (r.mode == 1) cmd += L" --sem-confirmar";  // quem confirma a substituição é a janela original (vira o alerta do Mac, alertas.cpp)
-    if (r.mode == 0 && AllowsMultiple(r.dlg)) cmd += L" --multi";  // vários arquivos de uma vez (upload do navegador etc.)
+    // A janela deixa escolher vários sempre (como no Mac); a original recebe vários só quando ela aceita
+    // (Finish confere). Antes o --multi saía só pela detecção da lista da janela original e, quando ela
+    // falhava, o upload múltiplo do navegador subia apenas o primeiro arquivo.
+    if (r.mode == 0) cmd += L" --multi";
     if (!r.types.empty() && r.mode != 2) {
         std::wstring t;
         for (auto& [d, sp] : r.types) { if (!t.empty()) t += L"||"; t += d + L"|" + sp; }

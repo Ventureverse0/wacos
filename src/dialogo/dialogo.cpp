@@ -171,7 +171,10 @@ public:
         };
         std::wstring cmd = q(finder) + L" " + q(start) + L" --lista --escolher " +
                            ((opts & FOS_PICKFOLDERS) ? L"pasta" : save ? L"salvar" : L"abrir");
-        if (opts & FOS_ALLOWMULTISELECT) cmd += L" --multi";
+        // O Finder deixa escolher vários arquivos sempre (como no Mac). Quem pediu um só fica com o primeiro
+        // (GetResult/GetFileName) e quem pediu vários recebe todos (GetResults). Antes o sinal vinha só de
+        // FOS_ALLOWMULTISELECT: quando ele não chegava, o upload do navegador subia apenas o primeiro arquivo.
+        if (!save && !(opts & FOS_PICKFOLDERS)) cmd += L" --multi";
         if (save && !(opts & FOS_OVERWRITEPROMPT)) cmd += L" --sem-confirmar";
         if (!types.empty()) {
             std::wstring t;
@@ -232,6 +235,7 @@ public:
         }
         DeleteFileW(res);
         if (results.empty()) { Log(L"  cancelado"); return HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+        if (!(opts & FOS_ALLOWMULTISELECT) && results.size() > 1) results.resize(1);  // quem não pediu vários: o primeiro
         chosen = true;
         Log(L"  escolhido: %ls", results[0].c_str());
         // o original fica coerente, para quem perguntar a ele (ex.: controles extras)

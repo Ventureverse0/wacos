@@ -20,6 +20,7 @@ struct Row {
     std::wstring label, detail;          // detail: texto cinza, menor, embaixo do rótulo
     wchar_t icon = 0;                    // ícone em quadradinho colorido à esquerda (opcional)
     UINT32 iconColor = 0;                // 0xRRGGBB do quadradinho
+    std::function<ID2D1Bitmap*()> iconBmp;  // real image (program icon); drawn instead of the coloured tile when it loads
     bool enabled = true;
     std::function<std::wstring()> value;                                   // Value/Popup/Link: texto à direita
     std::function<bool()> get; std::function<void(bool)> set;              // Toggle
@@ -73,7 +74,8 @@ void OpenUri(const std::wstring& uri);            // ms-settings:..., arquivos, 
 // Desenho reaproveitado pelas páginas (main.cpp)
 void Text(Ctx& c, const std::wstring& s, D2D1_RECT_F r, IDWriteTextFormat* tf, D2D1_COLOR_F col);
 void Tile(Ctx& c, D2D1_RECT_F r, wchar_t glyph, UINT32 color, const std::wstring& symbol = L"");  // quadradinho colorido com ícone branco (SF Symbol se houver)
-ID2D1Bitmap* BitmapFromFile(const std::wstring& path, UINT maxPx);  // miniatura (cache); nullptr se ainda não carregou
+ID2D1Bitmap* BitmapFromFile(const std::wstring& path, UINT maxPx);  // thumbnail (cached); nullptr while it loads
+ID2D1Bitmap* IconBitmap(const std::wstring& file, UINT maxPx);      // icon of an exe/dll/ico (cached); nullptr while it loads
 int Menu(D2D1_RECT_F anchor, const std::vector<std::wstring>& opts, int cur);  // menu do Mac embaixo de anchor (DIP); índice ou -1
 void PopupBadge(Ctx& c, float cx, float cy);  // ⌃⌄ (no Tahoe, num círculo cinza), como nos menus das linhas
 void ButtonFace(Ctx& c, D2D1_RECT_F b, const std::wstring& label);  // botão comum (no Tahoe, cápsula cinza)
@@ -172,6 +174,23 @@ std::vector<Disk> Disks();
 struct Startup { std::wstring name, command; bool enabled; };
 std::vector<Startup> StartupItems();
 void SetStartupEnabled(const std::wstring& name, bool on);
+
+// Installed programs: the Uninstall registry keys, the same list Control Panel shows
+struct App { std::wstring name, version, publisher, uninstall, iconFile; unsigned long long bytes = 0; bool perUser = false; };
+std::vector<App> InstalledApps();
+void RunUninstall(const std::wstring& command);  // runs the program's own uninstall command
+
+// Time, date and language (Windows "Time & language"): the values Control Panel writes
+bool TimeFormat24();
+void SetTimeFormat24(bool on);
+int FirstDayOfWeek();                       // 0 = Monday ... 6 = Sunday, as iFirstDayOfWeek stores it
+void SetFirstDayOfWeek(int day);
+std::wstring ShortDate();                   // short date pattern, e.g. dd/MM/yyyy
+void SetShortDate(const std::wstring& pattern);
+std::wstring TimeZoneName();                // "W. Europe Standard Time (UTC+01:00)"
+std::wstring LocaleName();                  // display name of the user locale
+struct TimeSync { std::wstring state; int startType = 0; };  // startType: 2 automatic, 3 manual, 4 disabled
+TimeSync TimeSyncState();
 
 // Aparência
 int Theme();                  // 0 claro, 1 escuro

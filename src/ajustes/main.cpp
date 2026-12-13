@@ -9,6 +9,8 @@
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <commctrl.h>  // ILD_TRANSPARENT
+#include <commoncontrols.h>  // SHGetImageList: the shell icons Explorer uses
 #include <shlobj.h>
 #include <wincodec.h>
 #include <set>
@@ -534,6 +536,79 @@ ID2D1Bitmap* aj::BitmapFromFile(const std::wstring& path, UINT maxPx) {
     return nullptr;
 }
 
+
+// Icon of an executable, DLL or .ico file, read from the shell image list (the same icons Explorer shows).
+// The file is cached by path, so scrolling the page never extracts the same icon twice. Extraction runs on a
+// worker thread; WM_APP_BITMAP turns the pixels into a D2D bitmap on the UI thread.
+ID2D1Bitmap* aj::IconBitmap(const std::wstring& file, UINT maxPx) {
+    if (file.empty()) return nullptr;
+    const std::wstring key = L"icon:" + file + L"|" + std::to_wstring(maxPx);
+    {
+        std::lock_guard<std::mutex> l(g_bmpMx);
+        auto it = g_bmps.find(key);
+        if (it != g_bmps.end()) return it->second;
+        if (g_bmpPending.count(key)) return nullptr;
+        g_bmpPending.insert(key);
+    }
+    HWND w = g_hwnd;
+    std::thread([file, maxPx, key, w] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // the shell image list needs an STA thread
+        static std::mutex semMx;
+        static std::condition_variable semCv;
+        static int running = 0;
+        { std::unique_lock<std::mutex> l(semMx); semCv.wait(l, [] { return running < 4; }); running++; }
+        struct Release { ~Release() { { std::lock_guard<std::mutex> l(semMx); running--; } semCv.notify_one(); } } rel;
+        auto* res = new BmpResult{ key, 0, 0, {} };
+        const int size = (int)std::min<UINT>(std::max<UINT>(maxPx, 16), 256);
+        HICON ic = nullptr;
+        SHFILEINFOW fi{};
+        // The shell icon cache sometimes refuses a file when many icons are asked for at once; retry once, then
+        // use ExtractIconEx, which reads the icon straight from the file.
+        for (int attempt = 0; attempt < 2 && !ic; attempt++) {
+            if (attempt) Sleep(60);
+            if (!SHGetFileInfoW(file.c_str(), 0, &fi, sizeof(fi), SHGFI_ICON | SHGFI_SYSICONINDEX | SHGFI_LARGEICON)) continue;
+            IImageList* list = nullptr;
+            if (SUCCEEDED(SHGetImageList(size >= 64 ? SHIL_JUMBO : SHIL_EXTRALARGE, IID_PPV_ARGS(&list))) && list) {
+                list->GetIcon(fi.iIcon, ILD_TRANSPARENT, &ic);
+                list->Release();
+            }
+            if (!ic && fi.hIcon) ic = fi.hIcon;  // fallback: the 32 px icon from SHGetFileInfoW
+        }
+        if (!ic) {
+            HICON icBig = nullptr, icSmall = nullptr;  // "small" is a macro in the Windows headers
+            if (ExtractIconExW(file.c_str(), 0, &icBig, &icSmall, 1) > 0 && icBig) ic = icBig;
+            if (icSmall) DestroyIcon(icSmall);
+        }
+        if (ic) {
+            HDC sdc = GetDC(nullptr);
+            HDC mdc = CreateCompatibleDC(sdc);
+            BITMAPINFO bi{};
+            bi.bmiHeader = { sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB };
+            void* bits = nullptr;
+            if (HBITMAP dib = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0)) {
+                HGDIOBJ old = SelectObject(mdc, dib);
+                memset(bits, 0, (size_t)size * size * 4);
+                DrawIconEx(mdc, 0, 0, ic, size, size, 0, nullptr, DI_NORMAL);
+                SelectObject(mdc, old);
+                const size_t n = (size_t)size * size * 4;
+                res->px.assign((BYTE*)bits, (BYTE*)bits + n);
+                for (size_t i = 0; i < n; i += 4) {  // D2D wants premultiplied alpha; GDI gives straight alpha
+                    const BYTE a = res->px[i + 3];
+                    if (a != 255) { res->px[i] = (BYTE)(res->px[i] * a / 255); res->px[i + 1] = (BYTE)(res->px[i + 1] * a / 255); res->px[i + 2] = (BYTE)(res->px[i + 2] * a / 255); }
+                }
+                res->w = res->h = (UINT)size;
+                DeleteObject(dib);
+            }
+            DeleteDC(mdc);
+            ReleaseDC(nullptr, sdc);
+            DestroyIcon(ic);
+        }
+        if (!PostMessageW(w, WM_APP_BITMAP, 0, (LPARAM)res)) delete res;
+        CoUninitialize();
+    }).detach();
+    return nullptr;
+}
+
 namespace {
 
 // ================= Fontes
@@ -734,10 +809,11 @@ void UpdateSideVisible() {
 // ================= Layout do conteúdo
 float RowHeight(const aj::Row& r, float w) {
     if (r.kind == aj::Kind::Custom || r.height > 0) return r.height;
-    float h = r.icon ? (Golden() ? 49.f : 42.f) : ROW_H;
+    const bool temIcone = r.icon || r.iconBmp;
+    float h = temIcone ? (Golden() ? 49.f : 42.f) : ROW_H;
     if (r.kind == aj::Kind::Slider && r.hasDef) h += 14;  // espaço para a marca "Padrão" embaixo do trilho
     if (!r.detail.empty()) {
-        float textW = w - 20 - (r.icon ? 34 : 0) - (r.kind == aj::Kind::Toggle ? 50 : r.kind == aj::Kind::Button ? 120 : 0);
+        float textW = w - 20 - (temIcone ? 34 : 0) - (r.kind == aj::Kind::Toggle ? 50 : r.kind == aj::Kind::Button ? 120 : 0);
         h = std::max(h, 12 + 17 + TextHeight(r.detail, g_tfSmall, textW) + 9);
     }
     return h;
@@ -997,10 +1073,12 @@ void DrawRow(aj::Ctx& c, const aj::Row& r, D2D1_RECT_F rr, int gi, int ri) {
     D2D1_COLOR_F text = c.text, text2 = c.text2;
     if (!r.enabled) { text.a *= 0.45f; text2.a *= 0.45f; }
     if (r.kind == aj::Kind::Custom) { if (r.draw) r.draw(c, rr); g_hits.push_back({ H_CUSTOM, rr, gi, ri }); return; }
-    if (r.icon) {
+    if (r.icon || r.iconBmp) {
         float cy = (rr.top + rr.bottom) / 2;
         if (!r.detail.empty()) cy = rr.top + 21;
-        aj::Tile(c, D2D1::RectF(x, cy - 11, x + 22, cy + 11), r.icon, r.iconColor, SymbolFor(r.label));
+        ID2D1Bitmap* im = r.iconBmp ? r.iconBmp() : nullptr;
+        if (im) c.dc->DrawBitmap(im, D2D1::RectF(x, cy - 11, x + 22, cy + 11), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        else if (r.icon) aj::Tile(c, D2D1::RectF(x, cy - 11, x + 22, cy + 11), r.icon, r.iconColor, SymbolFor(r.label));
         x += 32;
     }
     // área à direita (controle), para o rótulo não passar por cima
